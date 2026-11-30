@@ -3,30 +3,34 @@ import test from "node:test";
 
 import { gateAllowOverlapRequest, resolveAllowOverlap, standOccupancyWindow } from "./placementOverlap.js";
 
-test("resolveAllowOverlap skips checks and sticks the flag when slots already overlap", () => {
-  assert.deepEqual(resolveAllowOverlap({ requested: false, stored: false, existingOverlap: true }), {
+test("resolveAllowOverlap does not skip checks just because slots already overlap", () => {
+  assert.deepEqual(resolveAllowOverlap({ requested: false, stored: false, sameOccupancy: true }), {
+    skipChecks: false,
+    storedValue: false
+  });
+});
+
+test("resolveAllowOverlap skips checks only when this request explicitly allows overlap", () => {
+  assert.deepEqual(resolveAllowOverlap({ requested: true, stored: true, sameOccupancy: false }), {
     skipChecks: true,
     storedValue: true
   });
 });
 
-test("resolveAllowOverlap keeps the stored flag when the client sends true", () => {
-  assert.deepEqual(resolveAllowOverlap({ requested: true, stored: true, existingOverlap: false }), {
+test("resolveAllowOverlap keeps a stored flag on an unchanged stand without skipping a new stand", () => {
+  assert.deepEqual(resolveAllowOverlap({ stored: true, sameOccupancy: true }), {
     skipChecks: true,
+    storedValue: true
+  });
+  assert.deepEqual(resolveAllowOverlap({ stored: true, sameOccupancy: false }), {
+    skipChecks: false,
     storedValue: true
   });
 });
 
-test("resolveAllowOverlap keeps the stored flag when the client omits the field", () => {
-  assert.deepEqual(resolveAllowOverlap({ stored: true, existingOverlap: false }), {
-    skipChecks: true,
-    storedValue: true
-  });
-});
-
-test("resolveAllowOverlap lets the user turn the flag off after overlap is gone", () => {
-  assert.deepEqual(resolveAllowOverlap({ requested: false, stored: true, existingOverlap: false }), {
-    skipChecks: true,
+test("resolveAllowOverlap checks the stand when the user turns the flag off", () => {
+  assert.deepEqual(resolveAllowOverlap({ requested: false, stored: true, sameOccupancy: true }), {
+    skipChecks: false,
     storedValue: false
   });
 });
@@ -78,7 +82,7 @@ test("standOccupancyWindow also covers an earlier fact start", () => {
 });
 
 test("resolveAllowOverlap still requires an explicit flag for a new overlap", () => {
-  assert.deepEqual(resolveAllowOverlap({ requested: false, stored: false, existingOverlap: false }), {
+  assert.deepEqual(resolveAllowOverlap({ requested: false, stored: false, sameOccupancy: false }), {
     skipChecks: false,
     storedValue: false
   });

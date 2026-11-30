@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { apiDelete, apiGet, apiPatch, apiPost, getActiveSandboxId, setActiveSandboxId } from "../../lib/api";
+import { formatMskDateTime, fromInputMskOptional, toInputMsk } from "../../lib/localDate";
 import { sandboxIsArchived, type SandboxSummary } from "../components/SandboxSwitcher";
 import { SwitchToggle } from "../components/SwitchToggle";
 import { grantAccessToUsers, isAllUsersShare, UserSharePicker, type DirectoryUser } from "../components/UserSharePicker";
@@ -10,19 +11,17 @@ type CopyScope = "full" | "range";
 type SandboxTab = "mine" | "shared" | "archived";
 
 function formatDate(v: string | Date | null | undefined) {
-  if (!v) return "—";
-  const d = typeof v === "string" ? new Date(v) : v;
-  if (!Number.isFinite(d.valueOf())) return "—";
-  return d.toLocaleString("ru-RU", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const text = formatMskDateTime(v);
+  return text || "—";
 }
 
 function toInputLocal(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return toInputMsk(d);
 }
 
 function fromInputLocal(v: string): Date {
-  return new Date(v);
+  const iso = fromInputMskOptional(v);
+  return iso ? new Date(iso) : new Date(Number.NaN);
 }
 
 export function SandboxesView(props: { permissions?: string[] }) {
@@ -873,7 +872,7 @@ function PromoteSandboxModal({
     mutationFn: async () => {
       const items = (diff?.items ?? []).map((it) => ({
         sandboxEventId: it.sandboxEventId,
-        action: selected[it.sandboxEventId] ? "add" : "skip" as "add" | "skip"
+        action: (it.category !== "conflictSameStand" && selected[it.sandboxEventId] ? "add" : "skip") as "add" | "skip"
       }));
       return await apiPost<{ ok: boolean; promoted: number; deletedProd: number; createdReservations: number; createdTows: number }>(
         `/api/sandboxes/${sandbox.id}/promote`,
@@ -952,7 +951,8 @@ function PromoteSandboxModal({
                       <td>
                         <input
                           type="checkbox"
-                          checked={Boolean(selected[it.sandboxEventId])}
+                          checked={it.category !== "conflictSameStand" && Boolean(selected[it.sandboxEventId])}
+                          disabled={it.category === "conflictSameStand"}
                           onChange={(e) => setSelected((prev) => ({ ...prev, [it.sandboxEventId]: e.target.checked }))}
                         />
                       </td>

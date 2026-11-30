@@ -12,6 +12,7 @@ import { VIRTUAL_AIRCRAFT_LABEL, virtualAircraftDisplayLabel } from "../../lib/v
 import { noteBulk } from "../../lib/liveBus.js";
 import { canWriteInContext, sandboxFilter, sandboxIdFor } from "../../plugins/sandbox.js";
 import { parseLineBase, resolveEventLineBase, type LineBase } from "../../lib/lineBase.js";
+import { hangarLockKey, lockOccupancy, standLockKey } from "../../lib/occupancyLock.js";
 import { resolveStandLocation } from "../../lib/standLocation.js";
 import {
   MASS_OUTSIDE_PREFERRED_HANGAR_WARNING,
@@ -1444,6 +1445,10 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
             }
           });
           if (location.occupiesStand && location.layoutId && location.standId) {
+            await lockOccupancy(tx, [
+              standLockKey(sbId, location.standId),
+              location.hangarId ? hangarLockKey(sbId, location.hangarId) : ""
+            ]);
             await tx.standReservation.create({
               data: {
                 eventId: ev.id,
@@ -2886,7 +2891,13 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
 
       if (eventRows.length > 0) await tx.maintenanceEvent.createMany({ data: eventRows });
       if (placementRows.length > 0) await tx.eventPlacement.createMany({ data: placementRows });
-      if (reservationRows.length > 0) await tx.standReservation.createMany({ data: reservationRows });
+      if (reservationRows.length > 0) {
+        await lockOccupancy(
+          tx,
+          reservationRows.map((row) => standLockKey(sbId, row.standId))
+        );
+        await tx.standReservation.createMany({ data: reservationRows });
+      }
       if (towRows.length > 0) await tx.eventTow.createMany({ data: towRows });
 
         return created;

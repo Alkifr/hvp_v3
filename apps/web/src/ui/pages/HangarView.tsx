@@ -60,6 +60,7 @@ type SummaryEvent = {
   bodyType: BodyType;
   eventTypeId?: string | null;
   eventTypeName: string | null;
+  updatedAt?: string;
   startAt: string;
   endAt: string;
   hangarId?: string | null;
@@ -178,7 +179,7 @@ function overlaps(aStart: string, aEnd: string, bStart: string, bEnd: string) {
 
 function standAccepts(stand: SummaryStand, event: SummaryEvent) {
   const allowed = stand.aircraftTypeIds ?? [];
-  return allowed.length === 0 || !event.aircraftTypeId || allowed.includes(event.aircraftTypeId);
+  return allowed.length === 0 || Boolean(event.aircraftTypeId && allowed.includes(event.aircraftTypeId));
 }
 
 function formatEventPeriod(e: SummaryEvent) {
@@ -796,10 +797,11 @@ export function HangarView() {
   };
 
   const reserveM = useMutation({
-    mutationFn: async (payload: { eventId: string; layoutId: string; standId: string }) =>
+    mutationFn: async (payload: { eventId: string; layoutId: string; standId: string; baseUpdatedAt?: string }) =>
       apiPut(`/api/reservations/by-event/${payload.eventId}`, {
         layoutId: payload.layoutId,
         standId: payload.standId,
+        ...(payload.baseUpdatedAt ? { baseUpdatedAt: payload.baseUpdatedAt } : {}),
         changeReason: activeSandbox ? "Сценарное размещение в песочнице" : "Сценарное размещение ангара"
       }),
     onSuccess: async () => {
@@ -862,8 +864,10 @@ export function HangarView() {
   const applyDraft = async () => {
     if (!canEditEvents) return;
     const entries = Array.from(draft.entries());
+    const known = [...(summary?.unplaced ?? []), ...(summary?.hangars ?? []).flatMap((h) => h.stands.flatMap((s) => s.reservations))];
     for (const [eventId, placement] of entries) {
-      await reserveM.mutateAsync({ eventId, ...placement });
+      const event = known.find((row) => row.id === eventId);
+      await reserveM.mutateAsync({ eventId, ...placement, baseUpdatedAt: event?.updatedAt });
     }
     setDraft(new Map());
     setSelectedEventId(null);
@@ -941,6 +945,7 @@ export function HangarView() {
     const width = hangar.layout.widthMeters ?? 80;
     const height = hangar.layout.heightMeters ?? 50;
     return (
+      <>
       <svg className="hangarSchemeSvg" viewBox={`0 0 ${width} ${height}`}>
         <rect x="0" y="0" width={width} height={height} fill="#0f172a" />
         <rect x="0.5" y="0.5" width={width - 1} height={height - 1} fill="transparent" stroke="rgba(148,163,184,0.35)" strokeWidth="0.12" />
@@ -987,6 +992,17 @@ export function HangarView() {
           );
         })}
       </svg>
+      <ul className="hangarStandKeyboard">
+        {hangar.stands.map((stand) => (
+          <li key={stand.id}>
+            <button type="button" disabled={!canEditEvents || !selectedEvent} onClick={() => placeOnStand(hangar, stand)}>
+              {stand.code}
+              {stand.name && stand.name !== stand.code ? ` ${stand.name}` : ""}
+            </button>
+          </li>
+        ))}
+      </ul>
+      </>
     );
   };
 

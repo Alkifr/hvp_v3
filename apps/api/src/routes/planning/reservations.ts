@@ -3,6 +3,7 @@ import { z } from "zod";
 import { EventAuditAction, Prisma, type PrismaClient } from "@prisma/client";
 
 import { noteIds } from "../../lib/liveBus.js";
+import { assertFreshUpdatedAt } from "../../lib/staleWrite.js";
 import { zDateTime, zUuid } from "../../lib/zod.js";
 import { assertPermission, requirePermission } from "../../lib/rbac.js";
 import { DONE_SCHEDULE_LOCK_MESSAGE, isDoneScheduleLocked } from "../../lib/eventStatus.js";
@@ -15,12 +16,13 @@ import {
   sandboxIdFor
 } from "../../plugins/sandbox.js";
 import { changeReasonAuditFields, resolveStoredChangeReason, scheduleMoveNeedsReason } from "../../lib/changeReason.js";
+import { hangarLockKey, lockOccupancy, standLockKey } from "../../lib/occupancyLock.js";
 import {
-  eventHasExistingSlotOverlap,
   gateAllowOverlapRequest,
   resolveAllowOverlap,
   standOccupancyWindow
 } from "../../lib/placementOverlap.js";
+import { assertStandAllowsAircraft, standAllowsAircraftType } from "../../lib/standAdmission.js";
 import { resolveStandLocation } from "../../lib/standLocation.js";
 
 function assertCanWrite(req: any) {
@@ -67,8 +69,21 @@ function allowedAircraftTypeIds(stand: any): string[] {
 }
 
 function standAccepts(stand: any, aircraftTypeId: string | null): boolean {
-  const allowed = allowedAircraftTypeIds(stand);
-  return allowed.length === 0 || !aircraftTypeId || allowed.includes(aircraftTypeId);
+  return standAllowsAircraftType(allowedAircraftTypeIds(stand), aircraftTypeId);
+}
+
+async function assertSingleStageBump(tx: any, eventIds: string[]) {
+  if (eventIds.length === 0) return;
+  const counts = await tx.eventPlacement.groupBy({
+    by: ["eventId"],
+    where: { eventId: { in: eventIds } },
+    _count: { _all: true }
+  });
+  if (counts.some((row: { _count: { _all: number } }) => row._count._all > 1)) {
+    const err: any = new Error("Многоэтапное событие нельзя вытеснить с места");
+    err.statusCode = 409;
+    throw err;
+  }
 }
 
 // Поиск конфликтов и смещение нескольких событий не укладываются в 5 с по умолчанию.
@@ -103,6 +118,10 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
     if (!location.occupiesStand || !location.layoutId || !location.standId) {
       throw new Error("Место занимает слот только вместе с ангаром и схемой");
     }
+    await lockOccupancy(tx, [
+      standLockKey(params.sandboxId, location.standId),
+      hangarLockKey(params.sandboxId, params.hangarId)
+    ]);
     await tx.standReservation.deleteMany({ where: { eventId: params.eventId } });
     await tx.eventPlacement.deleteMany({ where: { eventId: params.eventId } });
     const placement = await tx.eventPlacement.create({
@@ -204,14 +223,17 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         endAt: zDateTime.optional(),
         allowOverlap: z.boolean().optional(),
         changeReason: z.string().trim().min(1).max(1000).optional(),
-        changeReasonIds: z.array(z.string().uuid()).max(20).optional()
+        changeReasonIds: z.array(z.string().uuid()).max(20).optional(),
+        baseUpdatedAt: zDateTime
       })
       .parse(req.body);
 
     const event = await app.prisma.maintenanceEvent.findFirst({
-      where: { id: eventId, ...sandboxFilter(req) }
+      where: { id: eventId, ...sandboxFilter(req) },
+      include: { aircraft: { select: { typeId: true } } }
     });
     if (!event) throw app.httpErrors.notFound(UserMsg.EVENT_NOT_FOUND);
+    assertFreshUpdatedAt(event.updatedAt, body.baseUpdatedAt);
     if (isDoneScheduleLocked(event.status)) {
       throw app.httpErrors.badRequest(DONE_SCHEDULE_LOCK_MESSAGE);
     }
@@ -236,32 +258,14 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
     const overlap = resolveAllowOverlap({
       requested: gateAllowOverlapRequest(body.allowOverlap, requirePermission(req, "gantt:overlap")),
       stored: Boolean((event as { allowOverlap?: boolean }).allowOverlap),
-      existingOverlap: await eventHasExistingSlotOverlap(app.prisma, {
-        sandboxId: sandboxIdFor(req),
-        eventId
-      })
+      sameOccupancy: Boolean(
+        existingReservation &&
+          existingReservation.standId === body.standId &&
+          existingReservation.layoutId === body.layoutId &&
+          existingReservation.startAt.getTime() === occupied.startAt.getTime() &&
+          existingReservation.endAt.getTime() === occupied.endAt.getTime()
+      )
     });
-
-    if (!overlap.skipChecks) {
-      // Проверка конфликтов: любое пересечение по времени на том же месте
-      const conflict = await app.prisma.standReservation.findFirst({
-        where: {
-          ...sandboxFilter(req),
-          standId: body.standId,
-          eventId: { not: eventId },
-          startAt: { lt: occupied.endAt },
-          endAt: { gt: occupied.startAt },
-          event: { status: { notIn: [EventStatus.CANCELLED, EventStatus.DELETED] } }
-        },
-        include: { event: { include: { aircraft: true, eventType: true } } }
-      });
-
-      if (conflict) {
-        throw app.httpErrors.conflict(
-          `Место уже занято: ${conflict.event.title} (${conflict.event.aircraft?.tailNumber ?? (conflict.event as any).virtualAircraft?.label ?? "—"})`
-        );
-      }
-    }
 
     const layout = await app.prisma.hangarLayout.findUniqueOrThrow({
       where: { id: body.layoutId },
@@ -272,20 +276,6 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
       select: { id: true }
     });
     if (!stand) throw app.httpErrors.badRequest(UserMsg.STAND_NOT_IN_LAYOUT);
-
-    if (!overlap.skipChecks) {
-      const layoutConflict = await findLayoutConflict(app.prisma, {
-        sandboxId: sandboxIdFor(req),
-        eventId,
-        hangarId: layout.hangarId,
-        layoutId: layout.id,
-        startAt: occupied.startAt,
-        endAt: occupied.endAt
-      });
-      if (layoutConflict) {
-        throw app.httpErrors.conflict(layoutConflictMessage(layoutConflict));
-      }
-    }
 
     const storedReason = await readMoveChangeReason(
       app.prisma,
@@ -302,8 +292,39 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
     );
 
     const sbId = sandboxIdFor(req);
-    const reservation = await app.prisma.$transaction(async (tx: Prisma.TransactionClient) =>
-      replaceSingleReservation(tx, {
+    const reservation = await app.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      await lockOccupancy(tx, [standLockKey(sbId, body.standId), hangarLockKey(sbId, layout.hangarId)]);
+      await assertStandAllowsAircraft(tx, body.standId, eventAircraftTypeId(event));
+      if (!overlap.skipChecks) {
+        const conflict = await tx.standReservation.findFirst({
+          where: {
+            sandboxId: sbId,
+            standId: body.standId,
+            eventId: { not: eventId },
+            startAt: { lt: occupied.endAt },
+            endAt: { gt: occupied.startAt },
+            event: { status: { notIn: [EventStatus.CANCELLED, EventStatus.DELETED] } }
+          },
+          include: { event: { include: { aircraft: true } } }
+        });
+        if (conflict) {
+          throw app.httpErrors.conflict(
+            `Место уже занято: ${conflict.event.title} (${conflict.event.aircraft?.tailNumber ?? (conflict.event as any).virtualAircraft?.label ?? "—"})`
+          );
+        }
+        const layoutConflict = await findLayoutConflict(tx, {
+          sandboxId: sbId,
+          eventId,
+          hangarId: layout.hangarId,
+          layoutId: layout.id,
+          startAt: occupied.startAt,
+          endAt: occupied.endAt
+        });
+        if (layoutConflict) {
+          throw app.httpErrors.conflict(layoutConflictMessage(layoutConflict));
+        }
+      }
+      const saved = await replaceSingleReservation(tx, {
         eventId,
         sandboxId: sbId,
         hangarId: layout.hangarId,
@@ -315,50 +336,47 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         budgetEndAt: (event as any).budgetEndAt ?? null,
         actualStartAt: (event as any).actualStartAt ?? null,
         actualEndAt: (event as any).actualEndAt ?? null
-      })
-    );
-
-    // Подтянем layout/hangar в событие (для удобства фильтрации в Гантте)
-    await app.prisma.maintenanceEvent.update({
-      where: { id: eventId },
-      data: { layoutId: layout.id, hangarId: layout.hangarId, allowOverlap: overlap.storedValue }
-    });
-
-    const reserveChanges: Record<string, unknown> = {
-      reservation: {
-        from: existingReservation
-          ? {
-              layoutId: existingReservation.layoutId,
-              standId: existingReservation.standId,
-              startAt: existingReservation.startAt.toISOString(),
-              endAt: existingReservation.endAt.toISOString()
-            }
-          : null,
-        to: {
-          layoutId: reservation.layoutId,
-          standId: reservation.standId,
-          startAt: reservation.startAt.toISOString(),
-          endAt: reservation.endAt.toISOString()
+      });
+      await tx.maintenanceEvent.update({
+        where: { id: eventId },
+        data: { layoutId: layout.id, hangarId: layout.hangarId, allowOverlap: overlap.storedValue }
+      });
+      const reserveChanges: Record<string, unknown> = {
+        reservation: {
+          from: existingReservation
+            ? {
+                layoutId: existingReservation.layoutId,
+                standId: existingReservation.standId,
+                startAt: existingReservation.startAt.toISOString(),
+                endAt: existingReservation.endAt.toISOString()
+              }
+            : null,
+          to: {
+            layoutId: saved.layoutId,
+            standId: saved.standId,
+            startAt: saved.startAt.toISOString(),
+            endAt: saved.endAt.toISOString()
+          }
         }
+      };
+      if ((event.hangarId ?? null) !== layout.hangarId) {
+        reserveChanges.hangarId = { from: event.hangarId ?? null, to: layout.hangarId };
       }
-    };
-    if ((event.hangarId ?? null) !== layout.hangarId) {
-      reserveChanges.hangarId = { from: event.hangarId ?? null, to: layout.hangarId };
-    }
-    if (Boolean(event.allowOverlap) !== overlap.storedValue) {
-      reserveChanges.allowOverlap = { from: Boolean(event.allowOverlap), to: overlap.storedValue };
-    }
-
-    await app.prisma.maintenanceEventAudit.create({
-      data: {
-        eventId,
-        sandboxId: sbId,
-        action: EventAuditAction.RESERVE,
-        actor: getActor(req),
-        ...changeReasonAuditFields(storedReason),
-        reason: storedReason.reason ?? (existingReservation ? null : "Первичное назначение места"),
-        changes: reserveChanges as Prisma.InputJsonValue
+      if (Boolean(event.allowOverlap) !== overlap.storedValue) {
+        reserveChanges.allowOverlap = { from: Boolean(event.allowOverlap), to: overlap.storedValue };
       }
+      await tx.maintenanceEventAudit.create({
+        data: {
+          eventId,
+          sandboxId: sbId,
+          action: EventAuditAction.RESERVE,
+          actor: getActor(req),
+          ...changeReasonAuditFields(storedReason),
+          reason: storedReason.reason ?? (existingReservation ? null : "Первичное назначение места"),
+          changes: reserveChanges as Prisma.InputJsonValue
+        }
+      });
+      return saved;
     });
 
     noteIds(req, sbId, ["placements", "events"], [eventId]);
@@ -384,7 +402,8 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         bumpOnConflict: z.boolean().optional(),
         bumpedEventId: zUuid.optional(),
         changeReason: z.string().trim().min(1).max(1000).optional(),
-        changeReasonIds: z.array(z.string().uuid()).max(20).optional()
+        changeReasonIds: z.array(z.string().uuid()).max(20).optional(),
+        baseUpdatedAt: zDateTime
       })
       .parse(req.body);
 
@@ -397,6 +416,7 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         include: { reservations: { orderBy: [{ startAt: "asc" }] }, aircraft: true }
       });
       if (!event) throw app.httpErrors.notFound(UserMsg.EVENT_NOT_FOUND);
+      assertFreshUpdatedAt(event.updatedAt, body.baseUpdatedAt);
       if (isDoneScheduleLocked(event.status)) {
         throw app.httpErrors.badRequest(DONE_SCHEDULE_LOCK_MESSAGE);
       }
@@ -410,6 +430,8 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         select: { id: true }
       });
       if (!stand) throw app.httpErrors.badRequest(UserMsg.STAND_NOT_IN_LAYOUT);
+      await lockOccupancy(tx, [standLockKey(sbId, body.standId), hangarLockKey(sbId, layout.hangarId)]);
+      await assertStandAllowsAircraft(tx, body.standId, eventAircraftTypeId(event));
 
       const startAt = event.startAt;
       const endAt = event.endAt;
@@ -486,6 +508,7 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         bumpedEventIds.push(...toBump);
 
         // 1) снять резервы у всех конфликтующих
+        await assertSingleStageBump(tx, toBump);
         await tx.standReservation.deleteMany({ where: { eventId: { in: toBump } } });
         await tx.eventPlacement.deleteMany({ where: { eventId: { in: toBump } } });
         // 2) убрать ангар/вариант и перевести в PENDING_EXECUTOR_APPROVAL (без ангара/места)
@@ -598,7 +621,8 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         bumpOnConflict: z.boolean().optional(),
         bumpedEventId: zUuid.optional(),
         changeReason: z.string().trim().min(1).max(1000).optional(),
-        changeReasonIds: z.array(z.string().uuid()).max(20).optional()
+        changeReasonIds: z.array(z.string().uuid()).max(20).optional(),
+        baseUpdatedAt: zDateTime
       })
       .refine((v) => v.endAt > v.startAt, { message: UserMsg.END_AFTER_START })
       .parse(req.body);
@@ -612,6 +636,7 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         include: { reservations: { orderBy: [{ startAt: "asc" }] }, aircraft: true }
       });
       if (!event) throw app.httpErrors.notFound(UserMsg.EVENT_NOT_FOUND);
+      assertFreshUpdatedAt(event.updatedAt, body.baseUpdatedAt);
       if (isDoneScheduleLocked(event.status)) {
         throw app.httpErrors.badRequest(DONE_SCHEDULE_LOCK_MESSAGE);
       }
@@ -625,6 +650,8 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         select: { id: true }
       });
       if (!stand) throw app.httpErrors.badRequest(UserMsg.STAND_NOT_IN_LAYOUT);
+      await lockOccupancy(tx, [standLockKey(sbId, body.standId), hangarLockKey(sbId, layout.hangarId)]);
+      await assertStandAllowsAircraft(tx, body.standId, eventAircraftTypeId(event));
 
       const occupied = standOccupancyWindow({
         startAt: body.startAt,
@@ -698,6 +725,7 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         const toBump = conflicts.map((c) => c.eventId);
         bumpedEventIds.push(...toBump);
 
+        await assertSingleStageBump(tx, toBump);
         await tx.standReservation.deleteMany({ where: { eventId: { in: toBump } } });
         await tx.eventPlacement.deleteMany({ where: { eventId: { in: toBump } } });
         await tx.maintenanceEvent.updateMany({
@@ -809,7 +837,8 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         startAt: zDateTime,
         endAt: zDateTime,
         changeReason: z.string().trim().min(1).max(1000).optional(),
-        changeReasonIds: z.array(z.string().uuid()).max(20).optional()
+        changeReasonIds: z.array(z.string().uuid()).max(20).optional(),
+        baseUpdatedAt: zDateTime
       })
       .refine((v) => v.endAt > v.startAt, { message: UserMsg.END_AFTER_START })
       .parse(req.body);
@@ -822,9 +851,11 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         include: { reservations: { orderBy: [{ startAt: "asc" }] }, aircraft: true }
       });
       if (!event) throw app.httpErrors.notFound(UserMsg.EVENT_NOT_FOUND);
+      assertFreshUpdatedAt(event.updatedAt, body.baseUpdatedAt);
       if (isDoneScheduleLocked(event.status)) {
         throw app.httpErrors.badRequest(DONE_SCHEDULE_LOCK_MESSAGE);
       }
+      await lockOccupancy(tx, [hangarLockKey(sbId, body.hangarId)]);
 
       const storedReason = await readMoveChangeReason(
         app.prisma,
@@ -1008,13 +1039,15 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         endAt: zDateTime,
         /** Смещение длительности сохраняется per-event; startAt/endAt — якорь лидера. */
         changeReason: z.string().trim().min(1).max(1000).optional(),
-        changeReasonIds: z.array(z.string().uuid()).max(20).optional()
+        changeReasonIds: z.array(z.string().uuid()).max(20).optional(),
+        versions: z.array(z.object({ eventId: zUuid, baseUpdatedAt: zDateTime })).min(1).max(200)
       })
       .refine((v) => v.endAt > v.startAt, { message: UserMsg.END_AFTER_START })
       .parse(req.body);
 
     const sbId = sandboxIdFor(req);
     const uniqueIds = Array.from(new Set(body.eventIds));
+    const versionByEvent = new Map(body.versions.map((row) => [row.eventId, row.baseUpdatedAt]));
     const leaderDurationMs = body.endAt.valueOf() - body.startAt.valueOf();
 
     const result = await app.prisma.$transaction(
@@ -1027,6 +1060,15 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
 
         const byId = new Map(events.map((e) => [e.id, e]));
         const ordered = uniqueIds.map((id) => byId.get(id)).filter(Boolean) as typeof events;
+        for (const event of ordered) {
+          const version = versionByEvent.get(event.id);
+          if (!version) {
+            const err: any = new Error("STALE_WRITE");
+            err.statusCode = 409;
+            throw err;
+          }
+          assertFreshUpdatedAt(event.updatedAt, version);
+        }
         const leader = ordered[0]!;
         const leaderOrigStart = leader.startAt.valueOf();
         const needsMoveReason = ordered.some((event) => {
@@ -1044,6 +1086,7 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
           });
         });
         const storedReason = await readMoveChangeReason(app.prisma, req, needsMoveReason, body);
+        await lockOccupancy(tx, [hangarLockKey(sbId, body.hangarId)]);
 
         const placements: Array<{
           eventId: string;

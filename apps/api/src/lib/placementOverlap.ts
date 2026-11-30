@@ -37,16 +37,44 @@ export function gateAllowOverlapRequest(requested: boolean | undefined, canAllow
   return canAllowOverlap ? requested : undefined;
 }
 
+export type OccupancyIdentity = {
+  standId?: string | null;
+  layoutId?: string | null;
+  startAt: Date | string;
+  endAt: Date | string;
+  actualStartAt?: Date | string | null;
+  actualEndAt?: Date | string | null;
+};
+
+export function occupancyIdentityKey(slot: OccupancyIdentity): string {
+  const window = standOccupancyWindow(slot);
+  return `${slot.standId ?? ""}|${slot.layoutId ?? ""}|${window.startAt.getTime()}|${window.endAt.getTime()}`;
+}
+
+/** Та же стоянка и то же окно занятости. Порядок слотов не важен. */
+export function sameStandOccupancy(before: OccupancyIdentity[], after: OccupancyIdentity[]): boolean {
+  const left = before.filter((slot) => slot.standId).map(occupancyIdentityKey).sort();
+  const right = after.filter((slot) => slot.standId).map(occupancyIdentityKey).sort();
+  return left.length === right.length && left.every((key, index) => key === right[index]);
+}
+
+/**
+ * Пропуск проверки только на явное разрешение в этом запросе.
+ * Сохранённый флаг без смены стоянки позволяет править карточку и не расширяет исключение на новое место.
+ * Снятие флага всегда включает проверку.
+ */
 export function resolveAllowOverlap(params: {
   requested?: boolean;
   stored?: boolean;
-  existingOverlap: boolean;
+  sameOccupancy?: boolean;
 }): { skipChecks: boolean; storedValue: boolean } {
   const stored = Boolean(params.stored);
-  const skipChecks = Boolean(params.requested || stored || params.existingOverlap);
+  const explicitAllow = params.requested === true;
+  const clearing = params.requested === false;
+  const skipChecks = explicitAllow || (stored && !clearing && params.sameOccupancy === true);
   let storedValue = stored;
-  if (params.existingOverlap || params.requested === true) storedValue = true;
-  else if (params.requested === false) storedValue = false;
+  if (explicitAllow) storedValue = true;
+  else if (clearing) storedValue = false;
   return { skipChecks, storedValue };
 }
 
