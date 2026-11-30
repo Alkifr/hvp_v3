@@ -1,11 +1,24 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 
+import { layoutGeometryWarnings } from "../../lib/layoutGeometry.js";
 import { zUuid } from "../../lib/zod.js";
 import { assertModelPermission } from "../../lib/rbac.js";
 
 const zBodyType = z.enum(["NARROW_BODY", "WIDE_BODY"]).optional().nullable();
 const zAircraftTypeIds = z.array(zUuid).optional();
+
+async function withGeometryWarnings(tx: any, stand: { layoutId: string }) {
+  const layout = await tx.hangarLayout.findUnique({
+    where: { id: stand.layoutId },
+    select: {
+      widthMeters: true,
+      heightMeters: true,
+      stands: { select: { id: true, code: true, x: true, y: true, w: true, h: true, rotate: true, isActive: true } }
+    }
+  });
+  return layout ? layoutGeometryWarnings(layout) : [];
+}
 
 function standAcceptsAircraftType(stand: { allowedAircraftTypes?: Array<{ aircraftTypeId: string }> }, aircraftTypeId?: string): boolean {
   if (!aircraftTypeId) return true;
@@ -73,7 +86,8 @@ export const standsRoutes: FastifyPluginAsync = async (app) => {
           skipDuplicates: true
         });
       }
-      return await tx.hangarStand.findUniqueOrThrow({ where: { id: stand.id }, include: standInclude });
+      const saved = await tx.hangarStand.findUniqueOrThrow({ where: { id: stand.id }, include: standInclude });
+      return { ...saved, geometryWarnings: await withGeometryWarnings(tx, saved) };
     });
   });
 
@@ -107,7 +121,8 @@ export const standsRoutes: FastifyPluginAsync = async (app) => {
           });
         }
       }
-      return await tx.hangarStand.findUniqueOrThrow({ where: { id }, include: standInclude });
+      const saved = await tx.hangarStand.findUniqueOrThrow({ where: { id }, include: standInclude });
+      return { ...saved, geometryWarnings: await withGeometryWarnings(tx, saved) };
     });
   });
 

@@ -61,7 +61,7 @@ export const FIELD_LABEL: Record<string, string> = {
   lineBase: "L/B",
   deadlineAt: "DeadLine",
   deadlineAtLocal: "DeadLine",
-  allowOverlap: "Разрешить пересечение",
+  allowOverlap: "Разрешить нахлёст",
   multiPlacement: "Несколько размещений",
   virtualAircraft: "Виртуальный борт",
   placements: "Этапы размещения",

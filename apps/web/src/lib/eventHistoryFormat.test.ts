@@ -232,7 +232,7 @@ test("saving the card does not log dates and placements that only lost seconds",
     ["allowOverlap"]
   );
   const [row] = historyTableRows(entries[0]!);
-  assert.equal(row?.field, "Разрешить пересечение");
+  assert.equal(row?.field, "Разрешить нахлёст");
   assert.equal(row?.previous, "нет");
   assert.equal(row?.current, "да");
   assert.equal(formatActionLabel("UPDATE", changes), "Изменено пересечение");

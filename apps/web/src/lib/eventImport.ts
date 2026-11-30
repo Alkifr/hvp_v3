@@ -31,6 +31,7 @@ export type EventImportPreviewRow = {
   eventStatusName?: string | null;
   warnings?: string[];
   error?: string;
+  allowOverlap?: boolean;
 };
 
 export type EventImportPreviewResult = {
@@ -224,7 +225,8 @@ export async function previewEventsInChunks(
 
 export async function importEventsInChunks(
   rows: Array<Record<string, unknown>>,
-  onProgress?: (progress: EventImportProgress) => void
+  onProgress?: (progress: EventImportProgress) => void,
+  options?: { allowFileOverlap?: boolean }
 ): Promise<EventImportWriteResult> {
   const chunks = chunkImportRows(rows);
   const acc = emptyWriteResult();
@@ -243,6 +245,7 @@ export async function importEventsInChunks(
       });
       const res = await apiPost<EventImportWriteResult>("/api/events/import", {
         rowOffset: offset,
+        ...(options?.allowFileOverlap ? { allowFileOverlap: true } : {}),
         ...(acc.createdEventIds?.length ? { ignoreEventIds: acc.createdEventIds } : {}),
         rows: normalizeImportRowsDates(chunk)
       });

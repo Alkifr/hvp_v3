@@ -6,6 +6,7 @@ import * as XLSX from "xlsx";
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from "../../lib/api";
 import { applyCleanupChunks } from "../../lib/cleanupBatch";
 import { isValidDateInput } from "../../lib/dateInput";
+import { endOfMskDayIso, startOfMskDayIso } from "../../lib/localDate";
 import { ganttIndexWindow } from "../../lib/ganttVirtualize";
 import { statusCatalogLabel } from "../../lib/eventStatusCatalog";
 import {
@@ -546,8 +547,8 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
     ...(cleanupEventTypeId ? { eventTypeId: cleanupEventTypeId } : {}),
     ...(cleanupAircraftTypeId ? { aircraftTypeId: cleanupAircraftTypeId } : {}),
     ...(cleanupAircraftId ? { aircraftId: cleanupAircraftId } : {}),
-    ...(isValidDateInput(cleanupFrom) ? { from: new Date(`${cleanupFrom}T00:00:00`).toISOString() } : {}),
-    ...(isValidDateInput(cleanupTo) ? { to: new Date(`${cleanupTo}T23:59:59`).toISOString() } : {}),
+    ...(isValidDateInput(cleanupFrom) && startOfMskDayIso(cleanupFrom) ? { from: startOfMskDayIso(cleanupFrom) } : {}),
+    ...(isValidDateInput(cleanupTo) && endOfMskDayIso(cleanupTo) ? { to: endOfMskDayIso(cleanupTo) } : {}),
     ...(cleanupConfirmBulk ? { confirmBulk: true } : {})
   });
   const cleanupHasFilters = Boolean(

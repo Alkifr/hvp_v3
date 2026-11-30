@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 
+import { layoutGeometryWarnings } from "../../lib/layoutGeometry.js";
 import { zUuid } from "../../lib/zod.js";
 import { assertModelPermission } from "../../lib/rbac.js";
 
@@ -326,7 +327,19 @@ export const layoutsRoutes: FastifyPluginAsync = async (app) => {
       })
       .parse(req.body);
 
-    return await app.prisma.hangarLayout.update({ where: { id }, data: body });
+    const saved = await app.prisma.hangarLayout.update({ where: { id }, data: body });
+    const stands = await app.prisma.hangarStand.findMany({
+      where: { layoutId: id },
+      select: { id: true, code: true, x: true, y: true, w: true, h: true, rotate: true, isActive: true }
+    });
+    return {
+      ...saved,
+      geometryWarnings: layoutGeometryWarnings({
+        widthMeters: saved.widthMeters,
+        heightMeters: saved.heightMeters,
+        stands
+      })
+    };
   });
 
   app.delete("/:id", async (req) => {

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as XLSX from "xlsx";
 
 import {
@@ -12,6 +12,8 @@ import {
 } from "../../lib/eventImport";
 import { downloadEventImportTemplate } from "../../lib/importTemplates";
 import { formatLineBase } from "../../lib/lineBase";
+import { hasPermission } from "../../lib/permissionCatalog";
+import { authMe } from "../auth/authApi";
 import { useActiveSandbox } from "../components/SandboxSwitcher";
 
 type PreviewStatusFilter = "" | "ok" | "warn" | "duplicate" | "error";
@@ -136,8 +138,8 @@ function EventImportGuideReference() {
         Квалификации ME, AV, INT, NDT, SHOP, CabRep.
       </p>
       <div className="eventImportColumnRules">
-        <p><strong>Предупреждение</strong> Дубль того же борта и типа, нахлёст места или схемы, чужой оператор или тип ВС, начало слота позже DeadLine.</p>
-        <p><strong>Ошибка</strong> Нет борта, типа, ангара или цеха, неверные даты, неактивный справочник, статус «Удалено».</p>
+        <p><strong>Предупреждение</strong> Дубль того же борта и типа, нахлёст внутри файла, чужой оператор или тип ВС, начало слота позже DeadLine. Нахлёст внутри файла записывается только после подтверждения и при праве разрешать нахлёст.</p>
+        <p><strong>Ошибка</strong> Нет борта, типа, ангара или цеха, неверные даты, неактивный справочник, статус «Удалено», место или схема уже заняты в плане.</p>
       </div>
     </section>
   );
@@ -182,8 +184,15 @@ export function EventImportView(props: { hideHero?: boolean; onOpenMassPlan?: ()
   const [importResult, setImportResult] = useState<any | null>(null);
   const [statusFilter, setStatusFilter] = useState<PreviewStatusFilter>("");
   const [jobProgress, setJobProgress] = useState<EventImportProgress | null>(null);
+  const [confirmFileOverlap, setConfirmFileOverlap] = useState(false);
+  const meQ = useQuery({ queryKey: ["auth", "me"], queryFn: () => authMe(), retry: 0, staleTime: 60_000 });
+  const me = meQ.data && meQ.data.ok ? meQ.data.user : null;
+  const canOverlap = hasPermission(me?.permissions, "gantt:overlap");
 
   const previewRows = ((importResult as any)?.rows ?? []) as EventImportPreviewRow[];
+  const fileOverlap = previewRows.some(
+    (row) => row.allowOverlap || (row.warnings ?? []).some((warning) => warning.includes("Нахлёст внутри файла"))
+  );
   const resultErrors = (((importResult as any)?.errors ?? []) as Array<{ rowIndex: number; message: string }>);
 
   const statusCounts = useMemo(() => {
@@ -215,13 +224,14 @@ export function EventImportView(props: { hideHero?: boolean; onOpenMassPlan?: ()
     },
     onSuccess: (res) => {
       setStatusFilter("");
+      setConfirmFileOverlap(false);
       setImportResult(res);
     },
     onSettled: () => setJobProgress(null)
   });
 
   const importM = useMutation({
-    mutationFn: (rows: any[]) => importEventsInChunks(rows, setJobProgress),
+    mutationFn: (rows: any[]) => importEventsInChunks(rows, setJobProgress, { allowFileOverlap: confirmFileOverlap }),
     onMutate: () => {
       setJobProgress(null);
       setImportError(null);
@@ -384,9 +394,28 @@ export function EventImportView(props: { hideHero?: boolean; onOpenMassPlan?: ()
             {previewM.isPending ? "Проверяем…" : "Предпросмотр"}
           </button>
 
+          {fileOverlap ? (
+            <label className="eventImportOverlapConfirm">
+              <input
+                type="checkbox"
+                checked={confirmFileOverlap}
+                disabled={!canOverlap || isBusy}
+                onChange={(e) => setConfirmFileOverlap(e.target.checked)}
+              />
+              Разрешить нахлёст внутри файла
+              {canOverlap ? "" : " (нет права)"}
+            </label>
+          ) : null}
+
           <button
             className="btn btnPrimary"
-            disabled={!importRows?.length || isBusy || Boolean(importError) || !(importResult as any)?.summary?.dryRun}
+            disabled={
+              !importRows?.length ||
+              isBusy ||
+              Boolean(importError) ||
+              !(importResult as any)?.summary?.dryRun ||
+              (fileOverlap && (!confirmFileOverlap || !canOverlap))
+            }
             onClick={() => {
               if (!importRows?.length) return;
               importM.mutate(importRows);

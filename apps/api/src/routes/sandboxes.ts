@@ -630,7 +630,7 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
           aircraft: { select: { tailNumber: true } },
           eventType: { select: { name: true, color: true } },
           hangar: { select: { name: true } },
-          reservations: { include: { stand: { select: { code: true, name: true } } }, orderBy: [{ startAt: "asc" }] }
+          reservations: { include: { stand: { select: { code: true, name: true } }, layout: { select: { hangarId: true } } }, orderBy: [{ startAt: "asc" }] }
         },
         orderBy: [{ startAt: "asc" }]
       }),
@@ -645,7 +645,7 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
           aircraft: { select: { tailNumber: true } },
           eventType: { select: { name: true } },
           hangar: { select: { name: true } },
-          reservations: { include: { stand: { select: { code: true } } }, orderBy: [{ startAt: "asc" }] }
+          reservations: { include: { stand: { select: { code: true } }, layout: { select: { hangarId: true } } }, orderBy: [{ startAt: "asc" }] }
         },
         orderBy: [{ startAt: "asc" }]
       })
@@ -679,12 +679,21 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
       const seReservation = se.reservations[0] ?? null;
       const standCode = seReservation?.stand?.code ?? null;
       const conflicts = prodEvents
-        .filter((pe) => {
-          const peReservation = pe.reservations[0] ?? null;
-          if (!seReservation || !peReservation) return false;
-          if (seReservation.standId !== peReservation.standId) return false;
-          return seReservation.startAt < peReservation.endAt && seReservation.endAt > peReservation.startAt;
-        })
+        .filter((pe) =>
+          se.reservations.some((sr) =>
+            pe.reservations.some((pr) => {
+              const sameTime = sr.startAt < pr.endAt && sr.endAt > pr.startAt;
+              if (!sameTime) return false;
+              if (sr.standId === pr.standId) return true;
+              return Boolean(
+                sr.layout?.hangarId &&
+                  pr.layout?.hangarId &&
+                  sr.layout.hangarId === pr.layout.hangarId &&
+                  sr.layoutId !== pr.layoutId
+              );
+            })
+          )
+        )
         .map((pe) => ({
           ...(() => {
             const peReservation = pe.reservations[0] ?? null;
@@ -822,6 +831,7 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
             layoutId: src.layoutId,
             notes: src.notes,
             comment: (src as { comment?: string | null }).comment ?? null,
+            allowOverlap: Boolean((src as { allowOverlap?: boolean }).allowOverlap),
             // В prod событие становится новым корнем; lineage указывает на sandbox-источник
             originEventId: null,
             sourceEventId: src.id,
@@ -875,10 +885,53 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
         }
 
         const reservations = await tx.standReservation.findMany({
-          where: { eventId: { in: srcIds }, sandboxId }
+          where: { eventId: { in: srcIds }, sandboxId },
+          include: { layout: { select: { hangarId: true, name: true } } }
         });
         let createdReservations = 0;
         if (reservations.length > 0) {
+          const { hangarLockKey, lockOccupancy, standLockKey } = await import("../lib/occupancyLock.js");
+          await lockOccupancy(
+            tx,
+            reservations.flatMap((reservation) => [
+              standLockKey(null, reservation.standId),
+              hangarLockKey(null, reservation.layout.hangarId)
+            ])
+          );
+          const activeEvent = { status: { notIn: [EventStatus.CANCELLED, EventStatus.DELETED] } };
+          for (const reservation of reservations) {
+            const standHit = await tx.standReservation.findFirst({
+              where: {
+                sandboxId: null,
+                standId: reservation.standId,
+                startAt: { lt: reservation.endAt },
+                endAt: { gt: reservation.startAt },
+                event: activeEvent
+              },
+              select: { id: true }
+            });
+            if (standHit) {
+              const err: any = new Error("Перенос отменён: место уже занято в рабочем контуре");
+              err.statusCode = 409;
+              throw err;
+            }
+            const layoutHit = await tx.standReservation.findFirst({
+              where: {
+                sandboxId: null,
+                layoutId: { not: reservation.layoutId },
+                startAt: { lt: reservation.endAt },
+                endAt: { gt: reservation.startAt },
+                layout: { hangarId: reservation.layout.hangarId },
+                event: activeEvent
+              },
+              select: { id: true }
+            });
+            if (layoutHit) {
+              const err: any = new Error("Перенос отменён: в ангаре уже используется другая схема");
+              err.statusCode = 409;
+              throw err;
+            }
+          }
           const toCreate = reservations.map((r) => ({
             eventId: eventIdMap.get(r.eventId)!,
             placementId: r.placementId ? (placementIdMap.get(r.placementId) ?? null) : null,

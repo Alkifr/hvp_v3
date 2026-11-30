@@ -11,12 +11,14 @@ import {
   parseLineBase,
   resolveEventLineBase
 } from "../../lib/lineBase.js";
+import { hangarLockKey, lockOccupancy, standLockKey } from "../../lib/occupancyLock.js";
 import {
-  eventHasExistingSlotOverlap,
   gateAllowOverlapRequest,
   resolveAllowOverlap,
+  sameStandOccupancy,
   standOccupancyWindow
 } from "../../lib/placementOverlap.js";
+import { assertStandAllowsAircraft, standAllowsAircraftType } from "../../lib/standAdmission.js";
 import { resolveStandLocation } from "../../lib/standLocation.js";
 import {
   DONE_DEADLINE_LOCK_MESSAGE,
@@ -87,6 +89,14 @@ function assertCanWriteEvent(req: any) {
     return;
   }
   assertPermission(req, "events:write");
+}
+
+function assertCanImportEvents(req: any) {
+  if (req.sandbox) {
+    assertCanWrite(req);
+    return;
+  }
+  assertPermission(req, "import:write");
 }
 
 function assertCanWriteTow(req: any) {
@@ -605,15 +615,39 @@ async function replaceEventPlacements(tx: any, params: {
     select: { id: true, placementId: true, startAt: true, endAt: true }
   });
 
+  const owner = await tx.maintenanceEvent.findUnique({
+    where: { id: params.eventId },
+    select: { aircraft: { select: { typeId: true } }, virtualAircraft: true }
+  });
+  const aircraftTypeId =
+    owner?.aircraft?.typeId ??
+    ((owner?.virtualAircraft as { aircraftTypeId?: string } | null)?.aircraftTypeId ?? null);
+
+  const locatedPlacements = [];
+  for (const p of placements) {
+    const located = await resolvePlacementLocation(tx, p);
+    locatedPlacements.push({ placement: p, location: resolveStandLocation(located) });
+  }
+  await lockOccupancy(
+    tx,
+    locatedPlacements.flatMap((item) => [
+      item.location.standId ? standLockKey(params.sandboxId, item.location.standId) : "",
+      item.location.hangarId ? hangarLockKey(params.sandboxId, item.location.hangarId) : ""
+    ])
+  );
+
   await tx.standReservation.deleteMany({ where: { eventId: params.eventId } });
   await tx.eventPlacement.deleteMany({ where: { eventId: params.eventId } });
 
   let firstLocation: { hangarId: string | null; layoutId: string | null } = { hangarId: null, layoutId: null };
   const createdPlacements: TowLinkPlacement[] = [];
-  for (const [idx, p] of placements.entries()) {
-    const located = await resolvePlacementLocation(tx, p);
-    const location = resolveStandLocation(located);
+  for (const [idx, item] of locatedPlacements.entries()) {
+    const p = item.placement;
+    const location = item.location;
     if (idx === 0) firstLocation = { hangarId: location.hangarId, layoutId: location.layoutId };
+    if (location.occupiesStand && location.standId) {
+      await assertStandAllowsAircraft(tx, location.standId, aircraftTypeId);
+    }
     await assertPlacementConflicts(tx, {
       sandboxId: params.sandboxId,
       eventId: params.eventId,
@@ -1267,7 +1301,7 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
     const overlap = resolveAllowOverlap({
       requested: gateAllowOverlapRequest(body.allowOverlap, requirePermission(req, "gantt:overlap")),
       stored: Boolean((event as { allowOverlap?: boolean }).allowOverlap),
-      existingOverlap: await eventHasExistingSlotOverlap(app.prisma, { sandboxId: sbId, eventId })
+      sameOccupancy: sameStandOccupancy(event.placements, body.placements)
     });
     const before = event.placements.map((p) => ({
       startAt: p.startAt.toISOString(),
@@ -1333,7 +1367,7 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
   // Поддерживает dryRun=true для "предпросмотра" без создания.
   // Крупные файлы клиент шлёт пакетами (rowOffset / ignoreEventIds), чтобы уложиться в таймаут прокси.
   app.post("/import", async (req) => {
-    assertCanWriteEvent(req);
+    assertCanImportEvents(req);
 
     const zOptionalDateCell = z.union([z.string(), z.date(), z.number(), z.null()]).optional();
     const zOptionalLaborCell = z.union([z.string(), z.number(), z.null()]).optional();
@@ -1345,8 +1379,9 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
         dryRun: z.boolean().optional(),
         // Смещение номера строки Excel (0 = первая строка данных = лист.строка 2), для пакетной отправки.
         rowOffset: z.number().int().min(0).max(4999).optional(),
-        // События предыдущих пакетов того же импорта — чтобы нахлёст внутри файла оставался предупреждением, а не ошибкой.
+        // События предыдущих пакетов того же файла. Нахлёст с ними — внутри файла, не с уже живущим планом.
         ignoreEventIds: z.array(zUuid).max(5000).optional(),
+        allowFileOverlap: z.boolean().optional(),
         rows: z
           .array(
             z
@@ -1513,7 +1548,8 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
       code: true,
       layoutId: true,
       isActive: true,
-      layout: { select: { hangarId: true, code: true, name: true, isActive: true } }
+      layout: { select: { hangarId: true, code: true, name: true, isActive: true } },
+      allowedAircraftTypes: { select: { aircraftTypeId: true } }
     } as const;
     const [standActiveAll, standInactiveAll] =
       hangarIds.length > 0
@@ -1624,7 +1660,8 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
       standCode: string,
       startAt: Date,
       endAt: Date,
-      warnings: string[]
+      warnings: string[],
+      aircraftTypeId: string | null
     ): { standId: string; layoutId: string; layoutLabel: string; allowOverlap: boolean } => {
       const standKey = `${hangar.id}|${standCode}`;
       const stands = standsByHangarAndCode.get(standKey) ?? [];
@@ -1641,21 +1678,27 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
         throw new Error(`Не найдено активное место ${standCode} в ангаре ${hangar.name}`);
       }
 
-      // Занятое место и чужая схема — не ошибка импорта: событие садится с нахлёстом.
       let allowOverlap = false;
-      let layoutCompatible = stands.filter((s) => !existingLayoutConflict(hangar.id, s.layoutId, startAt, endAt));
+      const typedStands = stands.filter((s) =>
+        standAllowsAircraftType(
+          (s.allowedAircraftTypes ?? []).map((link) => link.aircraftTypeId),
+          aircraftTypeId
+        )
+      );
+      if (typedStands.length === 0) {
+        throw new Error(`Место ${standCode} в ангаре ${hangar.name} не разрешено для типа ВС`);
+      }
+      const layoutCompatible = typedStands.filter((s) => !existingLayoutConflict(hangar.id, s.layoutId, startAt, endAt));
 
       if (layoutCompatible.length === 0) {
         const foreign =
           (layoutLocksByHangar.get(hangar.id) ?? []).find((lock) => overlaps(startAt, endAt, lock.start, lock.end)) ??
           null;
-        if (foreign) {
-          warnings.push(
-            `Нахлёст схем в ангаре «${hangar.name}»: уже используется «${foreign.layoutName}» (${foreign.label}). Событие будет импортировано с нахлёстом.`
-          );
-        }
-        layoutCompatible = stands;
-        allowOverlap = true;
+        throw new Error(
+          foreign
+            ? `Нахлёст схем в ангаре «${hangar.name}»: уже используется «${foreign.layoutName}» (${foreign.label}). Строка не импортируется.`
+            : `В ангаре «${hangar.name}» на этот период уже используется другая схема. Строка не импортируется.`
+        );
       }
 
       // Предпочитаем схему, уже занятую в этом периоде (план или файл), затем место без нахлёста.
@@ -1671,14 +1714,13 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
       const pool = sameLayoutPreferred.length > 0 ? sameLayoutPreferred : layoutCompatible;
 
       const freeOfExisting = pool.filter((s) => !existingStandConflict(s.id, startAt, endAt));
-      const standPool = freeOfExisting.length > 0 ? freeOfExisting : pool;
       if (freeOfExisting.length === 0) {
         const busy = existingStandConflict(pool[0]!.id, startAt, endAt);
-        warnings.push(
-          `Нахлёст места ${standCode}: уже занято событием ${busy?.event.title ?? "в плане"} (${busy ? eventAircraftLabel(busy.event) : "—"}). Событие будет импортировано с нахлёстом.`
+        throw new Error(
+          `Место ${standCode} уже занято: ${busy?.event.title ?? "событие в плане"} (${busy ? eventAircraftLabel(busy.event) : "—"}). Строка не импортируется.`
         );
-        allowOverlap = true;
       }
+      const standPool = freeOfExisting;
 
       const free =
         standPool.find((s) => !plannedStandConflict(s.id, startAt, endAt) && !plannedLayoutConflict(hangar.id, s.layoutId, startAt, endAt)) ??
@@ -1828,7 +1870,7 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
         let resolvedStand: { standId: string; layoutId: string; layoutLabel: string; allowOverlap: boolean } | null = null;
         if (standCode) {
           if (!hangar) throw new Error("Указано HangarStand, но не указан/не найден Hangar (нужен для поиска места)");
-          resolvedStand = resolveImportStand(hangar, standCode, startAt, endAt, warnings);
+          resolvedStand = resolveImportStand(hangar, standCode, startAt, endAt, warnings, aircraft.typeId ?? null);
         }
 
         const workshopRaw = pickImportCell(r as Record<string, unknown>, workshopCellAliases);
@@ -2124,6 +2166,7 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
           }
 
           if (location.occupiesStand && location.standId && location.layoutId && location.hangarId) {
+            await lockOccupancy(tx, [standLockKey(sbId, location.standId), hangarLockKey(sbId, location.hangarId)]);
             const occupied = standOccupancyWindow({ startAt, endAt, actualStartAt, actualEndAt });
             const activeEvent = { status: { notIn: [EventStatus.CANCELLED, EventStatus.DELETED] } };
             const [standConflicts, layoutConflictRows, factConflicts] = await Promise.all([
@@ -2159,11 +2202,22 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
                 select: { eventId: true }
               })
             ]);
-            const overlapsExisting =
+            const foreignOverlap =
               standConflicts.some((row) => !importedEventIds.has(row.eventId)) ||
               layoutConflictRows.some((row) => !importedEventIds.has(row.eventId)) ||
               factConflicts.some((row) => !importedEventIds.has(row.eventId));
-            if (overlapsExisting) {
+            const fileOverlap =
+              Boolean(previewRows[i]!.allowOverlap) ||
+              standConflicts.some((row) => importedEventIds.has(row.eventId)) ||
+              layoutConflictRows.some((row) => importedEventIds.has(row.eventId)) ||
+              factConflicts.some((row) => importedEventIds.has(row.eventId));
+            if (foreignOverlap) {
+              throw new Error("Место уже занято в плане. Строка не импортируется.");
+            }
+            if (fileOverlap && (!body.allowFileOverlap || !requirePermission(req, "gantt:overlap"))) {
+              throw new Error("Нахлёст внутри файла нужно подтвердить. Нужно право разрешать нахлёст на плане.");
+            }
+            if (fileOverlap && !previewRows[i]!.allowOverlap) {
               await tx.maintenanceEvent.update({ where: { id: created.id }, data: { allowOverlap: true } });
             }
           }
@@ -2694,14 +2748,6 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
       stored: (existing as { lineBase?: "LINE" | "BASE" | null }).lineBase ?? null,
       workshopChanged
     });
-    const overlap = resolveAllowOverlap({
-      requested: gateAllowOverlapRequest(allowOverlap, requirePermission(req, "gantt:overlap")),
-      stored: Boolean((existing as { allowOverlap?: boolean }).allowOverlap),
-      existingOverlap: await eventHasExistingSlotOverlap(app.prisma, {
-        sandboxId: sandboxIdFor(req),
-        eventId: id
-      })
-    });
     const scheduleLocked = isDoneScheduleLocked(existing.status, body.status);
     if (
       patchTouchesDoneScheduleLock(
@@ -2839,6 +2885,46 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
       aircraftId: nextAircraftId,
       virtualAircraft: nextVirtualAircraft,
       status: statusReconciled.status
+    });
+
+    const placementListChanged = !scheduleLocked && placements !== undefined;
+    const willSyncSingle =
+      !scheduleLocked &&
+      placements === undefined &&
+      (body.startAt !== undefined ||
+        body.endAt !== undefined ||
+        body.hangarId !== undefined ||
+        body.layoutId !== undefined) &&
+      ((existing.placements ?? []).length <= 1);
+    const previousLocation = defaultPlacementFromEvent(existing);
+    const nextHangarId = body.hangarId === undefined ? previousLocation.hangarId : body.hangarId;
+    const nextLayoutId = body.layoutId === undefined ? previousLocation.layoutId : body.layoutId;
+    const layoutChanged =
+      body.layoutId !== undefined && (body.layoutId ?? null) !== (previousLocation.layoutId ?? null);
+    const nextSingle = resolveStandLocation({
+      hangarId: nextHangarId,
+      layoutId: nextLayoutId,
+      standId: layoutChanged ? null : previousLocation.standId
+    });
+    const nextOccupancy =
+      scheduleLocked || (!placementListChanged && !willSyncSingle)
+        ? (existing.placements ?? [])
+        : placementListChanged
+          ? (placements ?? [])
+          : [
+              {
+                standId: nextSingle.standId,
+                layoutId: nextSingle.layoutId,
+                startAt: nextStart,
+                endAt: nextEnd,
+                actualStartAt: statusReconciled.actualStartAt,
+                actualEndAt: statusReconciled.actualEndAt
+              }
+            ];
+    const overlap = resolveAllowOverlap({
+      requested: gateAllowOverlapRequest(allowOverlap, requirePermission(req, "gantt:overlap")),
+      stored: Boolean((existing as { allowOverlap?: boolean }).allowOverlap),
+      sameOccupancy: sameStandOccupancy(existing.placements ?? [], nextOccupancy)
     });
 
     patchData = {

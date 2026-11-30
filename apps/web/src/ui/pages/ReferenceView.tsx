@@ -594,27 +594,43 @@ export function ReferenceView() {
 
   const createM = useMutation({
     mutationFn: (payload: any) => apiPost<any>(url, payload),
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
       await qc.invalidateQueries({ queryKey: ["ref", kind] });
       await qc.invalidateQueries({ queryKey: ["ref", kind, filterHangarId, filterLayoutId] });
       // HangarView использует отдельный ключ для деталей раскладки
       if (kind === "stands" || kind === "layouts") {
         await qc.invalidateQueries({ queryKey: ["layout"] });
       }
-      showFeedback("success", `${REF_SINGULAR[kind]} добавлен(а). Справочник обновлён.`);
+      const warnings = Array.isArray((saved as { geometryWarnings?: string[] })?.geometryWarnings)
+        ? (saved as { geometryWarnings: string[] }).geometryWarnings
+        : [];
+      showFeedback(
+        warnings.length > 0 ? "info" : "success",
+        warnings.length > 0
+          ? `${REF_SINGULAR[kind]} добавлен(а). ${warnings.join(" ")}`
+          : `${REF_SINGULAR[kind]} добавлен(а). Справочник обновлён.`
+      );
     },
     onError: (err) => showFeedback("error", `Не удалось добавить запись: ${String((err as any)?.message ?? err)}`)
   });
 
   const updateM = useMutation({
     mutationFn: (p: { id: string; payload: any }) => apiPatch<any>(`${url}/${p.id}`, p.payload),
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
       await qc.invalidateQueries({ queryKey: ["ref", kind] });
       await qc.invalidateQueries({ queryKey: ["ref", kind, filterHangarId, filterLayoutId] });
       if (kind === "stands" || kind === "layouts") {
         await qc.invalidateQueries({ queryKey: ["layout"] });
       }
-      showFeedback("success", `${REF_SINGULAR[kind]} сохранён(а). Изменения применены.`);
+      const warnings = Array.isArray((saved as { geometryWarnings?: string[] })?.geometryWarnings)
+        ? (saved as { geometryWarnings: string[] }).geometryWarnings
+        : [];
+      showFeedback(
+        warnings.length > 0 ? "info" : "success",
+        warnings.length > 0
+          ? `${REF_SINGULAR[kind]} сохранён(а). ${warnings.join(" ")}`
+          : `${REF_SINGULAR[kind]} сохранён(а). Изменения применены.`
+      );
     },
     onError: (err) => showFeedback("error", `Не удалось сохранить изменения: ${String((err as any)?.message ?? err)}`)
   });

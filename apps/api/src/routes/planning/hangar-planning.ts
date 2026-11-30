@@ -32,6 +32,7 @@ type SummaryEvent = {
   bodyType: BodyType;
   eventTypeId: string | null;
   eventTypeName: string | null;
+  updatedAt?: Date;
   startAt: Date;
   endAt: Date;
   hangarId: string | null;
@@ -99,7 +100,7 @@ function allowedAircraftTypeIds(stand: any): string[] {
 }
 
 function standAccepts(standAircraftTypeIds: string[], eventAircraftTypeIdValue: string | null): boolean {
-  return standAircraftTypeIds.length === 0 || !eventAircraftTypeIdValue || standAircraftTypeIds.includes(eventAircraftTypeIdValue);
+  return standAircraftTypeIds.length === 0 || Boolean(eventAircraftTypeIdValue && standAircraftTypeIds.includes(eventAircraftTypeIdValue));
 }
 
 function buildSummaryEvent(event: any, bodyTypeByAircraftTypeId: Map<string, BodyType>): SummaryEvent {
@@ -114,6 +115,7 @@ function buildSummaryEvent(event: any, bodyTypeByAircraftTypeId: Map<string, Bod
     bodyType: eventBodyType(event, bodyTypeByAircraftTypeId),
     eventTypeId: eventEventTypeId(event),
     eventTypeName: event.eventType?.name ?? null,
+    updatedAt: event.updatedAt,
     startAt: event.startAt,
     endAt: event.endAt,
     hangarId: event.hangarId ? String(event.hangarId) : null,
@@ -132,7 +134,8 @@ function summaryEventFields(e: any, bodyTypeByAircraftTypeId: Map<string, BodyTy
     operatorId: eventOperatorId(e),
     bodyType: eventBodyType(e, bodyTypeByAircraftTypeId),
     eventTypeId: eventEventTypeId(e),
-    eventTypeName: e.eventType?.name ?? null
+    eventTypeName: e.eventType?.name ?? null,
+    updatedAt: e.updatedAt
   };
 }
 

@@ -42,6 +42,7 @@ import {
 import { DEADLINE_SLOT_HINT, slotStartAfterDeadline } from "../../lib/deadline";
 import { barPlannerWarnings, eventWarningLines, formatEventTooltip, type EventWarning, type LaborPresence } from "../../lib/eventTooltip";
 import { planDndDisplace, planDndLayoutLock, type DndDisplacePlan, type DndStandOccupant } from "../../lib/dndDisplace";
+import { buildDndReasonPreview, type DndReasonPreviewInput } from "../../lib/dndReasonPreview";
 import { planEdgeTows, type EdgePlacement } from "../../lib/edgeTowPlan";
 import { parseGanttViewShare, syncGanttViewHash } from "../../lib/viewShareUrl";
 import {
@@ -682,6 +683,7 @@ type DndDisplaceChange = {
 type DndMoveRequest = {
   eventId: string;
   hangarId: string;
+  baseUpdatedAt: string;
   bumpOnConflict: boolean;
   bumpedEventId?: string;
   layoutId?: string;
@@ -690,6 +692,8 @@ type DndMoveRequest = {
   bumpedEventLabels?: string[];
   /** Снимок предварительных изменений для диалога. На сервер не отправляется. */
   displaceChanges?: DndDisplaceChange[];
+  /** Было → стало для окна причины. На сервер не отправляется. */
+  reasonPreview?: DndReasonPreviewInput[];
 };
 type DndPlaceRequest = DndMoveRequest & { startAt: string; endAt: string };
 type DndBatchPlaceRequest = {
@@ -697,6 +701,9 @@ type DndBatchPlaceRequest = {
   hangarId: string;
   startAt: string;
   endAt: string;
+  versions: Array<{ eventId: string; baseUpdatedAt: string }>;
+  /** Было → стало для окна причины. На сервер не отправляется. */
+  reasonPreview?: DndReasonPreviewInput[];
 };
 
 type DndDragItem = { eventId: string; origStartMs: number; origEndMs: number };
@@ -1268,6 +1275,15 @@ function placeFromGanttRow(row: { title?: string; label?: string } | undefined):
     .replace(/\s*·\s*Нахлёст\s+\d+\s*$/i, "")
     .trim();
   return raw;
+}
+
+/** Куда встанет событие: на выбранную стоянку или на свободное место ангара, если стоянку назначает сервер. */
+function dndDropPlaceLabel(row: { title?: string; label?: string } | undefined, specificStand: boolean): string {
+  const place = placeFromGanttRow(row);
+  if (specificStand) return place || "Выбранное место";
+  const splitAt = place.indexOf(" / ");
+  const hangar = (splitAt >= 0 ? place.slice(0, splitAt) : place).trim();
+  return hangar ? `${hangar} / свободное место` : "Свободное место в ангаре";
 }
 
 function compactHangarLabel(name: string | null | undefined) {
@@ -5218,12 +5234,13 @@ export function GanttView() {
         const movedStartAt = new Date(drag.origStartMs).toISOString();
         const movedEndAt = new Date(drag.origEndMs).toISOString();
         const movedStatus = String(movedEv?.status ?? "");
+        const originPlace = placeFromGanttRow(rows.find((item) => item?.key === drag.originRowKey));
         const displaceChanges: DndDisplaceChange[] = [
           {
             eventId: drag.eventId,
             label: movedEv ? `${eventAircraftLabel(movedEv)} · ${movedEv.title}` : "Переносимое событие",
             role: "move",
-            currentPlace: eventCurrentPlace(movedEv),
+            currentPlace: originPlace || eventCurrentPlace(movedEv),
             nextPlace: targetPlace,
             currentStartAt: movedStartAt,
             currentEndAt: movedEndAt,
@@ -5418,10 +5435,49 @@ export function GanttView() {
       }
 
       const eventIds = d.eventIds.length > 0 ? d.eventIds : [d.eventId];
+      const sourceEvents = eventsForReasonRef.current;
+      const versionOf = (id: string) => sourceEvents.find((row) => row.id === id)?.updatedAt ?? "";
       const displace =
         eventIds.length === 1 &&
         t.intent === "bump" &&
         Boolean(t.layoutId && t.standId && (t.bumpedEventLabels?.length ?? 0) > 0);
+      const leader = sourceEvents.find((row) => row.id === d.eventId);
+      const leaderShift =
+        leader && preview.startAt ? new Date(preview.startAt).getTime() - new Date(leader.startAt).getTime() : 0;
+      const shiftMs = Number.isFinite(leaderShift) ? leaderShift : 0;
+      const shiftedBound = (value: string) => new Date(new Date(value).getTime() + shiftMs).toISOString();
+      const chartRows = hangarStandRowsRef.current ?? [];
+      const dropRow = chartRows.find((item) => item?.key === t.rowKey);
+      const originPlace = placeFromGanttRow(chartRows.find((item) => item?.key === d.originRowKey));
+      const specificStand = eventIds.length === 1 && Boolean(t.layoutId && t.standId);
+      const toPlace = dndDropPlaceLabel(dropRow, specificStand);
+      const reasonPreview: DndReasonPreviewInput[] = displace
+        ? (t.displaceChanges ?? []).map((row) => ({
+            eventId: row.eventId,
+            label: row.label,
+            note: row.role === "move" ? "Перенос" : "Смещение с места",
+            fromStart: row.currentStartAt,
+            fromEnd: row.currentEndAt,
+            toStart: row.nextStartAt,
+            toEnd: row.nextEndAt,
+            fromPlace: row.currentPlace,
+            toPlace: row.nextPlace,
+            fromStatus: row.currentStatus,
+            toStatus: row.nextStatus
+          }))
+        : eventIds.map((id) => {
+            const ev = sourceEvents.find((row) => row.id === id);
+            return {
+              eventId: id,
+              label: ev ? `${eventAircraftLabel(ev)} · ${ev.title}` : "Событие",
+              fromStart: ev?.startAt ?? "",
+              fromEnd: ev?.endAt ?? "",
+              toStart: ev && id !== d.eventId ? shiftedBound(ev.startAt) : preview.startAt,
+              toEnd: ev && id !== d.eventId ? shiftedBound(ev.endAt) : preview.endAt,
+              fromPlace: id === d.eventId && originPlace ? originPlace : eventCurrentPlace(ev),
+              toPlace
+            };
+          });
       const dndPayload = displace
         ? ({
             eventId: d.eventId,
@@ -5429,8 +5485,10 @@ export function GanttView() {
             layoutId: t.layoutId,
             standId: t.standId,
             bumpOnConflict: true,
+            baseUpdatedAt: versionOf(d.eventId),
             bumpedEventLabels: t.bumpedEventLabels,
             displaceChanges: t.displaceChanges,
+            reasonPreview,
             startAt: preview.startAt,
             endAt: preview.endAt
           } as DndPlaceRequest)
@@ -5439,33 +5497,30 @@ export function GanttView() {
               eventIds,
               hangarId: t.hangarId,
               startAt: preview.startAt,
-              endAt: preview.endAt
+              endAt: preview.endAt,
+              versions: eventIds.map((eventId) => ({ eventId, baseUpdatedAt: versionOf(eventId) })),
+              reasonPreview
             }
           : ({
               eventId: d.eventId,
               hangarId: t.hangarId,
               ...(t.layoutId && t.standId ? { layoutId: t.layoutId, standId: t.standId } : {}),
+              baseUpdatedAt: versionOf(d.eventId),
               bumpOnConflict: false,
+              reasonPreview,
               startAt: preview.startAt,
               endAt: preview.endAt
             } as DndPlaceRequest);
-      const sourceEvents = eventsForReasonRef.current;
-      const leader = sourceEvents.find((row) => row.id === d.eventId);
-      const leaderShift =
-        leader && preview.startAt ? new Date(preview.startAt).getTime() - new Date(leader.startAt).getTime() : 0;
       const needsReason =
         displace ||
         eventIds.some((id) => {
           const ev = sourceEvents.find((row) => row.id === id);
           if (!ev) return true;
-          const shift = Number.isFinite(leaderShift) ? leaderShift : 0;
-          const shiftedStart = new Date(new Date(ev.startAt).getTime() + shift).toISOString();
-          const shiftedEnd = new Date(new Date(ev.endAt).getTime() + shift).toISOString();
           return moveNeedsChangeReason({
             fromStart: ev.startAt,
             fromEnd: ev.endAt,
-            toStart: id === d.eventId ? preview.startAt : shiftedStart,
-            toEnd: id === d.eventId ? preview.endAt : shiftedEnd,
+            toStart: id === d.eventId ? preview.startAt : shiftedBound(ev.startAt),
+            toEnd: id === d.eventId ? preview.endAt : shiftedBound(ev.endAt),
             fromHangarId: (ev.hangar as { id?: string } | null)?.id ?? null,
             toHangarId: t.hangarId ?? null
           });
@@ -5587,6 +5642,7 @@ export function GanttView() {
           hangarId: (data as DndBatchPlaceRequest).hangarId,
           startAt: (data as DndBatchPlaceRequest).startAt,
           endAt: (data as DndBatchPlaceRequest).endAt,
+          versions: (data as DndBatchPlaceRequest).versions,
           ...reasonPayload
         });
       }
@@ -5607,6 +5663,7 @@ export function GanttView() {
         ...(body.endAt ? { endAt: body.endAt } : {}),
         ...(body.bumpedEventId ? { bumpedEventId: body.bumpedEventId } : {}),
         bumpOnConflict: Boolean(body.bumpOnConflict),
+        baseUpdatedAt: body.baseUpdatedAt,
         ...reasonPayload
       });
     },
@@ -6992,12 +7049,18 @@ export function GanttView() {
     pendingSave === "dndMove" && Array.isArray((pendingDnd as DndPlaceRequest | null)?.bumpedEventLabels)
       ? ((pendingDnd as DndPlaceRequest).bumpedEventLabels ?? [])
       : [];
-  const dndDisplaceChanges =
-    pendingSave === "dndMove" && Array.isArray((pendingDnd as DndPlaceRequest | null)?.displaceChanges)
-      ? ((pendingDnd as DndPlaceRequest).displaceChanges ?? [])
-      : [];
   const dndDisplaceConfirm = dndDisplaceLabels.length > 0;
   const confirmReasonOptional = Boolean(activeSandbox && dndDisplaceConfirm);
+  const dndReasonPreview = useMemo(() => {
+    if (pendingSave !== "dndMove" || !pendingDnd) return [];
+    const raw = (pendingDnd as { reasonPreview?: DndReasonPreviewInput[] }).reasonPreview ?? [];
+    return buildDndReasonPreview(
+      raw,
+      (start, end) =>
+        start && end ? `${formatTimelineDate(start, timelineTimeMode)} – ${formatTimelineDate(end, timelineTimeMode)}` : "—",
+      (code) => statusCatalogLabel(code, statusCatalog)
+    );
+  }, [pendingSave, pendingDnd, timelineTimeMode, statusCatalog]);
 
   const pullRemoteDraft = async () => {
     const id = draft?.id;
@@ -9771,7 +9834,7 @@ export function GanttView() {
         }
         onClose={() => setConfirmOpen(false)}
       >
-        <div className={dndDisplaceConfirm ? "evConfirm evConfirmWide" : "evConfirm"}>
+        <div className={dndReasonPreview.length > 1 ? "evConfirm evConfirmWide" : "evConfirm"}>
           <ChangeReasonFields
             ids={changeReasonIds}
             comment={changeReason}
@@ -9813,73 +9876,44 @@ export function GanttView() {
               </div>
             </div>
           ) : null}
-          {pendingSave === "dndMove" && dndDisplaceConfirm ? (
+          {pendingSave === "dndMove" ? (
             <div className="evDiff">
-              <div className="evDiffTitle">Предварительные изменения</div>
-              <table className="evDisplaceTable">
-                <thead>
-                  <tr>
-                    <th>Событие</th>
-                    <th>Текущее состояние</th>
-                    <th>Новое состояние</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(dndDisplaceChanges.length > 0
-                    ? dndDisplaceChanges
-                    : dndDisplaceLabels.map((label) => ({
-                        eventId: label,
-                        label,
-                        role: "displace" as const,
-                        currentPlace: "—",
-                        nextPlace: "Без ангара и места",
-                        currentStartAt: "",
-                        currentEndAt: "",
-                        nextStartAt: "",
-                        nextEndAt: "",
-                        currentStatus: "",
-                        nextStatus: "PENDING_EXECUTOR_APPROVAL"
-                      }))
-                  ).map((row) => {
-                    const period = (startAt: string, endAt: string) =>
-                      startAt && endAt
-                        ? `${formatTimelineDate(startAt, timelineTimeMode)} – ${formatTimelineDate(endAt, timelineTimeMode)}`
-                        : "";
-                    const stateText = (place: string, startAt: string, endAt: string, status: string) =>
-                      [place, period(startAt, endAt), status ? statusCatalogLabel(status, statusCatalog) : ""]
-                        .filter(Boolean)
-                        .join("\n");
-                    return (
-                      <tr key={row.eventId}>
-                        <td>
-                          <div className="evDisplaceEvent">{row.label}</div>
-                          <div className="muted">{row.role === "move" ? "Перенос" : "Смещение с места"}</div>
-                        </td>
-                        <td>
-                          {stateText(row.currentPlace, row.currentStartAt, row.currentEndAt, row.currentStatus)}
-                        </td>
-                        <td>{stateText(row.nextPlace, row.nextStartAt, row.nextEndAt, row.nextStatus)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : null}
-          {pendingSave === "dndMove" && !dndDisplaceConfirm ? (
-            <div className="evDiff">
-              <div className="evDiffTitle">
-                {Array.isArray((pendingDnd as any)?.eventIds) && (pendingDnd as any).eventIds.length > 1
-                  ? `Массовый перенос: ${(pendingDnd as any).eventIds.length} событий`
-                  : "Перенос события"}
-              </div>
-              <div className="muted">
-                Размещение/время будут изменены согласно предпросмотру
-                {Array.isArray((pendingDnd as any)?.eventIds) && (pendingDnd as any).eventIds.length > 1
-                  ? " (относительные сдвиги сохраняются)"
-                  : ""}
-                .
-              </div>
+              <div className="evDiffTitle">Было → стало</div>
+              {Array.isArray((pendingDnd as DndBatchPlaceRequest | null)?.eventIds) &&
+              ((pendingDnd as DndBatchPlaceRequest).eventIds?.length ?? 0) > 1 ? (
+                <div className="muted evDiffBatchNote">
+                  Массовый перенос: {(pendingDnd as DndBatchPlaceRequest).eventIds.length} событий. Относительные сдвиги
+                  сохраняются.
+                </div>
+              ) : null}
+              {dndReasonPreview.length === 0 ? (
+                <div className="muted">Период и место не меняются.</div>
+              ) : (
+                dndReasonPreview.map((item) => (
+                  <div key={`${item.eventId}:${item.note ?? ""}`} className="evDiffEvent">
+                    <div className="evDisplaceEvent">{item.label}</div>
+                    {item.note ? <div className="muted">{item.note}</div> : null}
+                    <div className="evDiffList evDiffValuesWrap">
+                      {item.lines.map((line) => (
+                        <div key={line.field} className="evDiffItem">
+                          <span className="evDiffField">{line.field}</span>
+                          <span className="evDiffValues">
+                            <span className="evDiffFrom" title={line.from}>
+                              {line.from}
+                            </span>
+                            <span className="evDiffArrow" aria-hidden="true">
+                              →
+                            </span>
+                            <span className="evDiffTo" title={line.to}>
+                              {line.to}
+                            </span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           ) : null}
           {pendingSave === "bulkStatus" ? (
