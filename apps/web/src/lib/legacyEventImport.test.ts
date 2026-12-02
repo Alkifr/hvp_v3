@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -163,28 +163,33 @@ test("a short ADD is not swallowed by a long ADD of the same tail", () => {
 });
 
 const migDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../ex_mig");
+const slotName = "Прoработка слотoв 2026.xlsx";
+const hangarName = "NEW Hangar visit Plan 2025-2027  27.11.2027.xlsx";
+const hasMigrationBooks = existsSync(path.join(migDir, slotName)) && existsSync(path.join(migDir, hangarName));
 
-test("real migration workbooks convert into import rows", () => {
-  const slotName = "Прoработка слотoв 2026.xlsx";
-  const hangarName = "NEW Hangar visit Plan 2025-2027  27.11.2027.xlsx";
-  const slot = readLegacyWorkbook(readFileSync(path.join(migDir, slotName)), slotName);
-  const hangar = readLegacyWorkbook(readFileSync(path.join(migDir, hangarName)), hangarName);
-  const conversion = convertLegacyWorkbooks([slot, hangar]);
-  assert.ok(conversion.rows.length > 2000, `rows ${conversion.rows.length}`);
-  assert.ok(conversion.rows.length < 5000, `rows ${conversion.rows.length}`);
-  for (const row of conversion.rows) {
-    assert.ok(row.Aircraft);
-    assert.ok(row.Event_name);
-    assert.ok(Date.parse(String(row.endAt)) > Date.parse(String(row.startAt)));
-    assert.equal(String(row.Aircraft).includes("XX"), false);
+test(
+  "real migration workbooks convert into import rows",
+  { skip: hasMigrationBooks ? false : "локальные книги миграции не входят в репозиторий" },
+  () => {
+    const slot = readLegacyWorkbook(readFileSync(path.join(migDir, slotName)), slotName);
+    const hangar = readLegacyWorkbook(readFileSync(path.join(migDir, hangarName)), hangarName);
+    const conversion = convertLegacyWorkbooks([slot, hangar]);
+    assert.ok(conversion.rows.length > 2000, `rows ${conversion.rows.length}`);
+    assert.ok(conversion.rows.length < 5000, `rows ${conversion.rows.length}`);
+    for (const row of conversion.rows) {
+      assert.ok(row.Aircraft);
+      assert.ok(row.Event_name);
+      assert.ok(Date.parse(String(row.endAt)) > Date.parse(String(row.startAt)));
+      assert.equal(String(row.Aircraft).includes("XX"), false);
+    }
+    assert.ok(conversion.rows.some((row) => row.Event_name === "ОТО"));
+    assert.ok(conversion.rows.some((row) => row.Hangar === "REN"));
+    assert.ok(conversion.rows.some((row) => row.Hangar === "KJA"));
+    assert.ok(conversion.rows.some((row) => row.Event_name === "C-check" && row.Hangar === "REN"));
+    assert.ok(conversion.rows.some((row) => typeof row.laborMps_ME === "number"));
+    const merged = conversion.sources.reduce((sum, item) => sum + item.merged, 0);
+    assert.ok(merged > 20, `merged ${merged}`);
+    const ren = conversion.sources.find((item) => item.sheet === "LIST REN");
+    assert.ok((ren?.kept ?? 0) > 200, `REN kept ${ren?.kept}`);
   }
-  assert.ok(conversion.rows.some((row) => row.Event_name === "ОТО"));
-  assert.ok(conversion.rows.some((row) => row.Hangar === "REN"));
-  assert.ok(conversion.rows.some((row) => row.Hangar === "KJA"));
-  assert.ok(conversion.rows.some((row) => row.Event_name === "C-check" && row.Hangar === "REN"));
-  assert.ok(conversion.rows.some((row) => typeof row.laborMps_ME === "number"));
-  const merged = conversion.sources.reduce((sum, item) => sum + item.merged, 0);
-  assert.ok(merged > 20, `merged ${merged}`);
-  const ren = conversion.sources.find((item) => item.sheet === "LIST REN");
-  assert.ok((ren?.kept ?? 0) > 200, `REN kept ${ren?.kept}`);
-});
+);
