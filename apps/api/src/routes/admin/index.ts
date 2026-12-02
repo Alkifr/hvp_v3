@@ -12,8 +12,19 @@ import { noteBulk } from "../../lib/liveBus.js";
 import { UserMsg } from "../../lib/userErrors.js";
 import { EventStatus } from "../../lib/eventStatusCatalog.js";
 import { CLEANUP_TX, CLEANUP_WRITE_BATCH, chunkList } from "../../lib/cleanupBatch.js";
-import { queryPresenceHeatmap } from "../../lib/userPresence.js";
+import { queryAllPresenceHeatmap, queryPresenceHeatmap } from "../../lib/userPresence.js";
 import { syncUserDbAccess } from "../../lib/pgAccess.js";
+import { isSmtpReady, sendMail, smtpConfigFromSettings, type SmtpConfig } from "../../lib/mailer.js";
+import {
+  USER_IMPORT_MAX_ROWS,
+  buildUserInviteLetter,
+  generateTempPassword,
+  planUserImportRows,
+  publicServiceUrl,
+  smtpNotReadyMessage,
+  summarizeUserImport,
+  type UserImportRequestRow
+} from "../../lib/userInvite.js";
 import { mailDigestRoutes } from "./mailDigest.js";
 import { announcementAdminRoutes } from "./announcements.js";
 import { runtimeAdminRoutes } from "./runtime.js";
@@ -214,12 +225,28 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
     const id = zUuid.parse((req.params as any).id);
     const body = z
       .object({
+        code: z.string().trim().min(2).max(32).optional(),
         name: z.string().trim().min(1).max(200).optional(),
         permissionIds: z.array(zId).optional()
       })
       .parse(req.body);
 
-    const role = await app.prisma.role.update({ where: { id }, data: { name: body.name } });
+    if (body.code) {
+      const taken = await app.prisma.role.findFirst({
+        where: { code: body.code, NOT: { id } },
+        select: { id: true }
+      });
+      if (taken) {
+        const err: any = new Error(`Роль с кодом «${body.code}» уже есть.`);
+        err.statusCode = 409;
+        throw err;
+      }
+    }
+
+    const role = await app.prisma.role.update({
+      where: { id },
+      data: { name: body.name, code: body.code }
+    });
 
     if (body.permissionIds) {
       const permissionIds = await expandRolePermissionIds(app, body.permissionIds);
@@ -296,6 +323,12 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
     });
   });
 
+  app.get("/presence", async (req) => {
+    assertPermission(req as any, "admin:users");
+    const heatmap = await queryAllPresenceHeatmap(app.prisma);
+    return { ok: true as const, scope: "all" as const, ...heatmap };
+  });
+
   app.get("/users/:id/presence", async (req) => {
     assertPermission(req as any, "admin:users");
     const id = zUuid.parse((req.params as any).id);
@@ -312,6 +345,27 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
     return { ok: true as const, user: { id: user.id, email: user.email, displayName: user.displayName }, ...heatmap };
   });
 
+  async function readySmtp(): Promise<SmtpConfig> {
+    const settings = await app.prisma.mailDigestSettings.findUnique({ where: { id: "default" } });
+    const smtp = settings ? smtpConfigFromSettings(settings) : null;
+    if (!settings || !smtp || !isSmtpReady(settings)) {
+      const err: any = new Error(smtpNotReadyMessage());
+      err.statusCode = 400;
+      throw err;
+    }
+    return smtp;
+  }
+
+  async function deliverInvite(smtp: SmtpConfig, user: { email: string; displayName: string | null }, password: string) {
+    const letter = buildUserInviteLetter({
+      email: user.email,
+      displayName: user.displayName,
+      password,
+      serviceUrl: publicServiceUrl()
+    });
+    return await sendMail(smtp, { to: [user.email], subject: letter.subject, text: letter.text, html: letter.html });
+  }
+
   app.post("/users", async (req) => {
     assertPermission(req as any, "admin:users");
     const body = z
@@ -319,10 +373,12 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
         email: z.string().trim().toLowerCase().email(),
         displayName: z.string().trim().min(1).max(200).optional(),
         password: z.string().min(8).max(200),
-        roleIds: z.array(zUuid).default([])
+        roleIds: z.array(zUuid).default([]),
+        sendInvite: z.boolean().optional()
       })
       .parse(req.body);
 
+    const smtp = body.sendInvite ? await readySmtp() : null;
     const passwordHash = await argon2.hash(body.password);
     const user = await app.prisma.user.create({
       data: {
@@ -336,10 +392,211 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
 
     await Promise.all(body.roleIds.map((roleId) => app.prisma.userRole.create({ data: { userId: user.id, roleId } })));
 
-    return await app.prisma.user.findUniqueOrThrow({
+    const created = await app.prisma.user.findUniqueOrThrow({
       where: { id: user.id },
       select: USER_LIST_SELECT
     });
+    if (!smtp) return created;
+
+    try {
+      await deliverInvite(smtp, created, body.password);
+      return { ...created, invite: { sent: true as const } };
+    } catch (e: any) {
+      return { ...created, invite: { sent: false as const, error: String(e?.message ?? e) } };
+    }
+  });
+
+  app.post("/users/import", async (req) => {
+    assertPermission(req as any, "admin:users");
+    const body = z
+      .object({
+        dryRun: z.boolean().optional(),
+        sendInvite: z.boolean().optional(),
+        rows: z
+          .array(
+            z.object({
+              rowIndex: z.number().int().min(1).max(100_000).optional(),
+              email: z.string().max(320).optional(),
+              displayName: z.string().max(400).optional(),
+              password: z.string().max(500).optional(),
+              roleCodes: z.union([z.string().max(500), z.array(z.string().max(64)).max(20)]).optional()
+            })
+          )
+          .min(1)
+          .max(USER_IMPORT_MAX_ROWS)
+      })
+      .parse(req.body ?? {});
+
+    const [existing, roles] = await Promise.all([
+      app.prisma.user.findMany({ select: { email: true } }),
+      app.prisma.role.findMany({ select: { id: true, code: true, name: true } })
+    ]);
+    const planned = planUserImportRows(body.rows as UserImportRequestRow[], {
+      existingEmails: existing.map((row: { email: string }) => row.email),
+      roles
+    });
+    const summary = summarizeUserImport(planned, Boolean(body.dryRun));
+    const preview = planned.map((row) => ({
+      rowIndex: row.rowIndex,
+      email: row.email,
+      displayName: row.displayName,
+      action: row.action,
+      roles: row.roleCodes,
+      ...(row.error ? { error: row.error } : {})
+    }));
+    if (body.dryRun) return { ok: true as const, summary, rows: preview };
+    if (summary.okRows === 0) {
+      return { ok: true as const, summary, rows: preview, created: 0, invited: 0, inviteFailed: 0 };
+    }
+
+    const smtp = body.sendInvite ? await readySmtp() : null;
+    let created = 0;
+    let invited = 0;
+    let inviteFailed = 0;
+    const rows = [];
+    for (const row of planned) {
+      if (row.action !== "create") {
+        rows.push({
+          rowIndex: row.rowIndex,
+          email: row.email,
+          displayName: row.displayName,
+          action: row.action,
+          roles: row.roleCodes,
+          ...(row.error ? { error: row.error } : {})
+        });
+        continue;
+      }
+
+      const generated = !row.password;
+      const password = row.password ?? generateTempPassword();
+      try {
+        const passwordHash = await argon2.hash(password);
+        const user = await app.prisma.$transaction(async (tx) => {
+          const createdUser = await tx.user.create({
+            data: {
+              email: row.email,
+              displayName: row.displayName,
+              passwordHash,
+              isActive: true,
+              mustChangePassword: true
+            },
+            select: { id: true, email: true, displayName: true }
+          });
+          if (row.roleIds.length > 0) {
+            await tx.userRole.createMany({
+              data: row.roleIds.map((roleId) => ({ userId: createdUser.id, roleId }))
+            });
+          }
+          return createdUser;
+        });
+        created += 1;
+        let invite: "sent" | "failed" | undefined;
+        let inviteError = "";
+        if (smtp) {
+          try {
+            await deliverInvite(smtp, user, password);
+            invite = "sent";
+            invited += 1;
+          } catch (e: any) {
+            invite = "failed";
+            inviteFailed += 1;
+            inviteError = String(e?.message ?? e);
+          }
+        }
+        const revealPassword = generated && invite !== "sent";
+        rows.push({
+          rowIndex: row.rowIndex,
+          email: row.email,
+          displayName: row.displayName,
+          action: "create" as const,
+          roles: row.roleCodes,
+          ...(invite ? { invite } : {}),
+          ...(inviteError ? { error: inviteError } : {}),
+          ...(revealPassword ? { password } : {})
+        });
+      } catch (e: any) {
+        const duplicate = e?.code === "P2002";
+        rows.push({
+          rowIndex: row.rowIndex,
+          email: row.email,
+          displayName: row.displayName,
+          action: duplicate ? ("skip" as const) : ("error" as const),
+          roles: row.roleCodes,
+          error: duplicate ? "Учётная запись уже есть" : "Не удалось создать учётную запись"
+        });
+      }
+    }
+
+    return {
+      ok: true as const,
+      summary: {
+        dryRun: false,
+        totalRows: rows.length,
+        okRows: created,
+        skipRows: rows.filter((row) => row.action === "skip").length,
+        errorRows: rows.filter((row) => row.action === "error").length,
+        created,
+        invited,
+        inviteFailed
+      },
+      rows,
+      created,
+      invited,
+      inviteFailed
+    };
+  });
+
+  app.post("/users/:id/invite", async (req) => {
+    assertPermission(req as any, "admin:users");
+    const id = zUuid.parse((req.params as any).id);
+    const body = z
+      .object({
+        password: z.string().min(8).max(200).optional()
+      })
+      .parse(req.body ?? {});
+
+    const user = await app.prisma.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, displayName: true, isActive: true }
+    });
+    if (!user) {
+      const err: any = new Error("USER_NOT_FOUND");
+      err.statusCode = 404;
+      throw err;
+    }
+    if (!user.isActive) {
+      const err: any = new Error("Учётная запись отключена. Включите её и повторите отправку.");
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const smtp = await readySmtp();
+    const generated = !body.password;
+    const password = body.password ?? generateTempPassword();
+    const passwordHash = await argon2.hash(password);
+    await app.prisma.user.update({
+      where: { id },
+      data: { passwordHash, mustChangePassword: true, tokenVersion: { increment: 1 } }
+    });
+
+    try {
+      const sent = await deliverInvite(smtp, user, password);
+      return {
+        ok: true as const,
+        email: user.email,
+        emailed: true as const,
+        messageId: sent.messageId,
+        ...(generated ? { password } : {})
+      };
+    } catch (e: any) {
+      return {
+        ok: true as const,
+        email: user.email,
+        emailed: false as const,
+        error: String(e?.message ?? e),
+        password
+      };
+    }
   });
 
   app.patch("/users/:id", async (req) => {

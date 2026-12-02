@@ -241,6 +241,49 @@ function importInstruction(text: string, rows: Array<{ Колонка: string; �
   return [{ Колонка: "Как пользоваться", Обязательно: "—", Описание: text }, ...rows];
 }
 
+/** Шаблон XLSX для массового создания учётных записей. */
+export function downloadUserImportTemplate() {
+  downloadWorkbook("users-import-template.xlsx", [
+    {
+      name: "Данные",
+      rows: [
+        {
+          email: "ivanov@company.com",
+          displayName: "Иванов Иван",
+          password: "",
+          roles: "PLANNER"
+        },
+        {
+          email: "petrova@company.com",
+          displayName: "Петрова Анна",
+          password: "TempPass1",
+          roles: "VIEWER, PLANNER"
+        }
+      ]
+    },
+    {
+      name: "Инструкция",
+      rows: importInstruction(
+        "Лист «Данные» — одна строка на учётную запись. Загрузите файл в админке: Люди → Пользователи → «Импорт», затем «Предпросмотр». Уже существующий email пропускается. Пустой пароль сервис сгенерирует сам. Письмо-приглашение уходит, если отметить отправку и в «Коммуникации → SMTP» заданы host и From.",
+        [
+          { Колонка: "email", Обязательно: "да", Описание: "Логин, уникальный email. Алиасы: почта, логин" },
+          { Колонка: "displayName", Обязательно: "нет", Описание: "Имя в интерфейсе, до 200 символов. Алиасы: имя, фио" },
+          {
+            Колонка: "password",
+            Обязательно: "нет",
+            Описание: "Временный пароль от 8 символов. Пустая ячейка — сервис создаст пароль сам. Алиасы: пароль"
+          },
+          {
+            Колонка: "roles",
+            Обязательно: "нет",
+            Описание: "Коды или названия ролей через запятую, например PLANNER, VIEWER. Алиасы: роль, роли"
+          }
+        ]
+      )
+    }
+  ]);
+}
+
 /** Шаблон XLSX для справочника операторов. */
 export function downloadOperatorImportTemplate() {
   downloadWorkbook("operators-import-template.xlsx", [

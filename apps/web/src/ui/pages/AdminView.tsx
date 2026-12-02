@@ -32,6 +32,7 @@ import { AdminOverview } from "./AdminOverview";
 import { AdminReportsPanel } from "./AdminReportsPanel";
 import { AdminServerPanel } from "./AdminServerPanel";
 import { AdminSandboxesPanel } from "./AdminSandboxesPanel";
+import { AdminUserImportPanel } from "./AdminUserImportPanel";
 
 type Role = {
   id: string;
@@ -425,6 +426,8 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
 
   const [tab, setTab] = useState<AdminTab>(() => adminTabFromHash(location.hash) ?? "overview");
   const [inviteOpen, setInviteOpen] = useState(() => parseHashPage(location.hash).query.get("invite") === "1");
+  const [importOpen, setImportOpen] = useState(false);
+  const [userNotice, setUserNotice] = useState<string | null>(null);
   const [createRoleOpen, setCreateRoleOpen] = useState(false);
   const [listSearch, setListSearch] = useState("");
   const [userFilter, setUserFilter] = useState<AdminUserFilter>("all");
@@ -470,6 +473,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
   });
 
   const [uEmail, setUEmail] = useState("");
+  const [uSendInvite, setUSendInvite] = useState(true);
   const [uName, setUName] = useState("");
   const [uPass, setUPass] = useState("");
   const [uRoleIds, setURoleIds] = useState<string[]>([]);
@@ -634,18 +638,29 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
 
   const createUserM = useMutation({
     mutationFn: () =>
-      apiPost<User>("/api/admin/users", {
+      apiPost<User & { invite?: { sent: boolean; error?: string } }>("/api/admin/users", {
         email: uEmail,
         displayName: uName || undefined,
         password: uPass,
-        roleIds: uRoleIds
+        roleIds: uRoleIds,
+        sendInvite: uSendInvite
       }),
-    onSuccess: async () => {
+    onSuccess: async (created) => {
+      const email = created.email;
       setUEmail("");
       setUName("");
       setUPass("");
       setURoleIds([]);
       setInviteOpen(false);
+      if (uSendInvite) {
+        setUserNotice(
+          created.invite?.sent
+            ? `Учётная запись создана. Письмо-приглашение отправлено на ${email}.`
+            : `Учётная запись создана. Письмо не отправлено: ${created.invite?.error ?? "неизвестная ошибка"}. Его можно отправить из карточки пользователя.`
+        );
+      } else {
+        setUserNotice(`Учётная запись ${email} создана. Передайте временный пароль самостоятельно или отправьте письмо из карточки.`);
+      }
       await qc.invalidateQueries({ queryKey: ["admin", "users"] });
     }
   });
@@ -905,7 +920,8 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
               <div>
                 <div className="adminInviteTitle">Пригласить пользователя</div>
                 <div className="muted adminHint">
-                  Создайте учётную запись с временным паролем. При первом входе потребуется смена пароля.
+                  Создайте учётную запись с временным паролем. При первом входе потребуется смена пароля. Письмо
+                  уходит через SMTP и содержит логин, пароль и адрес сервиса.
                 </div>
               </div>
               <button
@@ -940,6 +956,10 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
                 <MultiSelectDropdown options={roleOptions} value={uRoleIds} onChange={setURoleIds} width={240} maxHeight={220} />
               </div>
               <div className="adminInviteSubmit">
+                <label className="adminCheckRow" title="Отправить письмо с логином и временным паролем">
+                  <input type="checkbox" checked={uSendInvite} onChange={(e) => setUSendInvite(e.target.checked)} />
+                  <span>Отправить письмо</span>
+                </label>
                 <button
                   className="btn btnPrimary"
                   disabled={!uEmail || uPass.length < 8 || createUserM.isPending}
@@ -954,6 +974,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
             ) : null}
           </section>
           ) : null}
+          {importOpen ? <AdminUserImportPanel /> : null}
 
           <section className="card adminPanel">
             <div className="adminListToolbar">
@@ -965,6 +986,14 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
                 </span>
               </div>
               <div className="adminFilters">
+                <button
+                  type="button"
+                  className={`btn btnSmall${importOpen ? " adminIconBtnActive" : ""}`}
+                  aria-pressed={importOpen}
+                  onClick={() => setImportOpen((open) => !open)}
+                >
+                  Импорт
+                </button>
                 <label>
                   <span>Статус</span>
                   <select
@@ -1012,6 +1041,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
               </div>
             </div>
 
+            {userNotice ? <div className="muted adminHint">{userNotice}</div> : null}
             {usersQ.error ? <div className="error">{String(usersQ.error.message || usersQ.error)}</div> : null}
 
             <div className="adminTableWrap">
@@ -1114,7 +1144,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
               <label className="adminField">
                 <span className="muted">Код</span>
                 <input value={rCode} onChange={(e) => setRCode(e.target.value)} placeholder="PLANNER_EAST" />
-                <span className="muted adminHint">Латиница и цифры, стабильный id. После создания лучше не менять.</span>
+                <span className="muted adminHint">Латиница и цифры, от 2 до 32 символов. Код можно изменить позже в карточке группы.</span>
               </label>
               <label className="adminField">
                 <span className="muted">Название</span>
@@ -1173,7 +1203,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
             return hay.includes(q);
           })}
           selectedUserId={presenceUserId}
-          onSelectUser={setPresenceUserId}
+          onSelectUser={(id) => setPresenceUserId(id || null)}
         />
       ) : null}
 
@@ -1542,6 +1572,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
     const [tempPassword, setTempPassword] = useState("");
     const [editOpen, setEditOpen] = useState(false);
     const [resetOpen, setResetOpen] = useState(false);
+    const [inviteNote, setInviteNote] = useState<string | null>(null);
     const [copyFromId, setCopyFromId] = useState("");
     const [selPerms, setSelPerms] = useState<string[]>(() =>
       permissionIdsFromCodes(
@@ -1592,6 +1623,24 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
       onSuccess: async () => {
         setTempPassword("");
         setResetOpen(false);
+        setInviteNote(null);
+        await qc.invalidateQueries({ queryKey: ["admin", "users"] });
+      }
+    });
+    const inviteM = useMutation({
+      mutationFn: () =>
+        apiPost<{ ok: true; email: string; emailed: boolean; error?: string; password?: string }>(
+          `/api/admin/users/${props.u.id}/invite`,
+          tempPassword.length >= 8 ? { password: tempPassword } : {}
+        ),
+      onSuccess: async (res) => {
+        setTempPassword("");
+        const passwordLine = res.password ? ` Временный пароль: ${res.password}.` : "";
+        setInviteNote(
+          res.emailed
+            ? `Письмо отправлено на ${res.email}.${passwordLine}`
+            : `Пароль обновлён, письмо не ушло: ${res.error ?? "ошибка SMTP"}.${passwordLine}`
+        );
         await qc.invalidateQueries({ queryKey: ["admin", "users"] });
       }
     });
@@ -1878,13 +1927,35 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
                   >
                     Выдать пароль
                   </button>
+                  <button
+                    type="button"
+                    className="btn btnSmall"
+                    disabled={inviteM.isPending || !props.u.isActive || (tempPassword.length > 0 && tempPassword.length < 8)}
+                    title={props.u.isActive ? "Задать временный пароль и отправить письмо" : "Сначала включите учётную запись"}
+                    onClick={() => {
+                      const generated = tempPassword.length < 8;
+                      const text = generated
+                        ? `Сгенерировать новый временный пароль и отправить письмо на ${props.u.email}? Текущие сессии завершатся.`
+                        : `Отправить письмо на ${props.u.email} с указанным временным паролем? Текущие сессии завершатся.`;
+                      if (!confirm(text)) return;
+                      setInviteNote(null);
+                      inviteM.mutate();
+                    }}
+                  >
+                    {inviteM.isPending ? "Отправляем…" : "Отправить приглашение"}
+                  </button>
                   <button className="btn btnSmall" onClick={() => setResetOpen(false)}>Отмена</button>
+                  <span className="muted adminHint adminUserEditorHint">
+                    «Отправить приглашение» с пустым полем задаёт новый временный пароль и вкладывает его в письмо. Текущие сессии завершатся.
+                  </span>
                 </div>
               ) : null}
+              {inviteNote ? <div className="muted adminHint">{inviteNote}</div> : null}
               {saveUserM.error ? <div className="error">{String(saveUserM.error.message || saveUserM.error)}</div> : null}
               {toggleActiveM.error ? <div className="error">{String(toggleActiveM.error.message || toggleActiveM.error)}</div> : null}
               {toggleDbAccessM.error ? <div className="error">{String(toggleDbAccessM.error.message || toggleDbAccessM.error)}</div> : null}
               {resetM.error ? <div className="error">{String(resetM.error.message || resetM.error)}</div> : null}
+              {inviteM.error ? <div className="error">{String(inviteM.error.message || inviteM.error)}</div> : null}
               {revokeM.error ? <div className="error">{String(revokeM.error.message || revokeM.error)}</div> : null}
               {copyAccessM.error ? <div className="error">{String(copyAccessM.error.message || copyAccessM.error)}</div> : null}
             </td>
@@ -1898,24 +1969,29 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
     const current = props.role.permissions.map((x) => x.permission.id);
     const [sel, setSel] = useState<string[]>(current);
     const [name, setName] = useState(props.role.name);
+    const [code, setCode] = useState(props.role.code);
     const [open, setOpen] = useState(false);
     const savedCodes = props.role.permissions.map((x) => x.permission.code);
     const draftCodes = props.permissions.length ? permissionCodesFromIds(sel, props.permissions) : savedCodes;
     const summary = summarizeRolePermissions(draftCodes);
     const permsDirty = [...sel].sort().join(",") !== [...current].sort().join(",");
     const nameDirty = name.trim() !== props.role.name;
-    const dirty = permsDirty || nameDirty;
+    const codeValue = code.trim();
+    const codeDirty = codeValue !== props.role.code;
+    const dirty = permsDirty || nameDirty || codeDirty;
     const members = props.users.filter((u) => u.roles.some((r) => r.role.id === props.role.id));
     const assignedCount = members.length || props.role._count?.users || 0;
     const saveM = useMutation({
       mutationFn: () =>
         apiPatch<Role>(`/api/admin/roles/${props.role.id}`, {
+          code: codeValue,
           name: name.trim(),
           permissionIds: sel
         }),
       onSuccess: async () => {
         await qc.invalidateQueries({ queryKey: ["admin", "roles"] });
         await qc.invalidateQueries({ queryKey: ["admin", "permissions"] });
+        await qc.invalidateQueries({ queryKey: ["admin", "users"] });
       }
     });
     const cloneM = useMutation({
@@ -1956,7 +2032,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
               <span className="adminRoleCardIdentity">
                 <strong>{name.trim() || props.role.name}</strong>
                 <span className="muted adminRoleCardCode">
-                  {props.role.code}
+                  {codeValue || props.role.code}
                   {props.role.isSystem ? " · system" : ""}
                 </span>
               </span>
@@ -2007,7 +2083,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
               type="button"
               className={`btn ganttIconBtn${dirty && name.trim() ? " reportBuilderIconActive" : ""}`}
               onClick={() => saveM.mutate()}
-              disabled={saveM.isPending || !dirty || !name.trim()}
+              disabled={saveM.isPending || !dirty || !name.trim() || codeValue.length < 2}
               title={dirty ? "Сохранить изменения" : "Нет изменений"}
               aria-label="Сохранить"
             >
@@ -2021,6 +2097,21 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
               {systemRoleGuide(props.role.code) ? (
                 <p className="muted adminHint">{systemRoleGuide(props.role.code)?.can}</p>
               ) : null}
+              <label className="adminField">
+                <span className="muted">Код</span>
+                <input
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  placeholder="PLANNER_EAST"
+                  maxLength={32}
+                  spellCheck={false}
+                />
+                <span className="muted adminHint">
+                  {props.role.isSystem
+                    ? "Код системной группы узнают проверки сервиса, например ADMIN, PLANNER и SUPER_ADMIN."
+                    : "От 2 до 32 символов. По коду группа находится в импорте пользователей."}
+                </span>
+              </label>
               <label className="adminField">
                 <span className="muted">Название</span>
                 <input value={name} onChange={(e) => setName(e.target.value)} />

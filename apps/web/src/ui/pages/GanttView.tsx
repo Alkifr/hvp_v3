@@ -2004,6 +2004,10 @@ function Drawer(props: {
  * — drag за заголовок;
  * — свернуть → компактная полоса в правой половине экрана;
  * — один экземпляр: при свёрнутом новая карточка не открывается.
+ *
+ * Верх до перетаскивания задаёт CSS (top: 4vh). Нельзя фиксировать его из
+ * ResizeObserver: max-height в vh меняется вместе с окном, наблюдатель
+ * принимает это за рост содержимого и прижимает панель к низу на кадр позже.
  */
 function FloatingEditorPanel(props: {
   open: boolean;
@@ -2021,69 +2025,11 @@ function FloatingEditorPanel(props: {
 }) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<null | { pointerId: number; offsetX: number; offsetY: number }>(null);
-  const boxRef = useRef<{ h: number; top: number; left: number } | null>(null);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
-    if (!props.open) {
-      setPos(null);
-      boxRef.current = null;
-    }
+    if (!props.open) setPos(null);
   }, [props.open]);
-
-  useLayoutEffect(() => {
-    const el = panelRef.current;
-    if (!props.open || props.collapsed || !el) return;
-    let frame = 0;
-    const remember = (rect: DOMRect, top = rect.top, left = rect.left) => {
-      boxRef.current = { h: rect.height, top, left };
-    };
-    remember(el.getBoundingClientRect());
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const prev = boxRef.current;
-        const rect = el.getBoundingClientRect();
-        if (!prev) {
-          remember(rect);
-          return;
-        }
-        const heightChanged = Math.abs(rect.height - prev.h) > 1;
-        const topMoved = Math.abs(rect.top - prev.top) > 1;
-        const leftMoved = Math.abs(rect.left - prev.left) > 1;
-        if (!heightChanged) {
-          remember(rect);
-          return;
-        }
-        if (!topMoved && !leftMoved) {
-          remember(rect);
-          return;
-        }
-        if (topMoved && !leftMoved) {
-          const y = Math.max(8, prev.top);
-          const x = prev.left;
-          setPos((current) => (current && current.x === x && current.y === y ? current : { x, y }));
-          remember(rect, y, x);
-          return;
-        }
-        remember(rect);
-      });
-    });
-    observer.observe(el);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
-  }, [props.open, props.collapsed]);
-
-  useEffect(() => {
-    if (!props.open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !props.collapsed) props.onCollapsedChange(true);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [props.open, props.collapsed, props.onCollapsedChange]);
 
   const clampPos = useCallback((x: number, y: number, el: HTMLElement) => {
     const rect = el.getBoundingClientRect();
@@ -2094,6 +2040,30 @@ function FloatingEditorPanel(props: {
       y: Math.min(maxY, Math.max(8, y))
     };
   }, []);
+
+  useEffect(() => {
+    if (!props.open || props.collapsed) return;
+    const onResize = () => {
+      const el = panelRef.current;
+      if (!el) return;
+      setPos((current) => {
+        if (!current) return current;
+        const next = clampPos(current.x, current.y, el);
+        return next.x === current.x && next.y === current.y ? current : next;
+      });
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [props.open, props.collapsed, clampPos]);
+
+  useEffect(() => {
+    if (!props.open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !props.collapsed) props.onCollapsedChange(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [props.open, props.collapsed, props.onCollapsedChange]);
 
   const onHeaderPointerDown = (e: ReactPointerEvent<HTMLElement>) => {
     if (props.disableDrag || props.collapsed) return;
@@ -2195,7 +2165,7 @@ function FloatingEditorPanel(props: {
               left: pos.x,
               top: pos.y,
               transform: "none",
-              maxHeight: `calc(100vh - ${pos.y + 16}px)`
+              maxHeight: `min(92vh, calc(100vh - ${pos.y + 16}px))`
             }
           : null),
         ...(props.beneathModal ? { zIndex: 40 } : null)

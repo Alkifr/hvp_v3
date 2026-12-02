@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as XLSX from "xlsx";
 
@@ -10,6 +10,8 @@ import {
   type EventImportPreviewRow,
   type EventImportProgress
 } from "../../lib/eventImport";
+import { convertLegacyWorkbooks, formatLegacySummary, type LegacyWorkbook } from "../../lib/legacyEventImport";
+import { isLegacyWorkbook, readLegacyWorkbook, workbookSheetNames } from "../../lib/legacyEventWorkbook";
 import { downloadEventImportTemplate } from "../../lib/importTemplates";
 import { formatLineBase } from "../../lib/lineBase";
 import { hasPermission } from "../../lib/permissionCatalog";
@@ -174,13 +176,55 @@ function validateImportRowsShape(rows: any[]): string | null {
   return parts.join(" ");
 }
 
+async function loadImportFiles(files: File[]): Promise<{ rows: any[]; note: string | null; error: string | null }> {
+  const legacy: LegacyWorkbook[] = [];
+  const plain: any[] = [];
+  for (const file of files) {
+    const buf = await file.arrayBuffer();
+    if (file.name.toLowerCase().endsWith(".csv")) {
+      const text = decodeCsv(buf);
+      const wb = XLSX.read(text, { type: "string" });
+      const ws = wb.Sheets[wb.SheetNames[0] ?? ""];
+      plain.push(...((XLSX.utils.sheet_to_json(ws, { defval: "" }) as any[]) ?? []));
+      continue;
+    }
+    if (isLegacyWorkbook(workbookSheetNames(buf))) {
+      legacy.push(readLegacyWorkbook(buf, file.name));
+      continue;
+    }
+    const wb = XLSX.read(buf, { type: "array", cellDates: false });
+    const ws = wb.Sheets[wb.SheetNames[0] ?? ""];
+    plain.push(...((XLSX.utils.sheet_to_json(ws, { defval: "", raw: true }) as any[]) ?? []));
+  }
+  if (legacy.length && plain.length) {
+    return {
+      rows: [],
+      note: null,
+      error: "Книги проработки слотов и Hangar visit загружайте отдельно от шаблона импорта."
+    };
+  }
+  if (legacy.length) {
+    const conversion = convertLegacyWorkbooks(legacy);
+    const rows = normalizeRows(conversion.rows);
+    return {
+      rows,
+      note: formatLegacySummary(conversion),
+      error: rows.length ? validateImportRowsShape(rows) : "В выбранных книгах не нашлось событий."
+    };
+  }
+  const rows = normalizeRows(plain);
+  return { rows, note: null, error: validateImportRowsShape(rows) };
+}
+
 export function EventImportView(props: { hideHero?: boolean; onOpenMassPlan?: () => void }) {
   const qc = useQueryClient();
   const { active: activeSandbox } = useActiveSandbox();
 
-  const [importFile, setImportFile] = useState<File | null>(null);
+  const [pickedFiles, setPickedFiles] = useState<File[]>([]);
+  const pickGen = useRef(0);
   const [importRows, setImportRows] = useState<any[] | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [conversionNote, setConversionNote] = useState<string | null>(null);
   const [importResult, setImportResult] = useState<any | null>(null);
   const [statusFilter, setStatusFilter] = useState<PreviewStatusFilter>("");
   const [jobProgress, setJobProgress] = useState<EventImportProgress | null>(null);
@@ -255,6 +299,31 @@ export function EventImportView(props: { hideHero?: boolean; onOpenMassPlan?: ()
     onSettled: () => setJobProgress(null)
   });
 
+  function fileKey(file: File) {
+    return `${file.name}\0${file.size}\0${file.lastModified}`;
+  }
+
+  async function applyPickedFiles(next: File[]) {
+    const gen = ++pickGen.current;
+    setPickedFiles(next);
+    setImportRows(null);
+    setImportResult(null);
+    setImportError(null);
+    setConversionNote(null);
+    setStatusFilter("");
+    if (!next.length) return;
+    try {
+      const loaded = await loadImportFiles(next);
+      if (gen !== pickGen.current) return;
+      setImportRows(loaded.rows);
+      setConversionNote(loaded.note);
+      if (loaded.error) setImportError(loaded.error);
+    } catch (err: any) {
+      if (gen !== pickGen.current) return;
+      setImportError(String(err?.message ?? err));
+    }
+  }
+
   const isBusy = previewM.isPending || importM.isPending;
   const busyMode = importM.isPending ? "import" : previewM.isPending ? "preview" : null;
   const busyTitle = busyMode === "import" ? "Импорт событий" : "Проверка файла";
@@ -309,7 +378,10 @@ export function EventImportView(props: { hideHero?: boolean; onOpenMassPlan?: ()
           <ol className="eventImportSteps">
             <li>
               <strong>Подготовьте файл</strong>
-              <span>Скачайте шаблон или свой Excel/CSV. В шаблоне пример лежит на листе «Данные», пояснения — на листе «Инструкция».</span>
+              <span>
+                Скачайте шаблон или добавьте книги по одной: сначала проработку слотов, затем Hangar visit.
+                Они соберутся в строки импорта: часы попадут в MPS, ОТО станет типом события, KJA и REN — ангарами.
+              </span>
             </li>
             <li>
               <strong>Проверьте без записи</strong>
@@ -327,42 +399,25 @@ export function EventImportView(props: { hideHero?: boolean; onOpenMassPlan?: ()
         </section>
         <div className="row" style={{ alignItems: "flex-end" }}>
           <label style={{ display: "grid", gap: 6 }}>
-            <span className="muted">Файл (.xlsx/.csv)</span>
+            <span className="muted">Файлы (.xlsx/.csv). Каждый выбор добавляется к списку</span>
             <input
               type="file"
+              multiple
               accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
               disabled={isBusy}
-              onChange={async (e) => {
-                const f = e.target.files?.[0] ?? null;
-                setImportFile(f);
-                setImportRows(null);
-                setImportResult(null);
-                setImportError(null);
-                setStatusFilter("");
-                if (!f) return;
-                try {
-                  if (f.name.toLowerCase().endsWith(".csv")) {
-                    const text = decodeCsv(await f.arrayBuffer());
-                    const wb = XLSX.read(text, { type: "string" });
-                    const ws = wb.Sheets[wb.SheetNames[0] ?? ""];
-                    const rows = XLSX.utils.sheet_to_json(ws, { defval: "" }) as any[];
-                    const normalized = normalizeRows(rows);
-                    const shapeError = validateImportRowsShape(normalized);
-                    setImportRows(normalized);
-                    if (shapeError) setImportError(shapeError);
-                    return;
-                  }
-                  const buf = await f.arrayBuffer();
-                  const wb = XLSX.read(buf, { type: "array", cellDates: false });
-                  const ws = wb.Sheets[wb.SheetNames[0] ?? ""];
-                  const rows = XLSX.utils.sheet_to_json(ws, { defval: "", raw: true }) as any[];
-                  const normalized = normalizeRows(rows);
-                  const shapeError = validateImportRowsShape(normalized);
-                  setImportRows(normalized);
-                  if (shapeError) setImportError(shapeError);
-                } catch (err: any) {
-                  setImportError(String(err?.message ?? err));
+              onChange={(e) => {
+                const incoming = [...(e.target.files ?? [])];
+                e.target.value = "";
+                if (!incoming.length) return;
+                const seen = new Set(pickedFiles.map(fileKey));
+                const next = [...pickedFiles];
+                for (const file of incoming) {
+                  const key = fileKey(file);
+                  if (seen.has(key)) continue;
+                  seen.add(key);
+                  next.push(file);
                 }
+                void applyPickedFiles(next);
               }}
               style={{ width: 620 }}
             />
@@ -476,9 +531,26 @@ export function EventImportView(props: { hideHero?: boolean; onOpenMassPlan?: ()
           </div>
         ) : null}
 
-        {importFile ? (
+        {pickedFiles.length ? (
           <div className="muted">
-            Файл: <strong>{importFile.name}</strong> {importRows ? <>• строк к импорту: {importRows.length}</> : null}
+            <div>Выбрано {pickedFiles.length}. Следующий файл добавится к этому списку.</div>
+            <ul>
+              {pickedFiles.map((file) => (
+                <li key={fileKey(file)}>
+                  <strong>{file.name}</strong>{" "}
+                  <button
+                    type="button"
+                    className="btn btnGhost"
+                    disabled={isBusy}
+                    onClick={() => void applyPickedFiles(pickedFiles.filter((item) => fileKey(item) !== fileKey(file)))}
+                  >
+                    Убрать
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {importRows ? <div>Строк к импорту: {importRows.length}</div> : null}
+            {conversionNote ? <div>{conversionNote}</div> : null}
           </div>
         ) : null}
 

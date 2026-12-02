@@ -1,0 +1,32 @@
+Function,Screen,Frontend,API,Data model,Automated tests,Audit status,Notes
+Вход и сессия,#login,LoginView,POST /api/auth,User cookie JWT,bootEnv.test userAccess,Код; runtime логина не исполнялся,JWT 12ч httpOnly; слабый секрет запрещён только в production
+Права модулей,навигация,permissionCatalog.ts App.tsx,rbac.ts на маршрутах,Role Permission UserPermission,permissionCatalog.test оба пакета,Код и тесты,import и overlap расходятся с UI — HVP-PERM-001
+Гантт план,#gantt,GanttView.tsx,GET/POST/PATCH /api/events,MaintenanceEvent EventPlacement,eventSlotOverlap eventTooltip ganttVirtualize,Код; браузер не открывался,Карточка пишет PATCH с baseUpdatedAt
+Конфликт места карточка,#gantt,eventSlotOverlap.ts,assertPlacementConflicts,StandReservation,placementOverlap.test eventSlotOverlap.test,Код и юнит-тесты,Полуоткрытый интервал; флаг пропускает проверки HVP-SCH-003
+Окно факта,карточка,occupancy на сервере,standOccupancyWindow,actualStartAt actualEndAt,placementOverlap.test,Юнит-тесты пройдены,Факт внутри плана место не освобождает
+Схема ангара,#hangar,HangarView.tsx,GET /api/hangar-planning/summary POST suggest-placement auto-fit,HangarLayout HangarStand,hangarStandSort,Код,Клик по SVG; клавиатура HVP-A11Y-001
+Геометрия мест,#hangar,SVG viewBox rotate,нет алгоритма пересечения,x y w h rotate obstacles,нет,Код,Слотовая модель HVP-GEO-001
+Совместимость типа ВС,#hangar и карточка,HangarView standAccepts,только dnd-place-hangar,HangarStandAircraftType,нет серверного теста карточки,Код,HVP-SCH-004
+Резерв по событию,#hangar,applyDraft,PUT /api/reservations/by-event,StandReservation,нет интеграционного,Код,Неатомарно с событием HVP-DATA-002
+Drag-and-drop,#gantt,dndDisplace.ts,POST dnd-move dnd-place,резерв и размещения,dndDisplace.test,Код и клиентские тесты,Вытеснение стирает все этапы HVP-DATA-003
+Импорт событий,#import,EventImportView,POST /api/events/import,событие резерв метрики,eventImport.test importDuplicates.test,Код; файл в API не прогонялся,Нахлёст — предупреждение и запись HVP-SCH-001
+Массовый план,#mass,MassPlanView,POST /api/mass /batch,события виртуальный борт,massPlanBatch.test massHangarScope,Код и юнит-тесты,Виртуальный борт не уходит из ожидания без хвоста — тест есть
+Песочницы,#sandboxes,SandboxesView, /api/sandboxes merge promote,Sandbox копия событий,activeSandboxGuard.test,Код,Promote конфликта HVP-SCH-002; пояс HVP-TIME-001
+История изменений,карточка,eventHistoryFormat,GET /api/events/:id/history,MaintenanceEventAudit,eventHistoryFormat.test eventChangeReason.test,Юнит-тесты,Подпись флага HVP-UI-001
+Буксировки,#tows,RmTowsView TowPlanGrid, /api/tows и /api/events/:id/tows,EventTow TowNorm реестр архив,towPlan edgeTows towRegistry клиент towPlanGeometry,Юнит-тесты пройдены,Живой план не сверялся
+Персонал,#personnel,RmPersonnelView, /api/personnel-planning,недели доступность нормы архив,personnelPlanning.test оба пакета,Юнит-тесты,Численная сверка с производством не делалась
+ИТП,#itp,RmItpView, /api/technical-plans,EventTechnicalPlan Need Step,нет отдельного доменного прогона,Код маршрутов,Браузер не открывался
+Аналитика и отчёты,#analytics,AnalyticsView ReportBuilder, /api/analytics /api/reports primary-table,метрики SavedReport,reportAggregates reportPresets primaryTable,Юнит-тесты библиотек,Конструктор в браузере не прогонялся
+Справочники,#ref,ReferenceView, /api/ref/*,ангары ВС цеха статусы причины,erSchema.test,Код маршрутов,import:ref-data не запускался
+Рассылка,#mail,MailDigestView, /api/mail-digest,шаблоны отправки,mailDigest* mailer.test,Юнит-тесты без SMTP,Письмо не отправлялось
+Уведомления,колокол,NotificationBell, /api/notifications,AppNotification,нет e2e,Код,Ложные уведомления не воспроизводились
+Объявления,модалка,AnnouncementModal, /api/announcements,AppAnnouncement,announcements.test,Юнит-тест библиотеки,UI не открывался
+Админка,#admin,AdminView, /api/admin,пользователи роли runtime cleanup,cleanupBatch.test writeBlocked,Код,Окно очистки в поясе браузера HVP-TIME-001
+Живые обновления,все экраны,liveSync.ts,GET /api/live,live bus,liveBus.test liveSync.test,Юнит-тесты,Две сессии не поднимались
+Присутствие,полоса коллег,presence.ts,POST /api/presence,presence events,userPresence.test,Юнит-тесты,Фон раз в сутки чистит события
+Блокировка записи,баннер,App.tsx,writeBlocked hook,runtime config,writeBlocked.test,Код и тест,Боевой флаг не переключался
+Оптимизатор размещения,подбор,hangar-planning auto-fit,or-tools-wasm,правила баллов,orToolsEventLoop.test,Юнит-тест цикла,Решатель на данных не запускался
+Здоровье сервиса,нет UI,/health /ready /db,—,нет,нет,Код,Без секретов; не аутентифицировано
+MSK даты,Гантт импорт,localDate.ts,parseImportDateTime startOfMskCalendarDay,timestamptz,localDate.test deadline.test,Юнит-тесты,Песочница и cleanup вне этого пути
+Каталог пользователей,шаринг,UserSharePicker,GET /api/users,User email,нет,Код,HVP-PERM-002
+CI,репозиторий,.github/workflows/ci.yml,lint test build,prisma generate без реальной БД,этот аудит: npm test на Windows код 1; явный прогон 247+215 pass,HVP-TEST-001,Линтер и build в аудите не запускались

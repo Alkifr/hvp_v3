@@ -17,4 +17,13 @@ test("write-blocked exempts admin and presence for admins", () => {
   assert.equal(isWriteBlockedExempt("/api/presence/ping", ["gantt:read"]), true);
   assert.equal(isWriteBlockedExempt("/api/auth/me", []), true);
   assert.equal(isWriteBlockedExempt("/api/subscriptions/events", ["gantt:read"]), true);
+  assert.equal(
+    isWriteBlockedExempt("/api/announcements/d6a370a2-e214-49cf-a4a4-53afbe3236ed/dismiss", []),
+    true
+  );
+  assert.equal(
+    isWriteBlockedExempt("/api/announcements/d6a370a2-e214-49cf-a4a4-53afbe3236ed/dismiss?x=1", ["gantt:read"]),
+    true
+  );
+  assert.equal(isWriteBlockedExempt("/api/announcements/active", []), false);
 });

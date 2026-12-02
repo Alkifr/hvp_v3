@@ -237,8 +237,74 @@ export type PresenceHeatmap = {
   days: Array<{ date: string; count: number; logins: number; pages: number; edits: number }>;
   hours: number[][];
   pages: Array<{ page: string; count: number }>;
-  recent: Array<{ createdAt: string; kind: string; page: string | null; detail: string | null }>;
+  recent: Array<{
+    createdAt: string;
+    kind: string;
+    page: string | null;
+    detail: string | null;
+    email?: string;
+    displayName?: string | null;
+  }>;
 };
+
+export type PresencePerson = {
+  id: string;
+  email: string;
+  displayName: string | null;
+  isActive: boolean;
+  count: number;
+  logins: number;
+  pages: number;
+  edits: number;
+  lastLoginAt: string | null;
+  lastSeenAt: string | null;
+};
+
+/** Дольше этого порога без пинга человек уже не «в системе». Пинг уходит раз в 2 минуты. */
+export const PRESENCE_ONLINE_MS = 10 * 60 * 1000;
+
+type DayBucket = { date: string; count: number; logins: number; pages: number; edits: number };
+
+function emptyHeat(keys: string[]) {
+  return {
+    dayMap: new Map<string, DayBucket>(keys.map((date) => [date, { date, count: 0, logins: 0, pages: 0, edits: 0 }])),
+    hours: Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0)),
+    pageCounts: new Map<string, number>()
+  };
+}
+
+function addPresenceHit(
+  heat: ReturnType<typeof emptyHeat>,
+  row: { createdAt: Date; kind: string; page: string | null }
+) {
+  const key = mskDayKey(row.createdAt);
+  const bucket = heat.dayMap.get(key);
+  if (bucket) {
+    bucket.count += 1;
+    if (row.kind === "LOGIN") bucket.logins += 1;
+    if (row.kind === "PAGE") bucket.pages += 1;
+  }
+  const p = mskParts(row.createdAt);
+  heat.hours[p.weekday]![p.hour]! += 1;
+  if (row.page) heat.pageCounts.set(row.page, (heat.pageCounts.get(row.page) ?? 0) + 1);
+}
+
+function addEditHit(heat: ReturnType<typeof emptyHeat>, createdAt: Date) {
+  const key = mskDayKey(createdAt);
+  const bucket = heat.dayMap.get(key);
+  if (bucket) {
+    bucket.edits += 1;
+    bucket.count += 1;
+  }
+  const p = mskParts(createdAt);
+  heat.hours[p.weekday]![p.hour]! += 1;
+}
+
+function pagesOf(pageCounts: Map<string, number>) {
+  return [...pageCounts.entries()]
+    .map(([page, count]) => ({ page, count }))
+    .sort((a, b) => b.count - a.count);
+}
 
 export async function queryPresenceHeatmap(
   prisma: PrismaClient,
@@ -263,47 +329,112 @@ export async function queryPresenceHeatmap(
     })
   ]);
 
-  const dayMap = new Map(keys.map((date) => [date, { date, count: 0, logins: 0, pages: 0, edits: 0 }]));
-  const hours = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
-  const pageCounts = new Map<string, number>();
-
-  for (const row of presence) {
-    const key = mskDayKey(row.createdAt);
-    const bucket = dayMap.get(key);
-    if (bucket) {
-      bucket.count += 1;
-      if (row.kind === "LOGIN") bucket.logins += 1;
-      if (row.kind === "PAGE") bucket.pages += 1;
-    }
-    const p = mskParts(row.createdAt);
-    hours[p.weekday]![p.hour]! += 1;
-    if (row.page) pageCounts.set(row.page, (pageCounts.get(row.page) ?? 0) + 1);
-  }
-
-  for (const row of audits) {
-    const key = mskDayKey(row.createdAt);
-    const bucket = dayMap.get(key);
-    if (bucket) {
-      bucket.edits += 1;
-      bucket.count += 1;
-    }
-    const p = mskParts(row.createdAt);
-    hours[p.weekday]![p.hour]! += 1;
-  }
+  const heat = emptyHeat(keys);
+  for (const row of presence) addPresenceHit(heat, row);
+  for (const row of audits) addEditHit(heat, row.createdAt);
 
   return {
     lastLoginAt: user?.lastLoginAt?.toISOString() ?? null,
     lastSeenAt: user?.lastSeenAt?.toISOString() ?? null,
-    days: keys.map((k) => dayMap.get(k)!),
-    hours,
-    pages: [...pageCounts.entries()]
-      .map(([page, count]) => ({ page, count }))
-      .sort((a, b) => b.count - a.count),
+    days: keys.map((k) => heat.dayMap.get(k)!),
+    hours: heat.hours,
+    pages: pagesOf(heat.pageCounts),
     recent: presence.slice(0, 40).map((r) => ({
       createdAt: r.createdAt.toISOString(),
       kind: r.kind,
       page: r.page,
       detail: r.detail
     }))
+  };
+}
+
+export async function queryAllPresenceHeatmap(prisma: PrismaClient, now = new Date()) {
+  const { from, keys } = heatmapDayRange(now);
+  const onlineSince = new Date(now.getTime() - PRESENCE_ONLINE_MS);
+  const [users, presence, audits] = await Promise.all([
+    prisma.user.findMany({
+      select: { id: true, email: true, displayName: true, isActive: true, lastLoginAt: true, lastSeenAt: true }
+    }),
+    prisma.userPresenceEvent.findMany({
+      where: { createdAt: { gte: from } },
+      select: { userId: true, createdAt: true, kind: true, page: true, detail: true },
+      orderBy: { createdAt: "desc" }
+    }),
+    prisma.maintenanceEventAudit.findMany({
+      where: { createdAt: { gte: from } },
+      select: { actor: true, createdAt: true }
+    })
+  ]);
+
+  const byEmail = new Map(users.map((user) => [user.email.trim().toLowerCase(), user]));
+  const totals = new Map(users.map((user) => [user.id, { count: 0, logins: 0, pages: 0, edits: 0 }]));
+  const heat = emptyHeat(keys);
+
+  for (const row of presence) {
+    addPresenceHit(heat, row);
+    const bucket = totals.get(row.userId);
+    if (!bucket) continue;
+    bucket.count += 1;
+    if (row.kind === "LOGIN") bucket.logins += 1;
+    if (row.kind === "PAGE") bucket.pages += 1;
+  }
+
+  for (const row of audits) {
+    addEditHit(heat, row.createdAt);
+    const user = byEmail.get(row.actor.trim().toLowerCase());
+    const bucket = user ? totals.get(user.id) : undefined;
+    if (!bucket) continue;
+    bucket.edits += 1;
+    bucket.count += 1;
+  }
+
+  const people: PresencePerson[] = users
+    .filter((user) => user.isActive || (totals.get(user.id)?.count ?? 0) > 0)
+    .map((user) => {
+      const bucket = totals.get(user.id)!;
+      return {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        isActive: user.isActive,
+        count: bucket.count,
+        logins: bucket.logins,
+        pages: bucket.pages,
+        edits: bucket.edits,
+        lastLoginAt: user.lastLoginAt?.toISOString() ?? null,
+        lastSeenAt: user.lastSeenAt?.toISOString() ?? null
+      };
+    })
+    .sort((a, b) => b.count - a.count || String(b.lastSeenAt ?? "").localeCompare(String(a.lastSeenAt ?? "")));
+
+  let lastLoginAt: string | null = null;
+  let lastSeenAt: string | null = null;
+  for (const user of users) {
+    const login = user.lastLoginAt?.toISOString() ?? null;
+    const seen = user.lastSeenAt?.toISOString() ?? null;
+    if (login && (!lastLoginAt || login > lastLoginAt)) lastLoginAt = login;
+    if (seen && (!lastSeenAt || seen > lastSeenAt)) lastSeenAt = seen;
+  }
+
+  const byId = new Map(users.map((user) => [user.id, user]));
+  return {
+    lastLoginAt,
+    lastSeenAt,
+    activeNow: users.filter((user) => user.lastSeenAt != null && user.lastSeenAt >= onlineSince).length,
+    days: keys.map((key) => heat.dayMap.get(key)!),
+    hours: heat.hours,
+    pages: pagesOf(heat.pageCounts),
+    people,
+    recent: presence.slice(0, 40).map((row) => {
+      const user = byId.get(row.userId);
+      return {
+        createdAt: row.createdAt.toISOString(),
+        kind: row.kind,
+        page: row.page,
+        detail: row.detail,
+        email: user?.email,
+        displayName: user?.displayName ?? null
+      };
+    })
   };
 }

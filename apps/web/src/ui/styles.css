@@ -3444,7 +3444,22 @@ a {
 
 .adminInviteSubmit {
   display: flex;
-  align-items: end;
+  align-items: center;
+  gap: 10px;
+}
+
+.adminCheckRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #334155;
+}
+
+.adminImportPasswords {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .adminListToolbar {
@@ -5064,6 +5079,21 @@ a {
   min-width: 240px;
 }
 
+.adminPresencePerson {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #1d4ed8;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  text-align: left;
+}
+
+.adminPresencePerson:hover {
+  text-decoration: underline;
+}
+
 .adminPresenceStats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -5267,6 +5297,10 @@ a {
 
 .adminUserEditor .adminField {
   width: 240px;
+}
+
+.adminUserEditorHint {
+  flex-basis: 100%;
 }
 
 .adminUserEditorRoles {
@@ -10531,8 +10565,8 @@ input[type="number"]::-webkit-inner-spin-button {
 
 .floatingEditorExpanded {
   left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  top: 4vh;
+  transform: translateX(-50%);
   width: min(980px, 96vw);
   max-height: 92vh;
   display: flex;
@@ -17288,5 +17322,339 @@ textarea.refInput.refMemo {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* ===== Страница 404 ===== */
+
+.lostPage {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 28px 20px 36px;
+  color: #0f172a;
+  background:
+    radial-gradient(circle at 18% 0%, rgba(37, 99, 235, 0.16), transparent 32%),
+    radial-gradient(circle at 88% 8%, rgba(15, 118, 110, 0.1), transparent 26%),
+    #f8fafc;
+}
+
+.lostFrame {
+  width: min(760px, 100%);
+  display: grid;
+  gap: 18px;
+}
+
+.lostBrand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.lostMark {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: #fff;
+  background: linear-gradient(145deg, #0f766e, #1d4ed8);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.lostBrandText {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.lostBrand h1 {
+  margin: 0;
+  font-size: var(--module-hero-title-size);
+  font-weight: var(--module-hero-title-weight);
+  line-height: var(--module-hero-title-line);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.lostBrand p,
+.lostStatus,
+.lostHint {
+  margin: 0;
+}
+
+.lostBrand p {
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.lostStage {
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 16px;
+  background: #f8fafc;
+  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.08);
+  user-select: none;
+}
+
+.lostCanvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 720 / 400;
+  touch-action: none;
+  cursor: none;
+}
+
+.lostBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.lostKeys {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lostStatus {
+  color: #334155;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.lostHint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.lostHint kbd {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid rgba(148, 163, 184, 0.55);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.06);
+  color: #0f172a;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.lostSpace {
+  min-width: 64px;
+}
+
+.lostScore {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-width: 88px;
+  margin-inline: auto;
+}
+
+.lostScoreLabel {
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.lostScoreFigure {
+  position: relative;
+  min-height: 28px;
+}
+
+.lostScoreValue {
+  display: block;
+  color: #0f172a;
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  text-align: center;
+}
+
+.lostScoreDelta {
+  position: absolute;
+  left: calc(100% + 6px);
+  top: 0;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.lostScoreUp {
+  color: #15803d;
+}
+
+.lostScoreDown {
+  color: #dc2626;
+}
+
+.lostScoreValue.lostScoreUp {
+  animation: lostScoreRise 640ms cubic-bezier(0.23, 1, 0.32, 1) forwards;
+}
+
+.lostScoreValue.lostScoreDown {
+  animation: lostScoreFall 640ms cubic-bezier(0.23, 1, 0.32, 1) forwards;
+}
+
+.lostScoreDelta.lostScoreUp,
+.lostScoreDelta.lostScoreDown {
+  animation: lostScoreFloat 720ms ease-out forwards;
+}
+
+@keyframes lostScoreRise {
+  0% {
+    color: #15803d;
+    transform: translateY(6px) scale(0.9);
+  }
+
+  40% {
+    color: #15803d;
+    transform: translateY(-2px) scale(1.08);
+  }
+
+  100% {
+    color: #0f172a;
+    transform: none;
+  }
+}
+
+@keyframes lostScoreFall {
+  0% {
+    color: #dc2626;
+    transform: translateY(-4px) scale(0.9);
+  }
+
+  40% {
+    color: #dc2626;
+    transform: translateY(2px) scale(1.06);
+  }
+
+  100% {
+    color: #0f172a;
+    transform: none;
+  }
+}
+
+@keyframes lostScoreFloat {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  18% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+}
+
+.lostActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lostAgain,
+.lostHome {
+  min-height: 40px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  transition:
+    background-color 140ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.lostAgain:hover {
+  background: rgba(37, 99, 235, 0.08);
+}
+
+.lostHome:hover {
+  background: #1d4ed8;
+}
+
+.lostAgain:focus-visible,
+.lostHome:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.28);
+}
+
+.lostAgain:active,
+.lostHome:active {
+  transform: scale(0.97);
+}
+
+@media (max-height: 760px) {
+  .lostPage {
+    padding: 16px 20px 18px;
+  }
+
+  .lostFrame {
+    gap: 12px;
+  }
+}
+
+@media (max-width: 640px) {
+  .lostPage {
+    padding: 20px 14px 24px;
+    align-items: start;
+  }
+
+  .lostBar,
+  .lostActions {
+    align-items: stretch;
+  }
+
+  .lostActions {
+    width: 100%;
+  }
+
+  .lostAgain,
+  .lostHome {
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lostAgain,
+  .lostHome {
+    transition: none;
+  }
+
+  .lostAgain:active,
+  .lostHome:active {
+    transform: none;
+  }
+
+  .lostScoreValue,
+  .lostScoreDelta {
+    animation: none;
+  }
 }
 

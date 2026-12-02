@@ -12,15 +12,38 @@ export type PresenceUserOption = {
   lastSeenAt?: string | null;
 };
 
-type PresenceResponse = {
-  ok: true;
-  user: { id: string; email: string; displayName?: string | null };
+type PresencePerson = {
+  id: string;
+  email: string;
+  displayName?: string | null;
+  isActive: boolean;
+  count: number;
+  logins: number;
+  pages: number;
+  edits: number;
   lastLoginAt: string | null;
   lastSeenAt: string | null;
+};
+
+type PresenceResponse = {
+  ok: true;
+  scope?: "all";
+  user?: { id: string; email: string; displayName?: string | null };
+  lastLoginAt: string | null;
+  lastSeenAt: string | null;
+  activeNow?: number;
   days: Array<{ date: string; count: number; logins: number; pages: number; edits: number }>;
   hours: number[][];
   pages: Array<{ page: string; count: number }>;
-  recent: Array<{ createdAt: string; kind: string; page: string | null; detail: string | null }>;
+  people?: PresencePerson[];
+  recent: Array<{
+    createdAt: string;
+    kind: string;
+    page: string | null;
+    detail: string | null;
+    email?: string;
+    displayName?: string | null;
+  }>;
 };
 
 const PAGE_LABEL: Record<string, string> = {
@@ -81,11 +104,15 @@ export function UserPresencePanel(props: {
   selectedUserId: string | null;
   onSelectUser: (id: string) => void;
 }) {
-  const selected = props.selectedUserId || props.users[0]?.id || "";
+  const selected = props.selectedUserId ?? "";
+  const all = !selected;
+  const visibleIds = useMemo(() => new Set(props.users.map((user) => user.id)), [props.users]);
+  const visibleEmails = useMemo(() => new Set(props.users.map((user) => user.email)), [props.users]);
   const q = useQuery({
-    queryKey: ["admin", "presence", selected],
-    queryFn: () => apiGet<PresenceResponse>(`/api/admin/users/${selected}/presence`),
-    enabled: Boolean(selected)
+    queryKey: ["admin", "presence", all ? "all" : selected],
+    queryFn: () =>
+      apiGet<PresenceResponse>(all ? "/api/admin/presence" : `/api/admin/users/${selected}/presence`),
+    enabled: all || Boolean(selected)
   });
 
   const maxDay = useMemo(() => Math.max(1, ...(q.data?.days ?? []).map((d) => d.count)), [q.data?.days]);
@@ -123,18 +150,32 @@ export function UserPresencePanel(props: {
     return order.map((wd, i) => ({ label: WEEKDAYS[i]!, values: src[wd] ?? Array(24).fill(0) }));
   }, [q.data?.hours]);
 
+  const people = useMemo(
+    () => (q.data?.people ?? []).filter((person) => visibleIds.has(person.id)),
+    [q.data?.people, visibleIds]
+  );
+  const recent = useMemo(() => {
+    const rows = q.data?.recent ?? [];
+    if (!all) return rows;
+    return rows.filter((row) => !row.email || visibleEmails.has(row.email));
+  }, [all, q.data?.recent, visibleEmails]);
   const [hoursOpen, setHoursOpen] = useState(true);
+  const personLabel = (row: { email?: string; displayName?: string | null }) =>
+    row.displayName?.trim() || row.email || "";
 
   return (
     <section className="card adminPanel adminPresencePanel">
       <div className="adminListToolbar">
         <div className="adminListTitle">
           <strong>Присутствие</strong>
-          <span className="muted adminHint">17 недель · разделы и входы, не каждый клик</span>
+          <span className="muted adminHint">
+            {all ? "17 недель · все пользователи сразу" : "17 недель · разделы и входы, не каждый клик"}
+          </span>
         </div>
         <label className="adminPresenceUserPick">
           <span>Пользователь</span>
           <select value={selected} onChange={(e) => props.onSelectUser(e.target.value)}>
+            <option value="">Все пользователи</option>
             {props.users.map((u) => (
               <option key={u.id} value={u.id}>
                 {u.displayName || u.email}
@@ -150,12 +191,19 @@ export function UserPresencePanel(props: {
       {q.data ? (
         <>
           <div className="adminPresenceStats">
+            {all ? (
+              <div>
+                <span className="muted">Сейчас в системе</span>
+                <strong>{q.data.activeNow ?? 0}</strong>
+              </div>
+            ) : (
+              <div>
+                <span className="muted">Последний вход</span>
+                <strong>{formatWhen(q.data.lastLoginAt)}</strong>
+              </div>
+            )}
             <div>
-              <span className="muted">Последний вход</span>
-              <strong>{formatWhen(q.data.lastLoginAt)}</strong>
-            </div>
-            <div>
-              <span className="muted">Был в системе</span>
+              <span className="muted">{all ? "Последняя активность" : "Был в системе"}</span>
               <strong>{formatWhen(q.data.lastSeenAt)}</strong>
             </div>
             <div>
@@ -243,9 +291,50 @@ export function UserPresencePanel(props: {
             </div>
           ) : null}
 
+          {all ? (
+            <div>
+              <strong>По людям</strong>
+              {people.length === 0 ? (
+                <div className="muted">За период активности нет.</div>
+              ) : (
+                <div className="adminTableWrap">
+                  <table className="table adminTable adminPresencePeople">
+                    <thead>
+                      <tr>
+                        <th>Пользователь</th>
+                        <th>События</th>
+                        <th>Входы</th>
+                        <th>Разделы</th>
+                        <th>Правки</th>
+                        <th>Был в системе</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {people.map((person) => (
+                        <tr key={person.id}>
+                          <td>
+                            <button type="button" className="adminPresencePerson" onClick={() => props.onSelectUser(person.id)}>
+                              {person.displayName?.trim() || person.email}
+                            </button>
+                            {person.displayName ? <div className="muted adminUserEmail">{person.email}</div> : null}
+                          </td>
+                          <td>{person.count}</td>
+                          <td>{person.logins}</td>
+                          <td>{person.pages}</td>
+                          <td>{person.edits}</td>
+                          <td>{formatWhen(person.lastSeenAt)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          ) : null}
+
           <div className="adminPresenceSplit">
             <div>
-              <strong>Где бывал</strong>
+              <strong>{all ? "Где бывали" : "Где бывал"}</strong>
               {q.data.pages.length === 0 ? (
                 <div className="muted">Пока нет переходов по разделам.</div>
               ) : (
@@ -261,13 +350,14 @@ export function UserPresencePanel(props: {
             </div>
             <div>
               <strong>Последние действия</strong>
-              {q.data.recent.length === 0 ? (
+              {recent.length === 0 ? (
                 <div className="muted">Журнал разделов начнёт копиться после входов пользователей.</div>
               ) : (
                 <ol className="adminPresenceRecent">
-                  {q.data.recent.map((r, i) => (
+                  {recent.map((r, i) => (
                     <li key={`${r.createdAt}-${i}`}>
                       <span className="muted">{dayjs(r.createdAt).format("DD.MM HH:mm")}</span>
+                      {all && personLabel(r) ? <span>{personLabel(r)}</span> : null}
                       <span>{kindLabel(r.kind)}</span>
                       <span>{r.page ? PAGE_LABEL[r.page] ?? r.page : r.detail || "—"}</span>
                     </li>

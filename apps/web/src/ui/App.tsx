@@ -32,45 +32,13 @@ import {
 } from "../lib/eventDeepLink";
 import { hasPermission } from "../lib/permissionCatalog";
 import { firstAllowedPage, APPLY_HOME_KEY, browserDocumentTitle, resolveStartPage } from "../lib/userPrefs";
-
-type Page =
-  | "gantt"
-  | "hangar"
-  | "import"
-  | "mass"
-  | "itp"
-  | "tows"
-  | "personnel"
-  | "ref"
-  | "profile"
-  | "admin"
-  | "sandboxes"
-  | "analytics"
-  | "mail"
-  | "help";
-
-function isPage(value: string): value is Page {
-  return (
-    value === "hangar" ||
-    value === "ref" ||
-    value === "gantt" ||
-    value === "import" ||
-    value === "mass" ||
-    value === "itp" ||
-    value === "tows" ||
-    value === "personnel" ||
-    value === "profile" ||
-    value === "admin" ||
-    value === "sandboxes" ||
-    value === "analytics" ||
-    value === "mail" ||
-    value === "help"
-  );
-}
+import type { AppPage as Page } from "../lib/notFoundRoute";
+import { isAppPage, isLostLocation } from "../lib/notFoundRoute";
+import { NotFoundView } from "./pages/NotFoundView";
 
 function pageFromHash(hashRaw: string): Page | null {
   const { page } = parseHashPage(hashRaw);
-  return isPage(page) ? page : null;
+  return isAppPage(page) ? page : null;
 }
 
 function applySandboxFromHashQuery(query: URLSearchParams) {
@@ -91,7 +59,7 @@ function consumeEventDeepLinkFromHash() {
 
   applyEventDeepLink(link);
 
-  const cleanPage = isPage(page) ? page : "gantt";
+  const cleanPage = isAppPage(page) ? page : "gantt";
   query.delete("event");
   const qs = query.toString();
   replaceLocationHash(qs ? `${cleanPage}?${qs}` : cleanPage);
@@ -229,9 +197,14 @@ export function App() {
   const permissions = me?.permissions ?? [];
 
   const [page, setPage] = useState<Page | null>(() => pageFromHash(location.hash));
+  const [lost, setLost] = useState(() => isLostLocation(location.pathname, location.hash));
   const resolvedPage: Page | null = page ?? (me ? resolveStartPage(me.homePage, permissions) : null);
 
   useEffect(() => {
+    if (lost) {
+      document.title = "HVP · Страница не найдена";
+      return;
+    }
     if (meQ.isLoading) {
       document.title = "HVP";
       return;
@@ -241,9 +214,10 @@ export function App() {
       return;
     }
     document.title = browserDocumentTitle(resolvedPage);
-  }, [me, meQ.isLoading, resolvedPage]);
+  }, [lost, me, meQ.isLoading, resolvedPage]);
 
   useEffect(() => {
+    if (lost) return;
     if (resolvedPage == null) return;
     const desired = resolvedPage;
     const { page: hashPage } = parseHashPage(location.hash);
@@ -252,13 +226,13 @@ export function App() {
     // Не затираем query экрана (`#gantt?from=...`, `#gantt?event=...`).
     if (hashPage === desired) return;
     location.hash = desired;
-  }, [resolvedPage]);
+  }, [lost, resolvedPage]);
 
   useEffect(() => {
-    const opened = consumeEventDeepLinkFromHash();
-    if (opened) setPage(opened);
-
-    const onHashChange = () => {
+    const syncFromHash = () => {
+      const nextLost = isLostLocation(location.pathname, location.hash);
+      setLost(nextLost);
+      if (nextLost) return;
       const openedFromHash = consumeEventDeepLinkFromHash();
       if (openedFromHash) {
         setPage(openedFromHash);
@@ -266,12 +240,18 @@ export function App() {
       }
       setPage(pageFromHash(location.hash));
     };
-    window.addEventListener("hashchange", onHashChange);
-    return () => window.removeEventListener("hashchange", onHashChange);
+
+    if (!isLostLocation(location.pathname, location.hash)) {
+      const opened = consumeEventDeepLinkFromHash();
+      if (opened) setPage(opened);
+    }
+
+    window.addEventListener("hashchange", syncFromHash);
+    return () => window.removeEventListener("hashchange", syncFromHash);
   }, []);
 
   useEffect(() => {
-    if (!me) return;
+    if (lost || !me) return;
     let apply = false;
     try {
       apply = sessionStorage.getItem(APPLY_HOME_KEY) === "1";
@@ -282,7 +262,25 @@ export function App() {
     if (!apply) return;
     if (parseHashPage(location.hash).query.toString()) return;
     setPage(resolveStartPage(me.homePage, me.permissions));
-  }, [me]);
+  }, [lost, me]);
+
+  if (lost) {
+    return (
+      <NotFoundView
+        onHome={() => {
+          if (location.pathname !== "/" && location.pathname !== "/index.html") {
+            location.assign("/");
+            return;
+          }
+          const next = `${location.pathname}${location.search}`;
+          if (`${next}${location.hash}` !== next) {
+            history.replaceState(null, "", next);
+          }
+          setLost(false);
+        }}
+      />
+    );
+  }
 
   if (meQ.isLoading) {
     return (

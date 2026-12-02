@@ -1,0 +1,40 @@
+function,screen,frontend,api,dataModel,automatedTests,auditStatus,notes
+План Гантта,hash gantt,GanttView.tsx,GET /api/events,MaintenanceEvent EventPlacement StandReservation,eventSlotOverlap ganttVirtualize ganttBarNotes,static sample,Файл около 9450 строк просмотрен выборочно. Браузер не открывался.
+Карточка события,hash gantt editor,GanttView save mutation,PATCH /api/events/:id,MaintenanceEvent,eventChangeReason deadline eventStatus,static,baseUpdatedAt и блокировка DONE есть на сервере. Живой PATCH не отправлялся.
+Создание события,hash gantt,GanttView,POST /api/events,MaintenanceEvent,нет маршрутного теста,static sample,Обработчик около строки 2265 не читался построчно.
+Удаление события,hash gantt sandbox button,deleteEventM только если песочница,DELETE /api/events/:id,MaintenanceEvent cascade audit,нет,static defect,HVP-SEC-001 HVP-DATA-003. UI уже сервера.
+История события,карточка,eventHistoryFormat.ts,GET /api/events/:id/history,MaintenanceEventAudit,eventHistoryFormat.test.ts,static defect,Нет assertPermission. HVP-SEC-002.
+Постановка на место,hash hangar,HangarView placeOnStand,PUT /api/reservations/by-event/:id,StandReservation EventPlacement,placementOverlap.test.ts,static defect,UI проверяет тип и конфликт. Сервер тип не проверяет. Проверка конфликта вне транзакции.
+DnD места и времени,hash gantt,GanttView dnd,POST /api/reservations/dnd-move dnd-place dnd-place-hangar,StandReservation,dndDisplace.test.ts,static defect,Автоподбор проверяет тип. Ручной DnD нет. Нет baseUpdatedAt. HVP-DATA-002 HVP-DATA-004.
+Вытеснение,hash gantt,bumpOnConflict,те же dnd,MaintenanceEvent status,нет,static defect,Снимает резервы чужих событий включая потенциально DONE.
+Нахлёст,карточка флаг,canAllowOverlap,allowOverlap + resolveAllowOverlap,MaintenanceEvent.allowOverlap,placementOverlap eventSlotOverlap,static,Право gantt:overlap. Уже существующий нахлёст отключает проверки. HVP-LOGIC-003.
+Схема ангара,hash hangar,HangarView SVG,GET /api/hangar-planning/summary,HangarLayout HangarStand,hangarStandSort,static,Геометрия рисуется. Пересечение с препятствием не считается. HVP-LOGIC-002 HVP-A11Y-001.
+Автоподбор места,hash hangar,suggest auto-fit,POST /api/hangar-planning/suggest-placement auto-fit,stands reservations,нет маршрутного,static sample,standAccepts на сервере есть.
+Массовый план,hash mass,MassPlanView.tsx,POST /api/mass /batch,события резервы виртуальный борт,massPlanBatch massHangarScope,static sample,mass.ts около 2700 строк. Гонка слота не закрыта отдельно.
+Импорт событий,hash import,EventImportView eventImport.ts,POST /api/events/import,события и справочники,eventImport importDuplicates localDate,static sample,dryRun и пакеты есть. Таймаут прокси описан в UI. На базе не гонялся.
+Буксировки,hash tows,RmTowsView TowPlanBoard TowWeekMatrix, /api/tows и /api/events/:id/tows,EventTow TowNorm EventTowWaiver архив писем,towPlan towBoard towRegistry edgeTows,static routes + unit tests,Занятие StandReservation самой буксировкой не найдено.
+Техплан ИТП,hash itp,RmItpView, /api/technical-plans,EventTechnicalPlan Need Step,нет отдельного доменного теста в списке прогона,not line-reviewed,Маршруты требуют events:read или events:write.
+Персонал,hash personnel,RmPersonnelView PersonnelResourceGrid, /api/personnel-planning,категории доступность недели архив,personnelPlanning personnelResourceModel,unit only,Формулы на производственных числах не сверялись.
+Трудоёмкость,карточка EventResourcesPanel,resources routes, /api/resources,EventWorkPlanLine ActualLine TimeEntry,laborEditability laborPresence,static sample,Права resources:plan и resources:actual отдельно от events:write.
+Справочники,hash ref,ReferenceView, /api/ref/*,флот ангары схемы места причины,нет маршрутных,static sample,assertModelPermission на просмотренных hangars stands layouts.
+Аналитика и отчёты,hash analytics,AnalyticsView ReportBuilderPanel, /api/analytics /api/reports primary-table,SavedReport метрики,reportAggregates reportPresets formulaEngine,unit only,Конструктор отчётов построчно не читался.
+Песочницы,hash sandboxes,SandboxesView SandboxSwitcher, /api/sandboxes X-Sandbox-Id,Sandbox SandboxMember,activeSandboxGuard,static,Запись в песочнице по роли участника раньше модульного права.
+Почта,hash mail,MailDigestView, /api/mail-digest /api/admin mail,MailDigestSettings Variant SendLog,mailer mailDigestPeriod mailDigestColumns,unit only,SMTP не проверялся. Секреты SMTP в отчёт не снимались.
+Уведомления,колокол,NotificationBell, /api/notifications,AppNotification,нет,not line-reviewed,Ложные уведомления на живой операции не проверялись.
+Объявления,модал,AnnouncementModal, /api/announcements,AppAnnouncement,announcements.test.ts,unit,Маршруты active и dismiss без отдельного permission сверх сессии.
+Админка пользователи,hash admin,AdminView, /api/admin/users roles,User Role Permission,userAccess permissionCatalog,static,Сброс пароля и отзыв сессий закрыты admin:users.
+Очистка контура,hash admin,AdminView cleanup,POST /api/admin/cleanup/events/apply,события,cleanupBatch.test.ts,static,Право admin:cleanup и повтор пароля. Не путать с DELETE события.
+Профиль,hash profile,ProfileView,PATCH /api/auth/me,User,userPrefs,static,Пароль роли БД возвращается в /me. HVP-SEC-004.
+Вход,login,LoginView,POST /api/auth/login,User passwordHash,bootEnv,static + ip probe,argon2. Лимит обходится XFF. HVP-SEC-003.
+Живые обновления,фон,liveSync.ts,GET /api/live и hook onResponse,нет отдельной таблицы,liveBus.test.ts liveSync.test.ts,unit,Сквозную доставку второму клиенту не проверяли.
+Присутствие,полоса коллег,presence.ts,POST /api/presence,UserPresenceEvent,userPresence.test.ts,unit,Техрежим writeBlocked присутствие не блокирует.
+Причины изменения,карточка,ChangeReasonFields,справочник /api/ref/change-reasons,ChangeReason,changeReason.test.ts,unit + static,В рабочем контуре обязательны. В песочнице нет.
+Статусы,карточка и фон,eventStatusCatalog,maintenance timer,EventStatusCatalog,eventStatus.test.ts,unit,Автостатус раз в минуту. На данных не наблюдался.
+Геометрия мест,справочник схем,LayoutStandCards HangarView,POST /api/ref/stands,HangarStand.x y w h rotate,нет,static gap,HVP-LOGIC-002. Тестов пересечения прямоугольников нет.
+Часовой пояс,импорт и дедлайн,localDate.ts dateInput.ts,parseImportDateTime zDateOnly,DateTime,localDate.test.ts deadline.test.ts,unit,Граница суток на файле импорта не гонялась.
+CI,github,нет UI,.github/workflows/ci.yml,нет,lint test build,reviewed workflow,Миграции и база в CI отсутствуют. HVP-QA-002.
+npm test API,локально Windows,нет,apps/api package.json script,нет,247 после раскрытия glob,executed,Штатный npm test на Windows падает до тестов. HVP-QA-001.
+npm test web,локально,нет,apps/web,нет,215/215,executed,Успех.
+lint,локально,нет,eslint api и web,нет,exit 0,executed,Успех.
+Сборка,не запускалась,vite tsc,npm run build,prisma generate,не в этом проходе,not run,CI её заявляет. Локально не подтверждалась.
+Миграции,не применялись,нет,prisma/migrations,PostgreSQL,нет прогона,not run,На локальные экземпляры PostgreSQL не подключались.
