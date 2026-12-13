@@ -2,6 +2,7 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import argon2 from "argon2";
 
+import type { AuthTokenClaims } from "../lib/authSession.js";
 import { queryActivityFeed } from "../lib/activityFeed.js";
 import { errorBody } from "../lib/userErrors.js";
 import { dbAccessPayload } from "../lib/pgAccess.js";
@@ -127,7 +128,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
 
   app.get("/me", async (req, reply) => {
     try {
-      const decoded = await req.jwtVerify<{ sub: string; ver?: number }>();
+      const decoded = await req.jwtVerify<AuthTokenClaims>();
       const user = await app.prisma.user.findUnique({
         where: { id: decoded.sub },
         include: ME_INCLUDE
@@ -136,6 +137,9 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
         app.clearAuthCookie(reply, req);
         return reply.code(401).send(errorBody("UNAUTHORIZED"));
       }
+      await app.touchAuthSession(reply, req, decoded).catch((err) => {
+        req.log.warn({ err }, "failed to refresh auth session");
+      });
       const runtime = await getRuntimeConfig(app.prisma);
       const payload = meUserPayload(user);
       return { ...payload, user: { ...payload.user, writeBlocked: runtime.writeBlocked } };

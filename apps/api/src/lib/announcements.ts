@@ -40,6 +40,11 @@ export function announcementVisibleWhere(now: Date) {
   };
 }
 
+/** Окно показывается входу, который начался не раньше публикации. */
+export function isAnnouncementDueForSession(publishedAt: Date, sessionStartedAt: Date): boolean {
+  return publishedAt.getTime() <= sessionStartedAt.getTime();
+}
+
 export function compareAnnouncementsForPopup<T extends { kind: string; createdAt: Date }>(a: T, b: T): number {
   const ra = KIND_RANK[a.kind as AnnouncementKind] ?? 9;
   const rb = KIND_RANK[b.kind as AnnouncementKind] ?? 9;

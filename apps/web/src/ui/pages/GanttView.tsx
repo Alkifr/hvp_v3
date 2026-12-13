@@ -341,6 +341,16 @@ function eventAircraftTypeLabel(ev: EventRow, aircraftTypeById?: Map<string, Air
   return fromRef ? (fromRef.icaoType ? `${fromRef.icaoType} • ${fromRef.name}` : fromRef.name) : "—";
 }
 
+/** Код типа для тултипа: «A320 CEO», без повтора названия через «•». */
+function eventAircraftTypeCode(ev: EventRow, aircraftTypeById?: Map<string, AircraftTypeRef>): string {
+  const type = ev.aircraft?.type;
+  const fromEvent = type?.icaoType?.trim() || type?.name?.trim();
+  if (fromEvent) return fromEvent;
+  const typeId = ev.aircraft?.typeId ?? ev.virtualAircraft?.aircraftTypeId ?? "";
+  const fromRef = typeId ? aircraftTypeById?.get(typeId) : null;
+  return fromRef?.icaoType?.trim() || fromRef?.name?.trim() || "—";
+}
+
 function formatExportDate(v: string | Date | null | undefined): string {
   return formatMskDateTime(v) || "—";
 }
@@ -1471,12 +1481,19 @@ function barWarningTexts(ev: EventRow, catalog: EventStatusCatalogItem[] | undef
   return barPlannerWarnings(eventWarningInput(ev, catalog, allowOverlap)).map((item) => item.text);
 }
 
-function eventTooltip(ev: EventRow, mode: TimelineTimeMode = "LOCAL", catalog?: EventStatusCatalogItem[], allowOverlap = false) {
+function eventTooltip(
+  ev: EventRow,
+  mode: TimelineTimeMode = "LOCAL",
+  catalog?: EventStatusCatalogItem[],
+  allowOverlap = false,
+  aircraftTypeById?: Map<string, AircraftTypeRef>
+) {
   const startAt = ev.segmentKey ? ev.eventStartAt ?? ev.startAt : ev.startAt;
   const endAt = ev.segmentKey ? ev.eventEndAt ?? ev.endAt : ev.endAt;
   const hours = tatHours(startAt, endAt);
   return formatEventTooltip({
     tat: hours == null ? "—" : formatHoursDaysCompact(hours),
+    aircraftType: eventAircraftTypeCode(ev, aircraftTypeById),
     tailNumber: eventAircraftLabel(ev),
     title: ev.title?.trim() || "—",
     stage: stageLabel(ev),
@@ -8221,7 +8238,7 @@ export function GanttView() {
                                   ...barPaddingStyle(w)
                                 }}
                                 onClick={() => pickEvent(ev)}
-                                title={`${eventTooltip(ev, timelineTimeMode, statusCatalog, overlapEventIds.has(ev.id))}\n${
+                                title={`${eventTooltip(ev, timelineTimeMode, statusCatalog, overlapEventIds.has(ev.id), aircraftTypeById)}\n${
                                   copySelectMode
                                     ? "Нажмите, чтобы создать копию"
                                     : canEditEventsEffective
@@ -8447,7 +8464,7 @@ export function GanttView() {
                                 if (dndActive) return;
                                 pickEvent(ev);
                               }}
-                              title={`${eventTooltip(ev, timelineTimeMode, statusCatalog, overlapEventIds.has(ev.id))}${bridgeTitleBits ? `\n${bridgeTitleBits}` : ""}\n${
+                              title={`${eventTooltip(ev, timelineTimeMode, statusCatalog, overlapEventIds.has(ev.id), aircraftTypeById)}${bridgeTitleBits ? `\n${bridgeTitleBits}` : ""}\n${
                                 dndActive && isMultiPlacementDndBlocked
                                   ? "Многоэтапное событие изменяется только в карточке"
                                   : dndActive

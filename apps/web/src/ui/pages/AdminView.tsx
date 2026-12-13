@@ -400,12 +400,13 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
   const canRoles = props.permissions.includes("admin:roles");
   const canCleanup = props.permissions.includes("admin:cleanup");
   const canMail = props.permissions.includes("admin:mail");
+  const canServer = (props.me?.roles ?? []).some((code) => code === "ADMIN" || code === "SUPER_ADMIN");
 
   const availableTabs = useMemo(() => {
     const tabs: Array<{ id: AdminTab; label: string; group: AdminGroup; danger?: boolean }> = [];
     const add = (id: AdminTab) => tabs.push({ id, ...TAB_META[id] });
-    add("overview");
-    add("server");
+    if (canUsers || canRoles || canMail || canCleanup || canServer) add("overview");
+    if (canServer) add("server");
     if (canUsers) add("users");
     if (canUsers) add("activity");
     if (canUsers) add("presence");
@@ -422,7 +423,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
     if (canUsers) add("sandboxes");
     if (canUsers) add("reports");
     return tabs;
-  }, [canUsers, canRoles, canCleanup, canMail]);
+  }, [canUsers, canRoles, canCleanup, canMail, canServer]);
 
   const [tab, setTab] = useState<AdminTab>(() => adminTabFromHash(location.hash) ?? "overview");
   const [inviteOpen, setInviteOpen] = useState(() => parseHashPage(location.hash).query.get("invite") === "1");
@@ -895,7 +896,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
         ) : null}
       </nav>
 
-      {activeTab === "server" ? <AdminServerPanel /> : null}
+      {activeTab === "server" && canServer ? <AdminServerPanel /> : null}
 
       {activeTab === "overview" ? (
         <AdminOverview
@@ -903,6 +904,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
           canRoles={canRoles}
           canMail={canMail}
           canRuntime={canUsers || canCleanup}
+          canServer={canServer}
           usersCount={usersQ.data?.length ?? 0}
           activeUsersCount={activeUsersCount}
           tempPasswordCount={tempPasswordCount}

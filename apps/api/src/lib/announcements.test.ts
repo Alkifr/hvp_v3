@@ -5,6 +5,7 @@ import {
   announcementStatus,
   announcementVisibleWhere,
   compareAnnouncementsForPopup,
+  isAnnouncementDueForSession,
   isAnnouncementKind,
   isAnnouncementVisible
 } from "./announcements.js";
@@ -39,6 +40,13 @@ test("compareAnnouncementsForPopup prefers outage then newer", () => {
   assert.equal(items[0], newerOutage);
   assert.equal(items[1], older);
   assert.equal(items[2], update);
+});
+
+test("announcement waits for a session that started after publication", () => {
+  const publishedAt = new Date("2026-12-13T12:00:00.000Z");
+  assert.equal(isAnnouncementDueForSession(publishedAt, new Date("2026-12-13T11:00:00.000Z")), false);
+  assert.equal(isAnnouncementDueForSession(publishedAt, publishedAt), true);
+  assert.equal(isAnnouncementDueForSession(publishedAt, new Date("2026-12-13T12:06:00.000Z")), true);
 });
 
 test("announcementVisibleWhere keeps open-ended and not-yet-ended rows", () => {

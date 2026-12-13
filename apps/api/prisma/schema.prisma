@@ -1673,11 +1673,13 @@ model AppAnnouncement {
   kind        String
   title       String
   body        String
-  /// Начало периода ограничения/приостановки (информативно; показ сразу после публикации)
+  /// Начало периода ограничения/приостановки (информативно, на момент показа не влияет)
   startsAt    DateTime?
   /// Окончание периода: после этой даты объявление скрывается само
   endsAt      DateTime?
   isActive    Boolean   @default(true)
+  /// Когда текст опубликован или изменён. Окно ждёт следующий вход после сброса авторизации.
+  publishedAt DateTime  @default(now())
   createdById String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt

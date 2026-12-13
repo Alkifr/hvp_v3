@@ -97,6 +97,10 @@ test("previewNavLabels follows App desktop menu rules", () => {
   );
   assert.ok(previewNavLabels(["gantt:write"]).includes("План"));
   assert.ok(previewNavLabels(["admin:users"]).includes("Админка"));
+  assert.ok(previewNavLabels(["admin:roles"]).includes("Админка"));
+  assert.ok(previewNavLabels(["admin:mail"]).includes("Админка"));
+  assert.ok(previewNavLabels([], ["ADMIN"]).includes("Админка"));
+  assert.ok(!previewNavLabels(["view_user", "view_role", "view_maildigestsettings"]).includes("Админка"));
   assert.ok(!previewNavLabels(["analytics:read"]).includes("РМ ИТП"));
   assert.ok(!previewNavLabels(["analytics:read"]).includes("РМ Буксировки"));
   assert.ok(previewNavLabels(["tows:read"]).includes("РМ Буксировки"));

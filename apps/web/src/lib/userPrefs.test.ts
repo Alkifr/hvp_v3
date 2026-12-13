@@ -21,6 +21,9 @@ test("isHomePageAllowed follows module permissions", () => {
   assert.equal(isHomePageAllowed("personnel", ["personnel:read"]), true);
   assert.equal(isHomePageAllowed("gantt", ["gantt:read"]), true);
   assert.equal(isHomePageAllowed("gantt", ["hangar:read"]), false);
+  assert.equal(isHomePageAllowed("admin", ["view_user", "view_role"]), false);
+  assert.equal(isHomePageAllowed("admin", ["admin:cleanup"]), true);
+  assert.equal(isHomePageAllowed("admin", [], ["SUPER_ADMIN"]), true);
 });
 
 test("resolveStartPage uses preferred when allowed, otherwise first available", () => {

@@ -116,7 +116,8 @@ export const announcementAdminRoutes: FastifyPluginAsync = async (app) => {
           body: body.body,
           startsAt: body.startsAt === undefined ? undefined : body.startsAt,
           endsAt: body.endsAt === undefined ? undefined : body.endsAt,
-          isActive: body.isActive
+          isActive: body.isActive,
+          publishedAt: contentChanged ? new Date() : undefined
         },
         include: includeAdmin
       });

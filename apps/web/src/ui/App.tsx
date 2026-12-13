@@ -30,7 +30,7 @@ import {
   parseHashPage,
   replaceLocationHash
 } from "../lib/eventDeepLink";
-import { hasPermission } from "../lib/permissionCatalog";
+import { hasAdminSection, hasPermission } from "../lib/permissionCatalog";
 import { firstAllowedPage, APPLY_HOME_KEY, browserDocumentTitle, resolveStartPage } from "../lib/userPrefs";
 import type { AppPage as Page } from "../lib/notFoundRoute";
 import { isAppPage, isLostLocation } from "../lib/notFoundRoute";
@@ -198,7 +198,7 @@ export function App() {
 
   const [page, setPage] = useState<Page | null>(() => pageFromHash(location.hash));
   const [lost, setLost] = useState(() => isLostLocation(location.pathname, location.hash));
-  const resolvedPage: Page | null = page ?? (me ? resolveStartPage(me.homePage, permissions) : null);
+  const resolvedPage: Page | null = page ?? (me ? resolveStartPage(me.homePage, permissions, me.roles) : null);
 
   useEffect(() => {
     if (lost) {
@@ -261,7 +261,7 @@ export function App() {
     }
     if (!apply) return;
     if (parseHashPage(location.hash).query.toString()) return;
-    setPage(resolveStartPage(me.homePage, me.permissions));
+    setPage(resolveStartPage(me.homePage, me.permissions, me.roles));
   }, [lost, me]);
 
   if (lost) {
@@ -314,7 +314,7 @@ export function App() {
   const canPersonnel = hasPermission(permissions, "personnel:read");
   const canImport = hasPermission(permissions, "import:write");
   const canRef = hasPermission(permissions, "ref:read");
-  const canAdmin = hasPermission(permissions, "admin:users") || hasPermission(permissions, "admin:roles");
+  const canAdmin = hasAdminSection(permissions, me.roles);
   const canMail = hasPermission(permissions, "mail:send") || hasPermission(permissions, "admin:mail");
   const canNotify = canGantt || canHangar || hasPermission(permissions, "events:read");
 

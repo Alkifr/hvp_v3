@@ -1,4 +1,4 @@
-import { hasPermission } from "./permissionCatalog";
+import { hasAdminSection, hasPermission } from "./permissionCatalog";
 
 export const HOME_PAGES = [
   "gantt",
@@ -31,7 +31,7 @@ export const HOME_PAGE_OPTIONS: Array<{
   { id: "import", label: "Импорт / план", perm: "import:write" },
   { id: "ref", label: "Справочники", perm: "ref:read" },
   { id: "mail", label: "Рассылка", perm: ["mail:send", "admin:mail"] },
-  { id: "admin", label: "Админка", perm: ["admin:users", "admin:roles"] },
+  { id: "admin", label: "Админка" },
   { id: "sandboxes", label: "Песочницы" },
   { id: "help", label: "Инструкция" }
 ];
@@ -121,28 +121,29 @@ export function parseHomePage(raw: unknown): HomePage | null {
   return HOME_SET.has(v) ? (v as HomePage) : null;
 }
 
-export function isHomePageAllowed(page: string, permissions: string[]): boolean {
+export function isHomePageAllowed(page: string, permissions: string[], roles?: readonly string[]): boolean {
   const opt = HOME_PAGE_OPTIONS.find((o) => o.id === page);
   if (!opt) return false;
+  if (opt.id === "admin") return hasAdminSection(permissions, roles);
   return hasAnyPerm(permissions, opt.perm);
 }
 
-export function firstAllowedPage(permissions: string[]): HomePage {
+export function firstAllowedPage(permissions: string[], roles?: readonly string[]): HomePage {
   for (const opt of HOME_PAGE_OPTIONS) {
     if (opt.id === "sandboxes") continue;
-    if (isHomePageAllowed(opt.id, permissions)) return opt.id;
+    if (isHomePageAllowed(opt.id, permissions, roles)) return opt.id;
   }
   return "help";
 }
 
-export function resolveStartPage(preferred: string | null | undefined, permissions: string[]): HomePage {
+export function resolveStartPage(preferred: string | null | undefined, permissions: string[], roles?: readonly string[]): HomePage {
   const home = parseHomePage(preferred);
-  if (home && isHomePageAllowed(home, permissions)) return home;
-  return firstAllowedPage(permissions);
+  if (home && isHomePageAllowed(home, permissions, roles)) return home;
+  return firstAllowedPage(permissions, roles);
 }
 
-export function allowedHomePageOptions(permissions: string[]) {
-  return HOME_PAGE_OPTIONS.filter((opt) => isHomePageAllowed(opt.id, permissions));
+export function allowedHomePageOptions(permissions: string[], roles?: readonly string[]) {
+  return HOME_PAGE_OPTIONS.filter((opt) => isHomePageAllowed(opt.id, permissions, roles));
 }
 
 export function parseMutedNotificationKinds(raw: unknown): string[] {

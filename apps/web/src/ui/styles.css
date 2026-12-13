@@ -10675,6 +10675,9 @@ input[type="number"]::-webkit-inner-spin-button {
 
 .floatingEditorExpanded.drawerV2 {
   width: min(980px, 96vw);
+  /* clip, не hidden: панель с transform — содержащий блок для absolute.
+     hidden всё равно прокручивается, и фокус переключателя уносит подвал вверх. */
+  overflow: clip;
 }
 
 .drawerHeader {
@@ -11447,6 +11450,7 @@ button.evCardHelpBtn {
 }
 
 .evToggle {
+  position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
@@ -11478,9 +11482,11 @@ button.evCardHelpBtn {
 
 .evToggleInput {
   position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
   opacity: 0;
-  width: 1px;
-  height: 1px;
   pointer-events: none;
 }
 

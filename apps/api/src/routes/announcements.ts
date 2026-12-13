@@ -3,6 +3,7 @@ import type { FastifyPluginAsync } from "fastify";
 import {
   announcementVisibleWhere,
   compareAnnouncementsForPopup,
+  isAnnouncementDueForSession,
   isAnnouncementVisible,
   serializeAnnouncement
 } from "../lib/announcements.js";
@@ -21,9 +22,14 @@ export const announcementRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const now = new Date();
+    const sessionStartedAt = req.auth?.sessionStartedAt ?? null;
     const items = await app.prisma.appAnnouncement.findMany({
       where: {
-        AND: [announcementVisibleWhere(now), { dismissals: { none: { userId } } }]
+        AND: [
+          announcementVisibleWhere(now),
+          { dismissals: { none: { userId } } },
+          ...(sessionStartedAt ? [{ publishedAt: { lte: sessionStartedAt } }] : [])
+        ]
       },
       include: includeAuthor,
       orderBy: { createdAt: "desc" },
@@ -45,9 +51,18 @@ export const announcementRoutes: FastifyPluginAsync = async (app) => {
     }
     const id = zUuid.parse((req.params as any).id);
 
-    const note = await app.prisma.appAnnouncement.findUnique({ where: { id }, select: { id: true } });
+    const note = await app.prisma.appAnnouncement.findUnique({
+      where: { id },
+      select: { id: true, publishedAt: true }
+    });
     if (!note) {
       throw app.httpErrors.notFound(UserMsg.ANNOUNCEMENT_NOT_FOUND);
+    }
+
+    const sessionStartedAt = req.auth?.sessionStartedAt;
+    // Закрытие входа, который начался до публикации, не съедает окно следующего входа.
+    if (sessionStartedAt && !isAnnouncementDueForSession(note.publishedAt, sessionStartedAt)) {
+      return { ok: true as const };
     }
 
     await app.prisma.appAnnouncementDismissal.upsert({

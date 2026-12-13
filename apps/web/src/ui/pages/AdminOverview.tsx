@@ -20,6 +20,7 @@ export function AdminOverview(props: {
   canRoles: boolean;
   canMail: boolean;
   canRuntime: boolean;
+  canServer: boolean;
   usersCount: number;
   activeUsersCount: number;
   tempPasswordCount: number;
@@ -111,11 +112,13 @@ export function AdminOverview(props: {
             <span>{mailQ.data?.mailFrom || mailQ.data?.smtpHost || "Настройки почты"}</span>
           </button>
         ) : null}
-        <button type="button" className="adminOverviewCard" onClick={() => props.onGo("server")}>
-          <span className="muted">Сервер</span>
-          <strong>Сейчас</strong>
-          <span>процесс, диск и база</span>
-        </button>
+        {props.canServer ? (
+          <button type="button" className="adminOverviewCard" onClick={() => props.onGo("server")}>
+            <span className="muted">Сервер</span>
+            <strong>Сейчас</strong>
+            <span>процесс, диск и база</span>
+          </button>
+        ) : null}
         {props.canUsers ? (
           <button type="button" className="adminOverviewCard" onClick={() => props.onGo("announce")}>
             <span className="muted">Объявление</span>

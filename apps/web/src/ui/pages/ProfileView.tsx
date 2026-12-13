@@ -125,14 +125,14 @@ export function ProfileView(props: { me: AuthedUser; onNavigate: (page: NavPage)
   const nameDirty = nextName.length > 0 && nextName !== currentName;
   const muted = parseMutedNotificationKinds(props.me.mutedNotificationKinds);
   const isAdmin = props.me.roles.includes("ADMIN") || props.me.roles.includes("SUPER_ADMIN");
-  const canAdminUsers = hasPermission(props.me.permissions, "admin:users");
+  const canAdminUsers = props.me.permissions.includes("admin:users");
   const canNotify =
     hasPermission(props.me.permissions, "events:read") ||
     hasPermission(props.me.permissions, "gantt:read") ||
     hasPermission(props.me.permissions, "hangar:read");
   const homeOptions = useMemo(
-    () => allowedHomePageOptions(props.me.permissions).map((o) => ({ id: o.id, label: o.label })),
-    [props.me.permissions]
+    () => allowedHomePageOptions(props.me.permissions, props.me.roles).map((o) => ({ id: o.id, label: o.label })),
+    [props.me.permissions, props.me.roles]
   );
   const mySandboxes = useMemo(
     () =>

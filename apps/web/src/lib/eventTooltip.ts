@@ -18,6 +18,7 @@ export type EventWarning = {
 
 export type EventTooltipModel = {
   tat: string;
+  aircraftType: string;
   tailNumber: string;
   title: string;
   stage: string;
@@ -64,7 +65,7 @@ const BAR_WARNING_IDS = new Set([
  * Факт — только у «Завершено». MPS и бюджет — пока статус не позже «В работе».
  * Буксировка при стоянке в ангаре, нахлёст и слот позже DeadLine не показываются у отменённых.
  */
-export type EventWarningInput = Omit<EventTooltipModel, "tat" | "tailNumber" | "title" | "stage" | "operationalPeriod">;
+export type EventWarningInput = Omit<EventTooltipModel, "tat" | "aircraftType" | "tailNumber" | "title" | "stage" | "operationalPeriod">;
 
 export function eventWarningLines(model: EventWarningInput): EventWarning[] {
   const quiet = QUIET_STATUSES.has(model.status);
@@ -122,7 +123,7 @@ export function barPlannerWarnings(model: EventWarningInput): EventWarning[] {
 export function formatEventTooltip(model: EventTooltipModel): string {
   const lines = [
     `TAT: ${model.tat}`,
-    `Бортовой номер: ${model.tailNumber}`,
+    `Тип ВС / Бортовой номер: ${model.aircraftType} / ${model.tailNumber}`,
     `Наименование события: ${model.title}`,
     `Этап: ${model.stage}`,
     `Оперативный период: ${model.operationalPeriod}`

@@ -391,8 +391,18 @@ export function permissionCodesFromIds(ids: Iterable<string>, catalog: Array<{ i
 
 export type NavPreviewItem = { id: string; label: string };
 
+/** Есть хотя бы один раздел админки: пользователи, группы, SMTP, очистка или состояние сервера. */
+export function hasAdminSection(perms: Iterable<string> | null | undefined, roles?: Iterable<string> | null): boolean {
+  const codes = new Set(perms ?? []);
+  if (codes.has("admin:users") || codes.has("admin:roles") || codes.has("admin:mail") || codes.has("admin:cleanup")) return true;
+  for (const role of roles ?? []) {
+    if (role === "ADMIN" || role === "SUPER_ADMIN") return true;
+  }
+  return false;
+}
+
 /** Пункты бокового меню, которые увидит человек с этими правами (десктоп, без песочного override). */
-export function previewNavItems(perms: Iterable<string>): NavPreviewItem[] {
+export function previewNavItems(perms: Iterable<string>, roles?: Iterable<string> | null): NavPreviewItem[] {
   const items: NavPreviewItem[] = [];
   if (hasPermission(perms, "gantt:read")) items.push({ id: "gantt", label: "План" });
   if (hasPermission(perms, "hangar:read")) items.push({ id: "hangar", label: "Ангар" });
@@ -406,12 +416,12 @@ export function previewNavItems(perms: Iterable<string>): NavPreviewItem[] {
   items.push({ id: "sandboxes", label: "Песочницы" });
   items.push({ id: "help", label: "Инструкция" });
   items.push({ id: "profile", label: "Профиль" });
-  if (hasPermission(perms, "admin:users") || hasPermission(perms, "admin:roles")) items.push({ id: "admin", label: "Админка" });
+  if (hasAdminSection(perms, roles)) items.push({ id: "admin", label: "Админка" });
   return items;
 }
 
-export function previewNavLabels(perms: Iterable<string>): string {
-  return previewNavItems(perms)
+export function previewNavLabels(perms: Iterable<string>, roles?: Iterable<string> | null): string {
+  return previewNavItems(perms, roles)
     .map((item) => item.label)
     .join(" · ");
 }

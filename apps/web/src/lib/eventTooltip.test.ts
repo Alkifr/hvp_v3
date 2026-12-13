@@ -6,6 +6,7 @@ import { barPlannerWarnings, eventWarningLines, formatEventTooltip, type EventTo
 function model(patch: Partial<EventTooltipModel> = {}): EventTooltipModel {
   return {
     tat: "2дн",
+    aircraftType: "A320 CEO",
     tailNumber: "RA-73001",
     title: "C-Check",
     stage: "Ангар 1 / A-1",
@@ -27,7 +28,7 @@ test("filled event shows the main block only", () => {
     text,
     [
       "TAT: 2дн",
-      "Бортовой номер: RA-73001",
+      "Тип ВС / Бортовой номер: A320 CEO / RA-73001",
       "Наименование события: C-Check",
       "Этап: Ангар 1 / A-1",
       "Оперативный период: 01.10.2026 08:00 – 03.10.2026 18:00",
