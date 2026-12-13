@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { navFlyoutStyle, useNavSidePanel, useNavTooltip } from "./navFlyout";
 import dayjs from "dayjs";
 
 import { apiGet, apiPost } from "../../lib/api";
@@ -71,7 +74,10 @@ export function NotificationBell(props: {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const btnRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const tip = useNavTooltip("Уведомления");
+  const flyout = useNavSidePanel(open, btnRef, 380, 480, "end");
 
   const q = useQuery({
     queryKey: ["notifications"],
@@ -125,13 +131,16 @@ export function NotificationBell(props: {
 
   if (!props.enabled) return null;
 
-  const panel = open ? (
-    <div
-      className="navNotifyPanel"
-      role="dialog"
-      aria-label="Уведомления"
-      ref={panelRef}
-    >
+  const panel =
+    open && flyout && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            className="navNotifyPanel"
+            role="dialog"
+            aria-label="Уведомления"
+            ref={panelRef}
+            style={navFlyoutStyle(flyout)}
+          >
       <div className="navNotifyHead">
         <strong>Уведомления</strong>
         <button
@@ -187,18 +196,32 @@ export function NotificationBell(props: {
           );
         })}
       </div>
-    </div>
-  ) : null;
+          </div>,
+          document.body
+        )
+      : null;
 
   return (
     <div className={`navNotify${open ? " open" : ""}`} ref={rootRef}>
       <button
+        ref={btnRef}
         type="button"
         className={`navIcon navNotifyBtn${unread > 0 ? " hasUnread" : ""}`}
         aria-label={unread > 0 ? `Уведомления, непрочитанных: ${unread}` : "Уведомления"}
         title="Уведомления"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          tip.hide();
+          setOpen((v) => !v);
+        }}
+        onMouseEnter={(e) => {
+          if (!open) tip.show(e.currentTarget);
+        }}
+        onMouseLeave={tip.hide}
+        onFocus={(e) => {
+          if (!open) tip.show(e.currentTarget);
+        }}
+        onBlur={tip.hide}
       >
         <span className="navIconGlyph" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -207,7 +230,7 @@ export function NotificationBell(props: {
           </svg>
         </span>
         {badge ? <span className="navNotifyBadge">{badge}</span> : null}
-        <span className="navTooltip">Уведомления</span>
+        {tip.node}
       </button>
 
       {panel}

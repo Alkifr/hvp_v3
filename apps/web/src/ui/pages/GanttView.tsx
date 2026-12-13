@@ -6,7 +6,6 @@ import utc from "dayjs/plugin/utc";
 import * as XLSX from "xlsx";
 
 import { apiDelete, apiGet, apiPatch, apiPost, getActiveSandboxId } from "../../lib/api";
-import { ColleagueStrip } from "../components/ColleagueStrip";
 import { LIVE_EVENT, draftTouchedBySignal, setLiveOpenEventId, EVENTS_LIST_STALE_MS, type LiveSignal } from "../../lib/liveSync";
 import { reportPresenceAction } from "../../lib/presence";
 import { ChangeReasonFields, useChangeReasons } from "../components/ChangeReasonFields";
@@ -1856,13 +1855,16 @@ const ZOOM_LABEL: Record<TimeScale, string> = {
 // ширина "одного дня" в пикселях на разных уровнях зума.
 // умный зум: чем крупнее группировка, тем меньше px приходится на 1 день,
 // и тем короче общая горизонтальная полоса при том же диапазоне дат.
+// Ширины не равны 1440/k. Иначе целый CSS-пиксель (зум браузера 100%)
+// попадает в целую минуту, а на «сутках» — в целый час, и точка курсора
+// теряет секунды. При зуме 90% координата и так дробная.
 const ZOOM_PX_PER_DAY: Record<TimeScale, number> = {
-  hour: 480,     // 20 px / час
-  day: 24,
-  week: 10,      // ~70 px / неделя
-  month: 3,      // ~90 px / месяц
+  hour: 487,     // ~20.3 px / час
+  day: 24.5,
+  week: 10.25,   // ~72 px / неделя
+  month: 3.15,   // ~95 px / месяц
   quarter: 1.1,  // ~100 px / квартал
-  year: 0.4      // ~146 px / год
+  year: 0.42     // ~153 px / год
 };
 
 type GanttTick = { at: dayjs.Dayjs; minorLabel: string; majorLabel: string | null; majorKey: string };
@@ -7210,7 +7212,6 @@ export function GanttView() {
 
   return (
     <div className="ganttPage">
-      <ColleagueStrip page="gantt" selfId={me?.id ?? ""} />
       <div className="card ganttPanel" ref={ganttFiltersStickyRef}>
         <div className="ganttPanelHeader">
           <div className="ganttPanelTitle">

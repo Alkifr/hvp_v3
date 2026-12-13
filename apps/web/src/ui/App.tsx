@@ -18,6 +18,7 @@ import { RmPersonnelView } from "./pages/RmPersonnelView";
 import { HelpView } from "./pages/HelpView";
 import { NavSandboxMenu, useActiveSandbox } from "./components/SandboxSwitcher";
 import { NotificationBell } from "./components/NotificationBell";
+import { useNavTooltip } from "./components/navFlyout";
 import { AnnouncementModal } from "./components/AnnouncementModal";
 import { authMe } from "./auth/authApi";
 import { getActiveSandboxId, setActiveSandboxId } from "../lib/api";
@@ -67,6 +68,7 @@ function consumeEventDeepLinkFromHash() {
 }
 
 function NavIcon(props: { active: boolean; onClick: () => void; label: string; icon: ReactNode }) {
+  const tip = useNavTooltip(props.label);
   return (
     <a
       className={props.active ? "navIcon active" : "navIcon"}
@@ -77,11 +79,15 @@ function NavIcon(props: { active: boolean; onClick: () => void; label: string; i
       }}
       aria-label={props.label}
       title={props.label}
+      onMouseEnter={(e) => tip.show(e.currentTarget)}
+      onMouseLeave={tip.hide}
+      onFocus={(e) => tip.show(e.currentTarget)}
+      onBlur={tip.hide}
     >
       <span className="navIconGlyph" aria-hidden="true">
         {props.icon}
       </span>
-      <span className="navTooltip">{props.label}</span>
+      {tip.node}
     </a>
   );
 }

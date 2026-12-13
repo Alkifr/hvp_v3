@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { navFlyoutStyle, useNavSidePanel, useNavTooltip } from "./navFlyout";
 
 import { shouldDropActiveSandbox } from "../../lib/activeSandboxGuard";
 import { apiGet, getActiveSandboxChosenAt, getActiveSandboxId, setActiveSandboxId } from "../../lib/api";
@@ -87,7 +90,10 @@ export function NavSandboxMenu(props: {
   const [open, setOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const btnRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const tip = useNavTooltip("Песочницы");
+  const flyout = useNavSidePanel(open, btnRef, 280, 520, "start");
 
   useEffect(() => {
     if (!open) return;
@@ -117,11 +123,14 @@ export function NavSandboxMenu(props: {
     void qc.invalidateQueries();
   };
 
-  const menu = open ? (
+  const menu =
+    open && flyout && typeof document !== "undefined"
+      ? createPortal(
     <div
       className="navSandboxMenu"
       role="menu"
       ref={menuRef}
+      style={navFlyoutStyle(flyout)}
     >
       <div className="navSandboxMenuTitle">Песочницы</div>
 
@@ -206,24 +215,38 @@ export function NavSandboxMenu(props: {
             : null}
         </div>
       ) : null}
-    </div>
-  ) : null;
+    </div>,
+          document.body
+        )
+      : null;
 
   return (
     <div className="navSandboxRoot" ref={rootRef}>
       <button
+        ref={btnRef}
         type="button"
         className={`navIcon${props.active || open ? " active" : ""}${activeId ? " navIconSandboxActive" : ""}`}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          tip.hide();
+          setOpen((v) => !v);
+        }}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="Песочницы"
         title="Песочницы"
+        onMouseEnter={(e) => {
+          if (!open) tip.show(e.currentTarget);
+        }}
+        onMouseLeave={tip.hide}
+        onFocus={(e) => {
+          if (!open) tip.show(e.currentTarget);
+        }}
+        onBlur={tip.hide}
       >
         <span className="navIconGlyph" aria-hidden="true">
           {props.icon}
         </span>
-        <span className="navTooltip">Песочницы</span>
+        {tip.node}
       </button>
 
       {menu}
