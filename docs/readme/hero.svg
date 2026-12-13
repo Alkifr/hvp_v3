@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 536" role="img" aria-labelledby="heroTitle heroDesc">
+  <title id="heroTitle">HVP — эскиз плана и схемы ангара</title>
+  <desc id="heroDesc">Эскиз интерфейса: схема ангара, диаграмма слотов и полосы занятости. Цифры нарисованы для вида и не являются отчётом стенда.</desc>
+  <style>
+    @media (prefers-reduced-motion: reduce) {
+      animate, animateTransform { display: none; }
+    }
+  </style>
+  <rect width="1040" height="536" fill="#070d18"/>
+  <rect width="6" height="536" fill="#22c55e"/>
+
+  <g font-family="Segoe UI, system-ui, sans-serif">
+    <rect x="28" y="22" width="28" height="28" rx="8" fill="#172554"/>
+    <path d="M34 38c4-5 8-7 8-7s4 2 8 7v8H34z" fill="none" stroke="#60a5fa" stroke-width="1.6"/>
+    <text x="68" y="36" fill="#f8fafc" font-size="18" font-weight="650">HVP</text>
+    <text x="118" y="36" fill="#94a3b8" font-size="13">планирование технического обслуживания</text>
+
+    <rect x="792" y="20" width="220" height="28" rx="14" fill="#052e16" stroke="#166534"/>
+    <circle cx="812" cy="34" r="4" fill="#4ade80">
+      <animate attributeName="opacity" values="1;0.35;1" dur="2.2s" repeatCount="indefinite"/>
+    </circle>
+    <text x="826" y="38" fill="#86efac" font-size="12">рабочий контур</text>
+  </g>
+
+  <!-- Hangar -->
+  <g font-family="Segoe UI, system-ui, sans-serif">
+    <rect x="24" y="68" width="392" height="422" rx="18" fill="#0e1726" stroke="#1e293b"/>
+    <text x="44" y="98" fill="#f8fafc" font-size="15" font-weight="650">Ангар 1</text>
+    <text x="320" y="98" fill="#64748b" font-size="12">схема A</text>
+    <text x="44" y="118" fill="#64748b" font-size="11">одна схема на весь ангар в каждый момент</text>
+
+    <path d="M58 246 C58 156 150 128 210 128 C270 128 362 156 362 246 L362 312 L58 312 Z" fill="#111c30" stroke="#334155"/>
+    <path d="M70 246 H350" stroke="#1e293b"/>
+    <rect x="200" y="188" width="10" height="22" rx="2" fill="#475569"/>
+
+    <rect x="78" y="232" width="78" height="56" rx="6" fill="#13233f" stroke="#1d4ed8"/>
+    <rect x="176" y="232" width="78" height="56" rx="6" fill="#13233f" stroke="#1d4ed8"/>
+    <rect x="274" y="232" width="78" height="56" rx="6" fill="#13233f" stroke="#1d4ed8">
+      <animate attributeName="stroke-opacity" values="1;0.45;1" dur="2.4s" repeatCount="indefinite"/>
+    </rect>
+
+    <text x="117" y="334" text-anchor="middle" fill="#94a3b8" font-size="11">МС-01</text>
+    <text x="215" y="334" text-anchor="middle" fill="#94a3b8" font-size="11">МС-02</text>
+    <text x="313" y="334" text-anchor="middle" fill="#94a3b8" font-size="11">МС-03</text>
+
+    <g transform="translate(117 252)">
+      <ellipse cx="0" cy="0" rx="5.2" ry="14" fill="#f8fafc"/>
+      <path d="M-17 -1 h34 l-5 6 h-24 z" fill="#cbd5e1"/>
+      <path d="M-6 11 h12 l-2 4 h-8 z" fill="#cbd5e1"/>
+    </g>
+    <g transform="translate(215 252)">
+      <ellipse cx="0" cy="0" rx="5.2" ry="14" fill="#f8fafc"/>
+      <path d="M-17 -1 h34 l-5 6 h-24 z" fill="#cbd5e1"/>
+      <path d="M-6 11 h12 l-2 4 h-8 z" fill="#cbd5e1"/>
+    </g>
+    <g transform="translate(313 252)">
+      <ellipse cx="0" cy="0" rx="5.2" ry="14" fill="#f8fafc"/>
+      <path d="M-17 -1 h34 l-5 6 h-24 z" fill="#e2e8f0"/>
+      <path d="M-6 11 h12 l-2 4 h-8 z" fill="#e2e8f0"/>
+    </g>
+
+    <text x="44" y="408" fill="#64748b" font-size="11">три борта на одной схеме, места совместимы с типом</text>
+
+    <g>
+      <rect x="44" y="432" width="10" height="10" rx="2" fill="#1d4ed8"/>
+      <text x="60" y="441" fill="#94a3b8" font-size="11">занято</text>
+      <rect x="120" y="432" width="10" height="10" rx="2" fill="none" stroke="#4ade80"/>
+      <text x="136" y="441" fill="#94a3b8" font-size="11">подходит тип ВС</text>
+      <rect x="250" y="432" width="10" height="10" rx="2" fill="#475569"/>
+      <text x="266" y="441" fill="#94a3b8" font-size="11">препятствие</text>
+    </g>
+  </g>
+
+  <!-- Gantt -->
+  <g font-family="Segoe UI, system-ui, sans-serif">
+    <rect x="432" y="68" width="584" height="268" rx="18" fill="#0e1726" stroke="#1e293b"/>
+    <text x="452" y="98" fill="#f8fafc" font-size="15" font-weight="650">План</text>
+    <text x="508" y="98" fill="#64748b" font-size="12">1–7 июня · MSK</text>
+
+    <circle cx="900" cy="93" r="9" fill="#1e293b"/>
+    <text x="900" y="96" text-anchor="middle" fill="#e2e8f0" font-size="9">А</text>
+    <circle cx="916" cy="93" r="9" fill="#1e3a5f"/>
+    <text x="916" y="96" text-anchor="middle" fill="#e2e8f0" font-size="9">К</text>
+    <text x="932" y="97" fill="#64748b" font-size="11">сейчас здесь</text>
+
+    <g fill="#64748b" font-size="11">
+      <text x="590" y="124" text-anchor="middle">Пн</text>
+      <text x="650" y="124" text-anchor="middle">Вт</text>
+      <text x="710" y="124" text-anchor="middle">Ср</text>
+      <text x="770" y="124" text-anchor="middle">Чт</text>
+      <text x="830" y="124" text-anchor="middle">Пт</text>
+      <text x="890" y="124" text-anchor="middle">Сб</text>
+      <text x="950" y="124" text-anchor="middle">Вс</text>
+    </g>
+    <g stroke="#1e293b">
+      <line x1="560" y1="136" x2="560" y2="300"/>
+      <line x1="620" y1="136" x2="620" y2="300"/>
+      <line x1="680" y1="136" x2="680" y2="300"/>
+      <line x1="740" y1="136" x2="740" y2="300"/>
+      <line x1="800" y1="136" x2="800" y2="300"/>
+      <line x1="860" y1="136" x2="860" y2="300"/>
+      <line x1="920" y1="136" x2="920" y2="300"/>
+      <line x1="980" y1="136" x2="980" y2="300"/>
+    </g>
+
+    <line x1="716" y1="132" x2="716" y2="304" stroke="#60a5fa" stroke-width="1.25" stroke-dasharray="3 3">
+      <animate attributeName="opacity" values="0.45;1;0.45" dur="2.6s" repeatCount="indefinite"/>
+    </line>
+
+    <g fill="#94a3b8" font-size="11">
+      <text x="452" y="164">МС-01</text>
+      <text x="452" y="206">МС-02</text>
+      <text x="452" y="248">МС-04</text>
+      <text x="452" y="290">без места</text>
+    </g>
+
+    <rect x="560" y="148" width="150" height="22" rx="6" fill="#2563eb"/>
+    <rect x="560" y="166" width="150" height="4" rx="1" fill="#93c5fd"/>
+    <text x="572" y="163" fill="#eff6ff" font-size="11">A-check</text>
+
+    <rect x="608" y="190" width="312" height="22" rx="6" fill="#d97706"/>
+    <rect x="608" y="208" width="312" height="4" rx="1" fill="#fde68a"/>
+    <text x="620" y="205" fill="#fffbeb" font-size="11">C-check</text>
+
+    <rect x="740" y="232" width="120" height="22" rx="6" fill="#059669"/>
+    <rect x="740" y="250" width="120" height="4" rx="1" fill="#a7f3d0"/>
+    <text x="752" y="247" fill="#ecfdf5" font-size="11">Line</text>
+
+    <rect x="800" y="274" width="120" height="22" rx="6" fill="none" stroke="#64748b" stroke-dasharray="4 3"/>
+    <text x="812" y="289" fill="#cbd5e1" font-size="11">черновик</text>
+  </g>
+
+  <!-- Load chart -->
+  <g font-family="Segoe UI, system-ui, sans-serif">
+    <rect x="432" y="348" width="584" height="150" rx="18" fill="#0e1726" stroke="#1e293b"/>
+    <text x="452" y="376" fill="#f8fafc" font-size="15" font-weight="650">Занятость</text>
+    <text x="548" y="376" fill="#64748b" font-size="12">доля место·часов · эскиз</text>
+
+    <g fill="#94a3b8" font-size="11">
+      <text x="452" y="408">Ангар 1</text>
+      <text x="452" y="432">Ангар 5</text>
+      <text x="452" y="456">Перрон</text>
+      <text x="452" y="480">Внешний</text>
+    </g>
+    <g>
+      <rect x="530" y="398" width="360" height="12" rx="6" fill="#1e293b"/>
+      <rect x="530" y="422" width="360" height="12" rx="6" fill="#1e293b"/>
+      <rect x="530" y="446" width="360" height="12" rx="6" fill="#1e293b"/>
+      <rect x="530" y="470" width="360" height="12" rx="6" fill="#1e293b"/>
+
+      <rect x="530" y="398" width="310" height="12" rx="6" fill="#3b82f6"/>
+      <rect x="530" y="422" width="256" height="12" rx="6" fill="#38bdf8"/>
+      <rect x="530" y="446" width="158" height="12" rx="6" fill="#f59e0b"/>
+      <rect x="530" y="470" width="79" height="12" rx="6" fill="#64748b"/>
+      <rect x="530" y="398" width="28" height="84" rx="6" fill="#ffffff" opacity="0">
+        <animate attributeName="x" values="530;862;530" dur="3.6s" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values="0;0.16;0" dur="3.6s" repeatCount="indefinite"/>
+      </rect>
+    </g>
+    <g fill="#cbd5e1" font-size="11">
+      <text x="900" y="408">86</text>
+      <text x="900" y="432">71</text>
+      <text x="900" y="456">44</text>
+      <text x="900" y="480">22</text>
+    </g>
+  </g>
+
+  <text x="28" y="520" fill="#475569" font-family="Segoe UI, system-ui, sans-serif" font-size="11">Эскиз экранов. Полосы и проценты нарисованы для вида, это не выгрузка стенда. Цвет полоски статуса в продукте задаёт справочник.</text>
+</svg>
