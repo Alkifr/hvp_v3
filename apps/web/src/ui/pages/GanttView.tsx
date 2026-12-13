@@ -42,6 +42,13 @@ import {
 import { DEADLINE_SLOT_HINT, slotStartAfterDeadline } from "../../lib/deadline";
 import { barPlannerWarnings, eventWarningLines, formatEventTooltip, type EventWarning, type LaborPresence } from "../../lib/eventTooltip";
 import { planDndDisplace, planDndLayoutLock, type DndDisplacePlan, type DndStandOccupant } from "../../lib/dndDisplace";
+import {
+  occupancyWindow,
+  packFreeSlots,
+  singleEventFreeSlots,
+  type DndSlotOccupant,
+  type DndSlotStand
+} from "../../lib/dndSlotHighlight";
 import { buildDndReasonPreview, type DndReasonPreviewInput } from "../../lib/dndReasonPreview";
 import { planEdgeTows, type EdgePlacement } from "../../lib/edgeTowPlan";
 import { parseGanttViewShare, syncGanttViewHash } from "../../lib/viewShareUrl";
@@ -613,7 +620,88 @@ type Hangar = { id: string; name: string; code?: string; isPhysical?: boolean };
 type Layout = { id: string; name: string; hangarId: string; code?: string; capacitySummary?: string; standsSummary?: string; isCompatible?: boolean };
 type Stand = { id: string; layoutId: string; code: string; name: string; isActive?: boolean; isCompatible?: boolean };
 type AircraftTypePaletteRow = { id: string; operatorId: string; aircraftTypeId: string; color: string; isActive: boolean };
-type DndStand = Stand & { hangarId: string; hangarName: string; hangarCode?: string; layoutName: string; layoutCode?: string };
+type DndStand = Stand & {
+  hangarId: string;
+  hangarName: string;
+  hangarCode?: string;
+  layoutName: string;
+  layoutCode?: string;
+  allowedAircraftTypes?: Array<{ aircraftTypeId?: string }>;
+};
+
+function slotMs(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function dndSlotStands(rows: DndStand[] | undefined): DndSlotStand[] {
+  const out: DndSlotStand[] = [];
+  const seen = new Set<string>();
+  for (const stand of rows ?? []) {
+    if (!stand.id || seen.has(stand.id)) continue;
+    seen.add(stand.id);
+    out.push({
+      standId: stand.id,
+      hangarId: stand.hangarId,
+      layoutId: stand.layoutId,
+      allowedAircraftTypeIds: (stand.allowedAircraftTypes ?? [])
+        .map((link) => link.aircraftTypeId)
+        .filter((id): id is string => Boolean(id))
+    });
+  }
+  return out;
+}
+
+/** Занятость для подсветки берётся из брони, как её видит проверка переноса, а не из отфильтрованных полос. */
+function eventSlotOccupants(events: EventRow[]): DndSlotOccupant[] {
+  const out: DndSlotOccupant[] = [];
+  for (const ev of events) {
+    if (ev.status === "CANCELLED" || ev.status === "DELETED") continue;
+    const placements = ev.placements ?? [];
+    if (placements.length > 0) {
+      for (const placement of placements) {
+        if (placement.origin === "AUTO_GAP") continue;
+        const reservation = (
+          placement as EventPlacementRow & {
+            reservation?: { standId?: string | null; layoutId?: string | null; startAt?: string; endAt?: string; stand?: { id?: string } | null };
+          }
+        ).reservation;
+        const standId = reservation?.standId ?? reservation?.stand?.id ?? placement.standId ?? placement.stand?.id ?? "";
+        const layoutId = reservation?.layoutId ?? placement.layoutId ?? placement.layout?.id ?? "";
+        const hangarId =
+          placement.hangarId ?? placement.hangar?.id ?? placement.layout?.hangarId ?? ev.hangar?.id ?? ev.layout?.hangarId ?? "";
+        const reserved =
+          reservation?.startAt && reservation?.endAt
+            ? occupancyWindow(Date.parse(reservation.startAt), Date.parse(reservation.endAt), null, null)
+            : occupancyWindow(
+                Date.parse(placement.startAt),
+                Date.parse(placement.endAt),
+                slotMs(placement.actualStartAt),
+                slotMs(placement.actualEndAt)
+              );
+        if (!standId || !layoutId || !hangarId || !reserved) continue;
+        out.push({ eventId: ev.id, hangarId, layoutId, standId, startMs: reserved.startMs, endMs: reserved.endMs });
+      }
+      continue;
+    }
+    const reservation = ev.reservation as
+      | (NonNullable<EventRow["reservation"]> & { standId?: string | null; layoutId?: string | null; startAt?: string; endAt?: string })
+      | null
+      | undefined;
+    const standId = reservation?.standId ?? reservation?.stand?.id ?? "";
+    const layoutId = reservation?.layoutId ?? ev.layout?.id ?? "";
+    const hangarId = ev.hangar?.id ?? ev.layout?.hangarId ?? "";
+    if (!standId || !layoutId || !hangarId) continue;
+    const reserved =
+      reservation?.startAt && reservation?.endAt
+        ? occupancyWindow(Date.parse(reservation.startAt), Date.parse(reservation.endAt), null, null)
+        : occupancyWindow(Date.parse(ev.startAt), Date.parse(ev.endAt), slotMs(ev.actualStartAt), slotMs(ev.actualEndAt));
+    if (!reserved) continue;
+    out.push({ eventId: ev.id, hangarId, layoutId, standId, startMs: reserved.startMs, endMs: reserved.endMs });
+  }
+  return out;
+}
 
 type GroupMode = "AIRCRAFT" | "HANGAR_STAND";
 type GanttDisplayMode = "CURRENT" | "PLAN_FACT";
@@ -5548,6 +5636,69 @@ export function GanttView() {
     activeSandbox
   ]);
 
+  const dndSlotContext = useMemo(() => {
+    if (!dndActive) return null;
+    return {
+      stands: dndSlotStands(dndStandsQ.data),
+      occupants: eventSlotOccupants(events),
+      eventById: new Map(events.map((ev) => [ev.id, ev]))
+    };
+  }, [dndActive, dndStandsQ.data, events]);
+
+  const dndSingleSlotPaint = useMemo(() => {
+    if (!dndSlotContext || !ptrDrag?.started || ptrDrag.eventIds.length > 1) return null;
+    const dragged = new Set(ptrDrag.eventIds.length > 0 ? ptrDrag.eventIds : [ptrDrag.eventId]);
+    const ev = dndSlotContext.eventById.get(ptrDrag.eventId);
+    const slots = singleEventFreeSlots({
+      drag: {
+        aircraftTypeId: ev ? eventAircraftTypeId(ev) : "",
+        durationMs: ptrDrag.origEndMs - ptrDrag.origStartMs,
+        actualStartMs: slotMs(ev?.actualStartAt),
+        actualEndMs: slotMs(ev?.actualEndAt)
+      },
+      stands: dndSlotContext.stands,
+      occupants: dndSlotContext.occupants.filter((occupant) => !dragged.has(occupant.eventId)),
+      viewStartMs: from.valueOf(),
+      viewEndMs: to.valueOf()
+    });
+    return {
+      pack: false,
+      byStandId: new Map(slots.map((row) => [row.standId, row.intervals]))
+    };
+  }, [dndSlotContext, ptrDrag, from, to]);
+
+  const dndPackSlotPaint = useMemo(() => {
+    if (!dndSlotContext || !ptrDrag?.started || ptrDrag.eventIds.length <= 1 || !ptrPreview || !ptrTarget?.hangarId) return null;
+    const dragged = new Set(ptrDrag.eventIds);
+    const delta = Date.parse(ptrPreview.startAt) - ptrDrag.origStartMs;
+    if (!Number.isFinite(delta)) return null;
+    const members = ptrDrag.items
+      .filter((item) => dragged.has(item.eventId))
+      .map((item) => {
+        const ev = dndSlotContext.eventById.get(item.eventId);
+        return {
+          eventId: item.eventId,
+          aircraftTypeId: ev ? eventAircraftTypeId(ev) : "",
+          startMs: item.origStartMs + delta,
+          endMs: item.origEndMs + delta,
+          actualStartMs: slotMs(ev?.actualStartAt),
+          actualEndMs: slotMs(ev?.actualEndAt)
+        };
+      });
+    const slots = packFreeSlots({
+      hangarId: ptrTarget.hangarId,
+      members,
+      stands: dndSlotContext.stands,
+      occupants: dndSlotContext.occupants.filter((occupant) => !dragged.has(occupant.eventId))
+    });
+    return {
+      pack: true,
+      byStandId: new Map(slots.map((row) => [row.standId, row.intervals]))
+    };
+  }, [dndSlotContext, ptrDrag, ptrPreview, ptrTarget?.hangarId]);
+
+  const dndSlotPaint = dndSingleSlotPaint ?? dndPackSlotPaint;
+
   const applyEdgeTows = () => {
     if (!draft || !edgeTowNorm) return;
     const placements: EdgePlacement[] = [];
@@ -7756,6 +7907,24 @@ export function GanttView() {
                 {dndRangeLabel}
               </span>
             ) : null}
+            {ptrDrag?.started && dndSlotPaint ? (
+              <span
+                className={`gpChip${dndSlotPaint.byStandId.size > 0 ? " gpChipFree" : ""}`}
+                title={
+                  dndSlotPaint.pack
+                    ? "Пачка садится одной схемой ангара под курсором. Зелёные окна — места, куда она встаёт без сдвига чужих бортов."
+                    : "Зелёное окно длиннее переносимого события. Стоянка в нём пуста, тип ВС подходит, и схема не спорит с уже стоящими бортами."
+                }
+              >
+                {dndSlotPaint.byStandId.size > 0
+                  ? dndSlotPaint.pack
+                    ? "Зелёным — схема под всю пачку"
+                    : "Зелёным — свободные места"
+                  : dndSlotPaint.pack
+                    ? "Нет схемы под всю пачку"
+                    : "Нет свободного места в зоне"}
+              </span>
+            ) : null}
           </div>
         ) : null}
 
@@ -8313,6 +8482,31 @@ export function GanttView() {
                         data-row-key={r.key}
                         data-hangar-id={r.hangarId ?? ""}
                       >
+                        {dndSlotPaint && r.kind === "stand" && r.standId && String(r.key).endsWith(":lane:0")
+                          ? (dndSlotPaint.byStandId.get(String(r.standId)) ?? []).map((slot) => {
+                              const geom = calcBarXW({
+                                startAt: new Date(slot.startMs).toISOString(),
+                                endAt: new Date(slot.endMs).toISOString(),
+                                from,
+                                dayWidth,
+                                canvasWidth,
+                                timeMode: timelineTimeMode
+                              });
+                              if (!geom || !barInPane(geom.x, geom.w)) return null;
+                              return (
+                                <div
+                                  key={`${slot.startMs}-${slot.endMs}`}
+                                  className="ganttDndSlot"
+                                  style={{ left: toPaneX(geom.x), width: geom.w }}
+                                  title={
+                                    dndSlotPaint.pack
+                                      ? "Схема вмещает всю пачку без сдвига чужих бортов"
+                                      : "Свободно для переносимого события"
+                                  }
+                                />
+                              );
+                            })
+                          : null}
                         {dndActive && ptrPreview && ptrTarget?.rowKey === r.key ? (
                           <div className="ganttDndGhostLayer" aria-hidden="true">
                             {(ptrPreview.bars.length > 1 ? ptrPreview.bars : []).map((bar, idx) => (
