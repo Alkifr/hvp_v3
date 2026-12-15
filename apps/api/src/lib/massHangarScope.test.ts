@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { pickScopedPlacement, resolveMassHangarSearch } from "./massHangarScope.js";
+import { hangarIdsForStation, massStationHangarMissMessage, pickScopedPlacement, resolveMassHangarSearch } from "./massHangarScope.js";
 
 const hangars = [
   { id: "b", name: "Ангар B" },
@@ -87,4 +87,18 @@ test("strict placement with no allowed hangar does not use the remaining stands"
     strict: true
   });
   assert.equal(picked, null);
+});
+
+test("station limits hangars to those bound to the same station", () => {
+  const hangars = [
+    { id: "svo-1", station: "svo" },
+    { id: "svo-2", station: " SVO " },
+    { id: "ren-1", station: "REN" },
+    { id: "blank", station: null }
+  ];
+  assert.equal(hangarIdsForStation(hangars, null), null);
+  assert.equal(hangarIdsForStation(hangars, "  "), null);
+  assert.deepEqual([...(hangarIdsForStation(hangars, "svo") ?? [])].sort(), ["svo-1", "svo-2"]);
+  assert.equal(hangarIdsForStation(hangars, "LED")?.size, 0);
+  assert.equal(massStationHangarMissMessage(" svo "), "Нет ангаров станции SVO среди доступных для расстановки");
 });

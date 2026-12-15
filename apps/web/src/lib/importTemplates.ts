@@ -85,7 +85,9 @@ export function downloadMassPlanBatchTemplate(params?: {
           spacingHours: "",
           cadenceHours: "",
           workshop: "",
-          lineBase: ""
+          lineBase: "",
+          station: "SVO",
+          tailNumber: ""
         }
       ]
     },
@@ -121,10 +123,21 @@ export function downloadMassPlanBatchTemplate(params?: {
         { Колонка: "workshop", Обязательно: "нет", Описание: "Ответственный цех: код, название или id. Алиасы: цех, ответственный цех" },
         { Колонка: "lineBase", Обязательно: "нет", Описание: "Контур L/B: L/LINE или B/BASE. Пусто = из цеха. Алиасы: L/B, контур" },
         {
+          Колонка: "station",
+          Обязательно: "нет",
+          Описание: "Станция выполнения ТО, до 32 символов, например SVO. События строки ставятся только в ангары с этой станцией. Код сохраняется на событии. Пусто — все доступные ангары. Алиасы: станция, stationCode"
+        },
+        {
+          Колонка: "tailNumber",
+          Обязательно: "нет",
+          Описание:
+            "Бортовой номер из справочника, если он уже известен. Пустая ячейка — борт VIRT, в справочник он не попадает. Борт должен совпадать с оператором и типом ВС строки; если оператор или тип пустые, они берутся с борта. Алиасы: tail, борт, бортовой номер"
+        },
+        {
           Колонка: "Алиасы",
           Обязательно: "—",
           Описание:
-            "operator←оператор; aircraftType←тип вс|тип; eventType←тип события|событие; tatHours←tat|тат; count←количество|qty; startFrom←начало периода|дата начала|start; endTo←конец периода|дата окончания|end; titleTemplate←название|шаблон; scheduleMode←режим; spacingHours←пауза; cadenceHours←шаг; workshop←цех; lineBase←L/B|контур"
+            "operator←оператор; aircraftType←тип вс|тип; eventType←тип события|событие; tatHours←tat|тат; count←количество|qty; startFrom←начало периода|дата начала|start; endTo←конец периода|дата окончания|end; titleTemplate←название|шаблон; scheduleMode←режим; spacingHours←пауза; cadenceHours←шаг; workshop←цех; lineBase←L/B|контур; station←станция; tailNumber←борт|бортовой номер"
         }
       ]
     }

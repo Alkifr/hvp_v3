@@ -1,6 +1,28 @@
 export const MASS_OUTSIDE_PREFERRED_HANGAR_WARNING =
   "В выбранных ангарах нет свободного места, использован другой активный ангар";
 
+export function normalizeHangarStation(value: string | null | undefined): string {
+  return String(value ?? "").trim().toUpperCase();
+}
+
+export function massStationHangarMissMessage(stationCode: string): string {
+  return `Нет ангаров станции ${normalizeHangarStation(stationCode)} среди доступных для расстановки`;
+}
+
+/** null — станция не задана и ангары не фильтруются. Иначе id ангаров с этой станцией. */
+export function hangarIdsForStation(
+  hangars: readonly { id: string; station?: string | null }[],
+  stationCode: string | null | undefined
+): Set<string> | null {
+  const station = normalizeHangarStation(stationCode);
+  if (!station) return null;
+  const ids = new Set<string>();
+  for (const hangar of hangars) {
+    if (normalizeHangarStation(hangar.station) === station) ids.add(hangar.id);
+  }
+  return ids;
+}
+
 export type MassHangarSearchMode = "all" | "only" | "prefer";
 
 export type MassHangarSearch = {

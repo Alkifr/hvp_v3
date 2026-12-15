@@ -78,3 +78,17 @@ test("fixed cadence requires a positive step", () => {
   };
   assert.match(massPlanBlockMessage({ mode: "batch", rows: [row] }) ?? "", /шаг запуска: 1 строка \(1\)/);
 });
+
+test("unresolved tail blocks preview", () => {
+  const row: MassBatchGapRow = {
+    operatorId: "op",
+    aircraftTypeId: "at",
+    eventTypeId: "et",
+    startFrom: "2026-07-01",
+    endTo: "2026-08-01",
+    scheduleMode: "compact",
+    cadenceHours: 168,
+    unresolved: { tail: "RA-00000" }
+  };
+  assert.match(massPlanBlockMessage({ mode: "batch", rows: [row] }) ?? "", /не найден борт «RA-00000»/);
+});

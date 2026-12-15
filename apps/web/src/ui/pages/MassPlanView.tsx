@@ -28,12 +28,35 @@ import { SwitchToggle } from "../components/SwitchToggle";
 import { useActiveSandbox } from "../components/SandboxSwitcher";
 import { MassBatchRows } from "./MassBatchRows";
 
-type Hangar = { id: string; name: string; code: string; isActive?: boolean };
+type Hangar = { id: string; name: string; code: string; station?: string | null; isActive?: boolean };
+type AircraftRef = { id: string; tailNumber: string; operatorId: string; typeId: string; isActive?: boolean };
 type Operator = { id: string; name: string; code: string };
 type AircraftType = { id: string; name: string; icaoType?: string | null; bodyType?: string | null };
 type EventType = { id: string; name: string; code: string; isActive?: boolean };
 type Workshop = { id: string; code: string; name: string; defaultLineBase?: LineBase | null; isActive?: boolean };
 type BatchSolverMode = "ortools" | "hybrid" | "heuristic";
+type OptimizationProfileOption = {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  isDefault: boolean;
+};
+type MassAdjustment = {
+  eventId: string;
+  title: string;
+  label: string;
+  flexLabel: string;
+  kindLabel: string;
+  fromPlace: string;
+  toPlace: string;
+  fromStartAt: string;
+  toStartAt: string;
+  fromEndAt: string;
+  toEndAt: string;
+  shiftHours: number;
+  penalty: number;
+};
 
 type SolverDiagnostics = {
   solverMode: BatchSolverMode;
@@ -163,7 +186,10 @@ type MassPreview = {
     solver?: "heuristic" | "ortools";
     solverFallbackReason?: string | null;
     draftOnConflict?: boolean;
+    adjusted?: number;
   };
+  adjustments?: MassAdjustment[];
+  optimizationProfile?: { id: string; code: string; name: string; description: string | null } | null;
   solverDiagnostics?: SolverDiagnostics | null;
 };
 
@@ -175,6 +201,9 @@ type MassResult = {
   unplaced: number;
   solver?: "heuristic" | "ortools";
   solverFallbackReason?: string | null;
+  adjusted?: number;
+  adjustments?: MassAdjustment[];
+  optimizationProfile?: { id: string; code: string; name: string; description: string | null } | null;
   events: Array<{
     eventId: string;
     label: string;
@@ -206,6 +235,28 @@ function fromInputLocalOptional(value: string): string | null {
 
 function makeClientId(): string {
   return safeRandomUuid();
+}
+
+function tailLookupKey(value: string): string {
+  return value.trim().toUpperCase().replace(/[\s-]+/g, "");
+}
+
+function tailDigits(value: string): string {
+  return value.replace(/\D/g, "");
+}
+
+function resolveImportedTail(raw: string, aircraft: AircraftRef[]): AircraftRef | "ambiguous" | null {
+  const key = tailLookupKey(raw);
+  if (!key) return null;
+  const exact = aircraft.filter((item) => tailLookupKey(item.tailNumber) === key);
+  if (exact.length === 1) return exact[0]!;
+  if (exact.length > 1) return "ambiguous";
+  const digits = tailDigits(raw);
+  if (digits.length < 3) return null;
+  const byDigits = aircraft.filter((item) => tailDigits(item.tailNumber) === digits);
+  if (byDigits.length === 1) return byDigits[0]!;
+  if (byDigits.length > 1) return "ambiguous";
+  return null;
 }
 
 function normalizeImportToken(value: unknown): string {
@@ -266,7 +317,7 @@ function exportSolverDiagnosticsXlsx(diagnostics: SolverDiagnostics) {
   ];
   const jobRows = diagnostics.jobs.map((job) => ({
     "№": job.flatIndex + 1,
-    "Вирт. борт": job.label,
+    "Борт": job.label,
     Название: job.title,
     "Тип ВС": job.aircraftType,
     "Тип события": job.eventType,
@@ -294,7 +345,7 @@ function exportSolverDiagnosticsXlsx(diagnostics: SolverDiagnostics) {
   }));
   const decisionRows = diagnostics.jobs.map((job) => ({
     "№": job.flatIndex + 1,
-    "Вирт. борт": job.label,
+    "Борт": job.label,
     Название: job.title,
     Размещено: job.placed ? "да" : "нет",
     "Ангар": job.placementHangar ?? "—",
@@ -310,7 +361,7 @@ function exportSolverDiagnosticsXlsx(diagnostics: SolverDiagnostics) {
   }));
   const candidateRows = diagnostics.standCandidates.map((row) => ({
     "№ события": row.flatIndex + 1,
-    "Вирт. борт": row.label,
+    "Борт": row.label,
     Ангар: row.hangarName,
     "Схема (layout)": row.layoutName,
     Стоянка: row.standCode,
@@ -374,6 +425,9 @@ export function MassPlanView(props: { hideHero?: boolean }) {
   const [eventTypeId, setEventTypeId] = useState("");
   const [workshopId, setWorkshopId] = useState("");
   const [lineBase, setLineBase] = useState<LineBase | "">("");
+  const [station, setStation] = useState("");
+  const [aircraftId, setAircraftId] = useState("");
+  const [fillBudgetFromSlot, setFillBudgetFromSlot] = useState(false);
   const [count, setCount] = useState(5);
   const [startFrom, setStartFrom] = useState(() => dayjs().format("YYYY-MM-DD"));
   const [endTo, setEndTo] = useState(() => dayjs().add(30, "day").format("YYYY-MM-DD"));
@@ -393,6 +447,7 @@ export function MassPlanView(props: { hideHero?: boolean }) {
   const [towBlocksStand, setTowBlocksStand] = useState(false);
   const [inputMode, setInputMode] = useState<"single" | "batch">("single");
   const [batchSolverMode, setBatchSolverMode] = useState<BatchSolverMode>("ortools");
+  const [optimizationProfileId, setOptimizationProfileId] = useState("");
   const [batchRows, setBatchRows] = useState<BatchRow[]>([]);
   const [batchImportError, setBatchImportError] = useState<string | null>(null);
   const [preview, setPreview] = useState<MassPreview | null>(null);
@@ -418,6 +473,21 @@ export function MassPlanView(props: { hideHero?: boolean }) {
     queryKey: ["ref", "workshops"],
     queryFn: () => apiGet<Workshop[]>("/api/ref/workshops")
   });
+  const aircraftQ = useQuery({
+    queryKey: ["ref", "aircraft"],
+    queryFn: () => apiGet<AircraftRef[]>("/api/ref/aircraft")
+  });
+  const profilesQ = useQuery({
+    queryKey: ["mass", "optimization-profiles"],
+    queryFn: () => apiGet<OptimizationProfileOption[]>("/api/mass/profiles")
+  });
+  const selectedProfile = (profilesQ.data ?? []).find((profile) => profile.id === optimizationProfileId) ?? null;
+
+  useEffect(() => {
+    if (optimizationProfileId) return;
+    const preferred = profilesQ.data?.find((profile) => profile.isDefault) ?? profilesQ.data?.[0];
+    if (preferred) setOptimizationProfileId(preferred.id);
+  }, [optimizationProfileId, profilesQ.data]);
 
   const buildBody = () => ({
     tatHours: Number(tatHours) || 72,
@@ -426,6 +496,9 @@ export function MassPlanView(props: { hideHero?: boolean }) {
     eventTypeId,
     workshopId: workshopId || null,
     lineBase: parseLineBase(lineBase),
+    stationCode: station.trim() ? station.trim().toUpperCase() : null,
+    aircraftId: aircraftId || null,
+    fillBudgetFromSlot,
     count: Math.max(1, Math.min(200, Number(count) || 1)),
     startFrom: isValidDateInput(startFrom)
       ? startOfMskDayIso(startFrom)!
@@ -440,13 +513,14 @@ export function MassPlanView(props: { hideHero?: boolean }) {
     spacingHours: Math.max(0, Number(spacingHours) || 0),
     cadenceHours: scheduleMode === "fixedCadence" ? Math.max(1, Number(cadenceHours) || 1) : undefined,
     placementMode,
-    budgetStartAt: fromInputLocalOptional(budgetStartAtLocal),
-    budgetEndAt: fromInputLocalOptional(budgetEndAtLocal),
+    budgetStartAt: fillBudgetFromSlot ? null : fromInputLocalOptional(budgetStartAtLocal),
+    budgetEndAt: fillBudgetFromSlot ? null : fromInputLocalOptional(budgetEndAtLocal),
     actualStartAt: fromInputLocalOptional(actualStartAtLocal),
     actualEndAt: fromInputLocalOptional(actualEndAtLocal),
     towBeforeMinutes: Math.max(0, Math.min(24 * 60, Number(towBeforeMinutes) || 0)),
     towAfterMinutes: Math.max(0, Math.min(24 * 60, Number(towAfterMinutes) || 0)),
     towBlocksStand,
+    optimizationProfileId: optimizationProfileId || undefined,
     solverMode: batchSolverMode
   });
 
@@ -458,6 +532,8 @@ export function MassPlanView(props: { hideHero?: boolean }) {
     eventTypeId,
     workshopId,
     lineBase,
+    station,
+    aircraftId,
     count: 1,
     startFrom,
     endTo,
@@ -485,6 +561,8 @@ export function MassPlanView(props: { hideHero?: boolean }) {
       eventTypeId: row.eventTypeId,
       workshopId: row.workshopId || null,
       lineBase: parseLineBase(row.lineBase),
+      stationCode: row.station.trim() ? row.station.trim().toUpperCase() : null,
+      aircraftId: row.aircraftId || null,
       count: Math.max(1, Math.min(200, Number(row.count) || 1)),
       startFrom: isValidDateInput(row.startFrom)
         ? startOfMskDayIso(row.startFrom)!
@@ -500,13 +578,15 @@ export function MassPlanView(props: { hideHero?: boolean }) {
     hangarIds: hangarPriority.length > 0 ? hangarPriority : undefined,
     strictHangars,
     placementMode,
-    budgetStartAt: fromInputLocalOptional(budgetStartAtLocal),
-    budgetEndAt: fromInputLocalOptional(budgetEndAtLocal),
+    fillBudgetFromSlot,
+    budgetStartAt: fillBudgetFromSlot ? null : fromInputLocalOptional(budgetStartAtLocal),
+    budgetEndAt: fillBudgetFromSlot ? null : fromInputLocalOptional(budgetEndAtLocal),
     actualStartAt: fromInputLocalOptional(actualStartAtLocal),
     actualEndAt: fromInputLocalOptional(actualEndAtLocal),
     towBeforeMinutes: Math.max(0, Math.min(24 * 60, Number(towBeforeMinutes) || 0)),
     towAfterMinutes: Math.max(0, Math.min(24 * 60, Number(towAfterMinutes) || 0)),
     towBlocksStand,
+    optimizationProfileId: optimizationProfileId || undefined,
     solverMode: batchSolverMode
   });
 
@@ -540,6 +620,25 @@ export function MassPlanView(props: { hideHero?: boolean }) {
     [eventTypesQ.data]
   );
   const workshops = workshopsQ.data ?? [];
+  const aircraftList = aircraftQ.data ?? [];
+  const aircraftChoices = useMemo(
+    () =>
+      aircraftList.filter((item) => {
+        if (item.isActive === false && item.id !== aircraftId) return false;
+        if (operatorId && item.operatorId !== operatorId && item.id !== aircraftId) return false;
+        if (aircraftTypeId && item.typeId !== aircraftTypeId && item.id !== aircraftId) return false;
+        return true;
+      }),
+    [aircraftList, operatorId, aircraftTypeId, aircraftId]
+  );
+  const stationOptions = useMemo(() => {
+    const values = new Set<string>();
+    for (const hangar of activeHangars) {
+      const code = hangar.station?.trim().toUpperCase();
+      if (code) values.add(code);
+    }
+    return [...values].sort((a, b) => a.localeCompare(b, "ru"));
+  }, [activeHangars]);
   const hangarById = new Map(hangars.map((h) => [h.id, h]));
   const availableHangarIds = activeHangars.map((h) => h.id).filter((id) => !hangarPriority.includes(id));
 
@@ -624,6 +723,7 @@ export function MassPlanView(props: { hideHero?: boolean }) {
         if ("operatorId" in patch) delete unresolved.operator;
         if ("aircraftTypeId" in patch) delete unresolved.aircraftType;
         if ("eventTypeId" in patch) delete unresolved.eventType;
+        if ("aircraftId" in patch) delete unresolved.tail;
         const hasUnresolved = Object.values(unresolved).some((value) => Boolean(value));
         return { ...row, ...patch, unresolved: hasUnresolved ? unresolved : undefined };
       })
@@ -675,14 +775,16 @@ export function MassPlanView(props: { hideHero?: boolean }) {
         const end = pick(row, ["endTo", "конец периода", "дата окончания", "end"]);
         const workshopRaw = pick(row, ["workshop", "цех", "ответственный цех", "workshopId"]);
         const lineBaseRaw = pick(row, ["lineBase", "lb", "l/b", "контур", "контур lb"]);
+        const stationRaw = String(pick(row, ["station", "stationCode", "станция", "станция выполнения то"]) ?? "").trim().toUpperCase();
+        const tailRaw = String(pick(row, ["tailNumber", "tail", "борт", "бортовой номер"]) ?? "").trim();
         const operatorRaw = String(pick(row, ["operator", "оператор"]) ?? "").trim();
         const aircraftRaw = String(pick(row, ["aircraftType", "тип вс", "тип"]) ?? "").trim();
         const eventRaw = String(pick(row, ["eventType", "тип события", "событие"]) ?? "").trim();
         const scheduleRaw = String(pick(row, ["scheduleMode", "режим", "режим расписания"]) ?? "").trim();
         const nextWorkshopId = resolveWorkshop(workshopRaw);
         const parsedLineBase = parseImportLineBase(lineBaseRaw);
-        const operatorIdResolved = resolveOperator(operatorRaw);
-        const aircraftTypeIdResolved = resolveAircraftType(aircraftRaw);
+        let operatorIdResolved = resolveOperator(operatorRaw);
+        let aircraftTypeIdResolved = resolveAircraftType(aircraftRaw);
         const eventTypeIdResolved = resolveEventType(eventRaw);
         const parsedSchedule = scheduleModeFromToken(normalizeImportToken(scheduleRaw), scheduleMode);
         if (String(workshopRaw).trim() && !nextWorkshopId) {
@@ -691,13 +793,36 @@ export function MassPlanView(props: { hideHero?: boolean }) {
         if (String(lineBaseRaw).trim() && !parsedLineBase) {
           throw new Error(`Некорректный L/B: ${String(lineBaseRaw).trim()}. Допустимо L/LINE или B/BASE`);
         }
+        if (stationRaw.length > 32) {
+          throw new Error(`Станция длиннее 32 символов: ${stationRaw}`);
+        }
+        let resolvedAircraftId = "";
+        let unresolvedTail = "";
+        if (tailRaw) {
+          const found = resolveImportedTail(tailRaw, aircraftList);
+          if (found === "ambiguous") throw new Error(`Несколько бортов подходят под «${tailRaw}»`);
+          if (!found) unresolvedTail = tailRaw;
+          else if (found.isActive === false) throw new Error(`Борт ${found.tailNumber} неактивен`);
+          else {
+            if (operatorIdResolved && operatorIdResolved !== found.operatorId) {
+              throw new Error(`Борт ${found.tailNumber} принадлежит другому оператору`);
+            }
+            if (aircraftTypeIdResolved && aircraftTypeIdResolved !== found.typeId) {
+              throw new Error(`Борт ${found.tailNumber} другого типа ВС`);
+            }
+            if (!operatorIdResolved) operatorIdResolved = found.operatorId;
+            if (!aircraftTypeIdResolved) aircraftTypeIdResolved = found.typeId;
+            resolvedAircraftId = found.id;
+          }
+        }
         if (scheduleRaw && !parsedSchedule.recognized) {
           unknownModes.set(scheduleRaw, (unknownModes.get(scheduleRaw) ?? 0) + 1);
         }
         const unresolved = {
           ...(operatorRaw && !operatorIdResolved ? { operator: operatorRaw } : {}),
           ...(aircraftRaw && !aircraftTypeIdResolved ? { aircraftType: aircraftRaw } : {}),
-          ...(eventRaw && !eventTypeIdResolved ? { eventType: eventRaw } : {})
+          ...(eventRaw && !eventTypeIdResolved ? { eventType: eventRaw } : {}),
+          ...(unresolvedTail ? { tail: unresolvedTail } : {})
         };
         return {
           id: makeClientId(),
@@ -707,6 +832,8 @@ export function MassPlanView(props: { hideHero?: boolean }) {
           eventTypeId: eventTypeIdResolved,
           workshopId: nextWorkshopId,
           lineBase: parsedLineBase ?? lineBaseAfterWorkshopChange(nextWorkshopId, workshops, ""),
+          station: stationRaw,
+          aircraftId: resolvedAircraftId,
           count: Math.min(200, Math.max(1, parseImportNumber(pick(row, ["count", "количество", "qty"]), 1))),
           startFrom: parseImportDate(start, startFrom),
           endTo: parseImportDate(end, endTo),
@@ -739,6 +866,11 @@ export function MassPlanView(props: { hideHero?: boolean }) {
 
   return (
     <div className="massPage">
+      <datalist id="mass-station-options">
+        {stationOptions.map((code) => (
+          <option key={code} value={code} />
+        ))}
+      </datalist>
       {props.hideHero ? null : (
         <section className="massHero">
           <div className="massHeroText">
@@ -766,8 +898,8 @@ export function MassPlanView(props: { hideHero?: boolean }) {
                       <li>«Один шаблон» — одна серия одинаковых событий.</li>
                       <li>«Список строк» — несколько разных серий. Строки можно набрать вручную или загрузить из Excel.</li>
                       <li>Готовые строки с конкретными бортами загружаются на вкладке «Импорт событий».</li>
-                      <li>Борт помечается VIRT и в справочник не попадает. Пока борт VIRT, событие можно оставить на согласовании с исполнителем, с заказчиком или в статусе «Отменено».</li>
-                      <li>Чтобы согласовать, взять в работу или завершить, в карточке выбирается реальный борт.</li>
+                      <li>Если бортовой номер известен, его можно выбрать. Пустое поле оставляет борт VIRT: он не попадает в справочник.</li>
+                      <li>Пока борт VIRT, событие можно оставить на согласовании с исполнителем, с заказчиком или в статусе «Отменено». Чтобы согласовать, взять в работу или завершить, в карточке выбирается реальный борт.</li>
                       <li>«Предпросмотр» ничего не создаёт. «Перенести в план» записывает события. В песочнице кнопка называется «Создать в песочнице».</li>
                     </ul>
                   </BlockHelp>
@@ -807,8 +939,10 @@ export function MassPlanView(props: { hideHero?: boolean }) {
                       <p>Кто выполняет работу и какое это событие.</p>
                       <ul>
                         <li>Оператор, тип ВС и вид события обязательны.</li>
-                        <li>Цех можно не указывать.</li>
+                        <li>Цех, станцию и борт можно не указывать.</li>
                         <li>Пустой L/B берётся из выбранного цеха.</li>
+                        <li>Станция, например SVO, ограничивает расстановку ангарами с этой станцией. Код сохраняется на событии. Пусто — все доступные ангары.</li>
+                        <li>Пустой борт — VIRT. Выбранный борт берётся из справочника и должен совпадать с оператором и типом ВС.</li>
                       </ul>
                     </BlockHelp>
                   </div>
@@ -819,7 +953,12 @@ export function MassPlanView(props: { hideHero?: boolean }) {
                         value={operatorId}
                         aria-invalid={!operatorId}
                         onChange={(e) => {
-                          setOperatorId(e.target.value);
+                          const next = e.target.value;
+                          setOperatorId(next);
+                          setAircraftId((current) => {
+                            const picked = (aircraftQ.data ?? []).find((item) => item.id === current);
+                            return picked && next && picked.operatorId !== next ? "" : current;
+                          });
                           clearPlanOutput();
                         }}
                         required
@@ -832,7 +971,20 @@ export function MassPlanView(props: { hideHero?: boolean }) {
                     </label>
                     <label className={aircraftTypeId ? "massField" : "massField massFieldInvalid"}>
                       <span className="muted">Тип ВС</span>
-                      <select value={aircraftTypeId} aria-invalid={!aircraftTypeId} onChange={(e) => setAircraftTypeId(e.target.value)} required>
+                      <select
+                        value={aircraftTypeId}
+                        aria-invalid={!aircraftTypeId}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setAircraftTypeId(next);
+                          setAircraftId((current) => {
+                            const picked = (aircraftQ.data ?? []).find((item) => item.id === current);
+                            return picked && next && picked.typeId !== next ? "" : current;
+                          });
+                          clearPlanOutput();
+                        }}
+                        required
+                      >
                         <option value="">— выберите —</option>
                         {aircraftTypes.map((t) => (
                           <option key={t.id} value={t.id}>{t.name}{t.icaoType ? ` (${t.icaoType})` : ""}</option>
@@ -880,6 +1032,49 @@ export function MassPlanView(props: { hideHero?: boolean }) {
                         <option value="LINE">{LINE_BASE_LABEL.LINE}</option>
                         <option value="BASE">{LINE_BASE_LABEL.BASE}</option>
                       </select>
+                    </label>
+                    <label className="massField">
+                      <span className="muted">Станция</span>
+                      <input
+                        type="text"
+                        list="mass-station-options"
+                        maxLength={32}
+                        placeholder="SVO"
+                        value={station}
+                        onChange={(e) => {
+                          setStation(e.target.value.toUpperCase());
+                          clearPlanOutput();
+                        }}
+                      />
+                      {station.trim() ? (
+                        <span className="massFieldHint">
+                          {stationOptions.includes(station.trim().toUpperCase())
+                            ? "Расстановка только в ангары этой станции."
+                            : `Среди активных ангаров нет станции ${station.trim().toUpperCase()}.`}
+                        </span>
+                      ) : null}
+                    </label>
+                    <label className="massField">
+                      <span className="muted">Бортовой номер</span>
+                      <select
+                        value={aircraftId}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setAircraftId(next);
+                          const picked = (aircraftQ.data ?? []).find((item) => item.id === next);
+                          if (picked) {
+                            setOperatorId(picked.operatorId);
+                            setAircraftTypeId(picked.typeId);
+                          }
+                          clearPlanOutput();
+                        }}
+                      >
+                        <option value="">VIRT — неизвестен</option>
+                        {aircraftChoices.map((item) => (
+                          <option key={item.id} value={item.id}>{item.tailNumber}</option>
+                        ))}
+                      </select>
+                      {aircraftQ.isError ? <span className="massFieldHint">Справочник бортов недоступен. События создадутся с бортом VIRT.</span> : null}
                     </label>
                   </div>
                 </div>
@@ -939,7 +1134,8 @@ export function MassPlanView(props: { hideHero?: boolean }) {
                     <p>Каждая строка — отдельная серия со своими оператором, типом ВС, видом события, цехом, L/B, TAT, количеством и периодом.</p>
                     <ul>
                       <li>Строки можно набрать вручную или загрузить из Excel/CSV. «Скачать шаблон» даёт пример и лист «Инструкция».</li>
-                      <li>В файле задаются operator, aircraftType, eventType, workshop, lineBase, tatHours, count, startFrom, endTo, scheduleMode, spacingHours, cadenceHours.</li>
+                      <li>В файле задаются operator, aircraftType, eventType, workshop, lineBase, station, tailNumber, tatHours, count, startFrom, endTo, scheduleMode, spacingHours, cadenceHours.</li>
+                      <li>Пустой tailNumber оставляет борт VIRT. Заполненный ищется в справочнике бортов.</li>
                       <li>Пустая ячейка режима, паузы или шага берёт значение из «Расширенных настроек», одно на все такие строки. Заполненная ячейка важнее.</li>
                       <li>Если потом изменить режим, паузу или шаг в расширенных настройках, новое значение запишется во все строки.</li>
                       <li>Буксировки, бюджетный и фактический периоды задаются ниже для всей загрузки.</li>
@@ -999,6 +1195,7 @@ export function MassPlanView(props: { hideHero?: boolean }) {
                   aircraftTypes={aircraftTypes}
                   eventTypes={eventTypes}
                   workshops={workshops}
+                  aircraft={aircraftList}
                   onUpdate={updateBatchRow}
                   onRemove={removeBatchRow}
                 />
@@ -1094,6 +1291,24 @@ export function MassPlanView(props: { hideHero?: boolean }) {
                   ) : null}
 
                   <label className="massField">
+                    <span className="muted">Профиль оптимизации</span>
+                    <select
+                      value={optimizationProfileId}
+                      onChange={(e) => {
+                        setOptimizationProfileId(e.target.value);
+                        clearPlanOutput();
+                      }}
+                    >
+                      {(profilesQ.data ?? []).map((profile) => (
+                        <option key={profile.id} value={profile.id}>
+                          {profile.name}
+                        </option>
+                      ))}
+                    </select>
+                    {selectedProfile?.description ? <span className="massFieldHint">{selectedProfile.description}</span> : null}
+                  </label>
+
+                  <label className="massField">
                     <span className="muted">При конфликте</span>
                     <select
                       value={placementMode}
@@ -1181,17 +1396,28 @@ export function MassPlanView(props: { hideHero?: boolean }) {
                   <BlockHelp label="Бюджетный и фактический периоды">
                     <p>Необязательные даты. Они одинаковы для всех событий этой серии.</p>
                     <ul>
-                      <li>Бюджетный период — плановые даты. Фактический — когда работы шли по факту.</li>
+                      <li>Галочка «Заполнить бюджетный период» копирует оперативный слот каждого события в бюджет. Такое событие считается плановым.</li>
+                      <li>Без галочки бюджетный период — общие плановые даты для всей серии. Фактический — когда работы шли по факту.</li>
                       <li>У периода нужны обе границы, окончание позже начала.</li>
                       <li>Пустые поля период не задают.</li>
                     </ul>
                   </BlockHelp>
                 </div>
+                <SwitchToggle
+                  checked={fillBudgetFromSlot}
+                  onChange={(next) => {
+                    setFillBudgetFromSlot(next);
+                    clearPlanOutput();
+                  }}
+                  label="Заполнить бюджетный период"
+                  hint="Даты бюджета совпадут со слотом каждого события, событие станет плановым."
+                />
                 <div className="massAdvancedGrid">
                   <label className="massField">
                     <span className="muted">Бюджетное начало</span>
                     <input
                       type="datetime-local"
+                      disabled={fillBudgetFromSlot}
                       value={budgetStartAtLocal}
                       onChange={(e) => {
                         setBudgetStartAtLocal(e.target.value);
@@ -1203,6 +1429,7 @@ export function MassPlanView(props: { hideHero?: boolean }) {
                     <span className="muted">Бюджетное окончание</span>
                     <input
                       type="datetime-local"
+                      disabled={fillBudgetFromSlot}
                       value={budgetEndAtLocal}
                       onChange={(e) => {
                         setBudgetEndAtLocal(e.target.value);
@@ -1244,7 +1471,7 @@ export function MassPlanView(props: { hideHero?: boolean }) {
                       <li>Пустой список — поиск по всем активным ангарам.</li>
                       <li>Порядок в списке задаёт приоритет: сначала ангар выше.</li>
                       <li>«Только выбранные ангары» ищет места только в этом списке.</li>
-                      <li>Без этого переключателя, если в списке места нет, событие можно поставить в другой активный ангар.</li>
+                      <li>Без этого переключателя, если в списке места нет, событие можно поставить в другой активный ангар той же станции.</li>
                       <li>Неактивные ангары в список не попадают. Приоритеты размещения из справочника влияют на оценку в предпросмотре.</li>
                     </ul>
                   </BlockHelp>
@@ -1366,6 +1593,8 @@ export function MassPlanView(props: { hideHero?: boolean }) {
             <div className="massSummaryChips">
               <span><b>{preview.summary.placed}</b> размещено</span>
               <span><b>{preview.summary.unplaced}</b> черновиков</span>
+              {(preview.summary.adjusted ?? 0) > 0 ? <span><b>{preview.summary.adjusted}</b> корректировок</span> : null}
+              {preview.optimizationProfile ? <span>{preview.optimizationProfile.name}</span> : null}
               <span><b>{(preview.summary.createdTowsBefore ?? 0) + (preview.summary.createdTowsAfter ?? 0)}</b> буксировок</span>
               <span><b>{solverLabel(preview.summary.solver)}</b> solver</span>
               {preview.solverDiagnostics?.solverStatus ? <span><b>{preview.solverDiagnostics.solverStatus}</b> статус</span> : null}
@@ -1416,12 +1645,61 @@ export function MassPlanView(props: { hideHero?: boolean }) {
               </div>
             </div>
           ) : null}
+          {preview.adjustments && preview.adjustments.length > 0 ? (
+            <div className="massDraftBox">
+              <div className="massBlockTitle">
+                Корректировка уже стоящих событий
+                <BlockHelp label="Корректировка уже стоящих событий">
+                  <p>Чтобы поставить новые события, профиль может сдвинуть уже расставленные.</p>
+                  <ul>
+                    <li>На согласовании штраф меньше, у согласованных больше.</li>
+                    <li>Смена схемы дешевле смены ангара. Перенос с тем же TAT — самый дорогой и ограничен окном профиля.</li>
+                    <li>В работе, завершённые и статусы выше «Согласовано» не двигаются.</li>
+                  </ul>
+                </BlockHelp>
+              </div>
+              <div className="massTableWrap">
+                <table className="massTable">
+                  <thead>
+                    <tr>
+                      <th>Борт</th>
+                      <th>Событие</th>
+                      <th>Допуск</th>
+                      <th>Изменение</th>
+                      <th>Было</th>
+                      <th>Стало</th>
+                      <th>Штраф</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {preview.adjustments.map((row, index) => (
+                      <tr key={`${row.eventId}-${index}`}>
+                        <td>{row.label}</td>
+                        <td>{row.title}</td>
+                        <td>{row.flexLabel}</td>
+                        <td>{row.shiftHours > 0 ? `${row.kindLabel}, ${row.shiftHours} ч` : row.kindLabel}</td>
+                        <td>
+                          {row.fromPlace}
+                          <div className="muted">{dayjs(row.fromStartAt).format("DD.MM.YYYY HH:mm")} — {dayjs(row.fromEndAt).format("DD.MM.YYYY HH:mm")}</div>
+                        </td>
+                        <td>
+                          {row.toPlace}
+                          <div className="muted">{dayjs(row.toStartAt).format("DD.MM.YYYY HH:mm")} — {dayjs(row.toEndAt).format("DD.MM.YYYY HH:mm")}</div>
+                        </td>
+                        <td>{row.penalty}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
           {preview.placements.length > 0 && (
             <div className="massTableWrap">
               <table className="massTable">
                 <thead>
                   <tr>
-                    <th>Вирт. борт</th>
+                    <th>Борт</th>
                     <th>Название</th>
                     <th>Начало</th>
                     <th>Окончание</th>
@@ -1476,7 +1754,7 @@ export function MassPlanView(props: { hideHero?: boolean }) {
                 <table className="massTable">
                   <thead>
                     <tr>
-                      <th>Вирт. борт</th>
+                      <th>Борт</th>
                       <th>Название</th>
                       <th>Плановое начало</th>
                       <th>Лучший score</th>
@@ -1554,6 +1832,7 @@ export function MassPlanView(props: { hideHero?: boolean }) {
             <div className="massSummaryChips">
               <span><b>{result.placed}</b> в плане</span>
               <span><b>{result.unplaced}</b> черновиков</span>
+              {(result.adjusted ?? 0) > 0 ? <span><b>{result.adjusted}</b> корректировок</span> : null}
               <span><b>{(result.createdTowsBefore ?? 0) + (result.createdTowsAfter ?? 0)}</b> буксировок</span>
               <span><b>{solverLabel(result.solver)}</b> solver</span>
             </div>
@@ -1561,6 +1840,36 @@ export function MassPlanView(props: { hideHero?: boolean }) {
           {result.solverFallbackReason ? (
             <div className="massSolverNotice">
               {solverFallbackText(result.solver, result.solverFallbackReason)}
+            </div>
+          ) : null}
+          {result.adjustments && result.adjustments.length > 0 ? (
+            <div className="massDraftBox">
+              <div className="massBlockTitle">Скорректированы уже стоящие события</div>
+              <div className="massTableWrap">
+                <table className="massTable">
+                  <thead>
+                    <tr>
+                      <th>Борт</th>
+                      <th>Событие</th>
+                      <th>Изменение</th>
+                      <th>Стало</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.adjustments.map((row, index) => (
+                      <tr key={`${row.eventId}-${index}`}>
+                        <td>{row.label}</td>
+                        <td>{row.title}</td>
+                        <td>{row.shiftHours > 0 ? `${row.kindLabel}, ${row.shiftHours} ч` : row.kindLabel}</td>
+                        <td>
+                          {row.toPlace}
+                          <div className="muted">{dayjs(row.toStartAt).format("DD.MM.YYYY HH:mm")} — {dayjs(row.toEndAt).format("DD.MM.YYYY HH:mm")}</div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           ) : null}
           <div className="massTableWrap">

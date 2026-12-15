@@ -8,12 +8,14 @@ type Operator = { id: string; name: string };
 type AircraftType = { id: string; name: string; icaoType?: string | null };
 type EventType = { id: string; name: string };
 type Workshop = { id: string; code: string; name: string; defaultLineBase?: LineBase | null; isActive?: boolean };
+type Aircraft = { id: string; tailNumber: string; operatorId: string; typeId: string; isActive?: boolean };
 
 type Catalogs = {
   operators: Operator[];
   aircraftTypes: AircraftType[];
   eventTypes: EventType[];
   workshops: Workshop[];
+  aircraft: Aircraft[];
 };
 
 type RowProps = {
@@ -26,7 +28,13 @@ type RowProps = {
 
 const BatchRowCard = memo(function BatchRowCard(props: RowProps) {
   const { index, row, catalogs, onUpdate, onRemove } = props;
-  const { operators, aircraftTypes, eventTypes, workshops } = catalogs;
+  const { operators, aircraftTypes, eventTypes, workshops, aircraft } = catalogs;
+  const tails = aircraft.filter((item) => {
+    if (item.isActive === false && item.id !== row.aircraftId) return false;
+    if (row.operatorId && item.operatorId !== row.operatorId && item.id !== row.aircraftId) return false;
+    if (row.aircraftTypeId && item.typeId !== row.aircraftTypeId && item.id !== row.aircraftId) return false;
+    return true;
+  });
   const unresolved = row.unresolved;
 
   return (
@@ -38,7 +46,14 @@ const BatchRowCard = memo(function BatchRowCard(props: RowProps) {
           <select
             value={row.operatorId}
             aria-invalid={!row.operatorId}
-            onChange={(e) => onUpdate(row.id, { operatorId: e.target.value })}
+            onChange={(e) => {
+              const operatorId = e.target.value;
+              const picked = aircraft.find((item) => item.id === row.aircraftId);
+              onUpdate(row.id, {
+                operatorId,
+                ...(picked && operatorId && picked.operatorId !== operatorId ? { aircraftId: "" } : {})
+              });
+            }}
             required
           >
             <option value="">{unresolved?.operator ? `не найден: ${unresolved.operator}` : "—"}</option>
@@ -52,7 +67,14 @@ const BatchRowCard = memo(function BatchRowCard(props: RowProps) {
           <select
             value={row.aircraftTypeId}
             aria-invalid={!row.aircraftTypeId}
-            onChange={(e) => onUpdate(row.id, { aircraftTypeId: e.target.value })}
+            onChange={(e) => {
+              const aircraftTypeId = e.target.value;
+              const picked = aircraft.find((item) => item.id === row.aircraftId);
+              onUpdate(row.id, {
+                aircraftTypeId,
+                ...(picked && aircraftTypeId && picked.typeId !== aircraftTypeId ? { aircraftId: "" } : {})
+              });
+            }}
             required
           >
             <option value="">{unresolved?.aircraftType ? `не найден: ${unresolved.aircraftType}` : "—"}</option>
@@ -103,6 +125,39 @@ const BatchRowCard = memo(function BatchRowCard(props: RowProps) {
             <option value="">—</option>
             <option value="LINE">{LINE_BASE_LABEL.LINE}</option>
             <option value="BASE">{LINE_BASE_LABEL.BASE}</option>
+          </select>
+        </label>
+        <label className="massField">
+          <span className="muted">Станция</span>
+          <input
+            list="mass-station-options"
+            maxLength={32}
+            placeholder="SVO"
+            title="Расстановка только в ангары этой станции"
+            value={row.station}
+            onChange={(e) => onUpdate(row.id, { station: e.target.value.toUpperCase() })}
+          />
+        </label>
+        <label className={unresolved?.tail ? "massField massFieldInvalid" : "massField"} title={unresolved?.tail ? `Не найден борт «${unresolved.tail}»` : "Пусто — борт VIRT"}>
+          <span className="muted">Борт</span>
+          <select
+            value={row.aircraftId}
+            aria-invalid={Boolean(unresolved?.tail)}
+            onChange={(e) => {
+              const next = e.target.value;
+              const picked = aircraft.find((item) => item.id === next);
+              onUpdate(
+                row.id,
+                picked
+                  ? { aircraftId: next, operatorId: picked.operatorId, aircraftTypeId: picked.typeId }
+                  : { aircraftId: "" }
+              );
+            }}
+          >
+            <option value="">{unresolved?.tail ? `не найден: ${unresolved.tail}` : "VIRT"}</option>
+            {tails.map((item) => (
+              <option key={item.id} value={item.id}>{item.tailNumber}</option>
+            ))}
           </select>
         </label>
         <label className="massField">
@@ -188,6 +243,7 @@ export const MassBatchRows = memo(function MassBatchRows(props: {
   aircraftTypes: AircraftType[];
   eventTypes: EventType[];
   workshops: Workshop[];
+  aircraft: Aircraft[];
   onUpdate: (id: string, patch: Partial<MassPlanBatchRow>) => void;
   onRemove: (id: string) => void;
 }) {
@@ -196,9 +252,10 @@ export const MassBatchRows = memo(function MassBatchRows(props: {
       operators: props.operators,
       aircraftTypes: props.aircraftTypes,
       eventTypes: props.eventTypes,
-      workshops: props.workshops
+      workshops: props.workshops,
+      aircraft: props.aircraft
     }),
-    [props.operators, props.aircraftTypes, props.eventTypes, props.workshops]
+    [props.operators, props.aircraftTypes, props.eventTypes, props.workshops, props.aircraft]
   );
 
   return (
@@ -211,6 +268,8 @@ export const MassBatchRows = memo(function MassBatchRows(props: {
           <span>Событие</span>
           <span>Цех</span>
           <span>L/B</span>
+          <span>Станция</span>
+          <span>Борт</span>
           <span>TAT</span>
           <span>Кол-во</span>
           <span title="scheduleMode">Режим</span>

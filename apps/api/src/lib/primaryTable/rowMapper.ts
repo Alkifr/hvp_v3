@@ -93,7 +93,7 @@ export function toPrimaryTableRow(
   put("K", event.title);
   put("L", event.eventType?.name);
   put("M", extension?.normalizedFormDetail);
-  put("N", hangar?.station ?? extension?.stationCode);
+  put("N", extension?.stationCode || hangar?.station);
   put("O", extension?.phaseKind);
   put("P", event.planningKind);
   put("Q", iso(customerSlot?.startAt));

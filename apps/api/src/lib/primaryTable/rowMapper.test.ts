@@ -80,3 +80,15 @@ test("maps fuselage from aircraft type bodyType including virtual aircraft", () 
   }, undefined, new Map([["type-wide", "WIDE_BODY"]]));
   assert.equal(wide["primary.a"], "Широкий");
 });
+
+test("explicit station on the event wins over the hangar station", () => {
+  const row = toPrimaryTableRow({
+    id: "event-station",
+    status: "PENDING_EXECUTOR_APPROVAL",
+    startAt: new Date("2026-07-01T08:00:00.000Z"),
+    endAt: new Date("2026-07-02T08:00:00.000Z"),
+    hangar: { station: "SVO" },
+    primaryExtension: { stationCode: "REN" }
+  });
+  assert.equal(row["primary.n"], "REN");
+});

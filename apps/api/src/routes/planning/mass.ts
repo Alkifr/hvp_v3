@@ -16,9 +16,22 @@ import { hangarLockKey, lockOccupancy, standLockKey } from "../../lib/occupancyL
 import { resolveStandLocation } from "../../lib/standLocation.js";
 import {
   MASS_OUTSIDE_PREFERRED_HANGAR_WARNING,
+  hangarIdsForStation,
+  massStationHangarMissMessage,
   pickScopedPlacement,
   resolveMassHangarSearch
 } from "../../lib/massHangarScope.js";
+import {
+  adjustmentFlexLabel,
+  adjustmentKindLabel,
+  listMassOptimizationProfiles,
+  loadMassOptimization,
+  relocateExistingEvents,
+  type AdjustJob,
+  type AdjustReservation,
+  type ExistingAdjustment,
+  type FixedOccupancy
+} from "../../lib/massOptimization.js";
 
 function assertCanWrite(req: any) {
   if (!canWriteInContext(req)) {
@@ -45,6 +58,69 @@ function getActor(req: any) {
 
 const zOptionalWorkshopId = zUuid.nullable().optional();
 const zOptionalLineBase = z.enum(["LINE", "BASE"]).nullable().optional();
+const zOptionalAircraftId = zUuid.nullable().optional();
+const zOptionalStation = z
+  .union([z.string().trim().max(32), z.null()])
+  .optional()
+  .transform((value) => {
+    if (value == null || !String(value).trim()) return null;
+    return String(value).trim().toUpperCase();
+  });
+
+type MassAircraftRow = { id: string; tailNumber: string; operatorId: string; typeId: string; isActive: boolean };
+
+async function resolveMassAircraftMany(
+  prisma: PrismaClient,
+  badRequest: (message: string) => Error,
+  items: Array<{ aircraftId?: string | null; operatorId: string; aircraftTypeId: string }>
+): Promise<Array<MassAircraftRow | null>> {
+  const ids = [...new Set(items.map((item) => item.aircraftId).filter((id): id is string => Boolean(id)))];
+  const rows = ids.length
+    ? await prisma.aircraft.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, tailNumber: true, operatorId: true, typeId: true, isActive: true }
+      })
+    : [];
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return items.map((item) => {
+    if (!item.aircraftId) return null;
+    const row = byId.get(item.aircraftId);
+    if (!row) throw badRequest("Борт не найден в справочнике");
+    if (!row.isActive) throw badRequest(`Борт ${row.tailNumber} неактивен`);
+    if (row.operatorId !== item.operatorId) throw badRequest(`Борт ${row.tailNumber} принадлежит другому оператору`);
+    if (row.typeId !== item.aircraftTypeId) throw badRequest(`Борт ${row.tailNumber} другого типа ВС`);
+    return row;
+  });
+}
+
+function massBudgetWindow(params: {
+  fillBudgetFromSlot: boolean;
+  startAt: Date;
+  endAt: Date;
+  budgetStartAt?: Date | null;
+  budgetEndAt?: Date | null;
+}) {
+  if (params.fillBudgetFromSlot) {
+    return { budgetStartAt: params.startAt, budgetEndAt: params.endAt, planningKind: "PLANNED" as const };
+  }
+  const budgetStartAt = params.budgetStartAt ?? null;
+  const budgetEndAt = params.budgetEndAt ?? null;
+  return {
+    budgetStartAt,
+    budgetEndAt,
+    planningKind: (budgetStartAt && budgetEndAt ? "PLANNED" : "UNPLANNED") as "PLANNED" | "UNPLANNED"
+  };
+}
+
+function massAircraftWrite(aircraft: { id: string } | null, virtualAircraft: Prisma.InputJsonValue) {
+  if (aircraft) return { aircraftId: aircraft.id };
+  return { virtualAircraft };
+}
+
+function massStationExtension(stationCode: string | null, sandboxId: string | null) {
+  if (!stationCode) return {};
+  return { primaryExtension: { create: { stationCode, sandboxId } } };
+}
 
 async function resolveMassWorkshopFields(
   prisma: any,
@@ -140,6 +216,7 @@ type BatchPlanningJob = {
   nominalStartAt: number;
   bodyType: unknown;
   compatibleEntries: StandEntry[];
+  placementBlockReason: string | null;
   candidateCount: number;
   maxPriorityScore: number;
   windowSlackMs: number;
@@ -1104,7 +1181,246 @@ async function buildMassPlanPlacements(params: BuildPlacementsParams): Promise<{
   return { placements, unplaced };
 }
 
+const ADJUST_LOOKAROUND_MS = 168 * 60 * 60 * 1000;
+
+type MassStandCatalogEntry = {
+  hangarId: string;
+  layoutId: string;
+  layoutName: string;
+  standId: string;
+  standCode: string;
+  aircraftTypeIds: string[];
+};
+
+function standCatalogFromLayouts(
+  layouts: Array<{
+    id: string;
+    hangarId: string;
+    name: string;
+    stands: Array<{ id: string; code: string; allowedAircraftTypes: Array<{ aircraftTypeId: string }> }>;
+  }>
+): MassStandCatalogEntry[] {
+  return layouts.flatMap((layout) =>
+    layout.stands.map((stand) => ({
+      hangarId: layout.hangarId,
+      layoutId: layout.id,
+      layoutName: layout.name,
+      standId: stand.id,
+      standCode: stand.code,
+      aircraftTypeIds: stand.allowedAircraftTypes.map((link) => link.aircraftTypeId)
+    }))
+  );
+}
+
+type MassAdjustReservationRow = {
+  id: string;
+  eventId: string;
+  placementId: string | null;
+  standId: string;
+  layoutId: string;
+  startAt: Date;
+  endAt: Date;
+  layout: { hangarId: string; name?: string };
+  event: {
+    title: string;
+    status: string;
+    startAt: Date;
+    endAt: Date;
+    hangarId: string | null;
+    virtualAircraft?: unknown;
+    aircraft?: { tailNumber?: string | null; typeId?: string | null } | null;
+    primaryExtension?: { stationCode: string | null } | null;
+    towSegments: Array<{ startAt: Date; endAt: Date }>;
+  };
+};
+
+function toAdjustReservation(
+  row: MassAdjustReservationRow,
+  catalog: MassStandCatalogEntry[],
+  hangars: Array<{ id: string; station?: string | null }>,
+  statusOrder: Map<string, number>,
+  towBlocksStand: boolean
+): AdjustReservation {
+  const typeId = row.event.aircraft?.typeId ?? null;
+  const stationIds = hangarIdsForStation(hangars, row.event.primaryExtension?.stationCode);
+  let stands = catalog.filter((stand) => {
+    if (typeId && stand.aircraftTypeIds.length > 0 && !stand.aircraftTypeIds.includes(typeId)) return false;
+    if (!typeId && stand.aircraftTypeIds.length > 0 && stand.standId !== row.standId) return false;
+    return true;
+  });
+  if (stationIds) {
+    const scoped = stands.filter((stand) => stationIds.has(stand.hangarId));
+    stands = scoped.length > 0 ? scoped : stands.filter((stand) => stand.hangarId === row.layout.hangarId);
+  }
+  const startMs = row.startAt.getTime();
+  const endMs = row.endAt.getTime();
+  const towStarts = towBlocksStand ? row.event.towSegments.map((tow) => tow.startAt.getTime()) : [];
+  const towEnds = towBlocksStand ? row.event.towSegments.map((tow) => tow.endAt.getTime()) : [];
+  const sameWindow =
+    Math.abs(row.event.startAt.getTime() - startMs) < 1000 && Math.abs(row.event.endAt.getTime() - endMs) < 1000;
+  return {
+    id: row.id,
+    eventId: row.eventId,
+    placementId: row.placementId,
+    status: row.event.status,
+    statusSortOrder: statusOrder.get(row.event.status) ?? null,
+    title: row.event.title,
+    label: massEventAircraftLabel(row.event),
+    hangarId: row.layout.hangarId,
+    layoutId: row.layoutId,
+    standId: row.standId,
+    startMs,
+    endMs,
+    blockStartMs: towStarts.length > 0 ? Math.min(startMs, ...towStarts) : startMs,
+    blockEndMs: towEnds.length > 0 ? Math.max(endMs, ...towEnds) : endMs,
+    coversEvent: sameWindow && (row.event.hangarId == null || row.event.hangarId === row.layout.hangarId),
+    stands: stands.map((stand) => ({ hangarId: stand.hangarId, layoutId: stand.layoutId, standId: stand.standId }))
+  };
+}
+
+function fixedFromPlacements(
+  placements: Array<{
+    index: number;
+    hangarId: string;
+    layoutId: string;
+    standId: string;
+    startAt: number;
+    endAt: number;
+    towBeforeStartAt?: number;
+    towAfterEndAt?: number;
+  }>,
+  towBlocksStand: boolean
+): FixedOccupancy[] {
+  return placements.map((placement) => ({
+    id: `fixed:${placement.index}`,
+    hangarId: placement.hangarId,
+    layoutId: placement.layoutId,
+    standId: placement.standId,
+    startMs: placement.startAt,
+    endMs: placement.endAt,
+    blockStartMs: towBlocksStand && placement.towBeforeStartAt != null ? placement.towBeforeStartAt : placement.startAt,
+    blockEndMs: towBlocksStand && placement.towAfterEndAt != null ? placement.towAfterEndAt : placement.endAt
+  }));
+}
+
+function serializeAdjustments(
+  adjustments: ExistingAdjustment[],
+  names: { hangar: Map<string, string>; layout: Map<string, string>; stand: Map<string, string> }
+) {
+  const place = (hangarId: string, layoutId: string, standId: string) =>
+    [names.hangar.get(hangarId) ?? "Ангар", names.layout.get(layoutId) ?? "Схема", names.stand.get(standId) ?? "Место"].join(" · ");
+  return adjustments.map((item) => ({
+    eventId: item.eventId,
+    title: item.title,
+    label: item.label,
+    flex: item.flex,
+    flexLabel: adjustmentFlexLabel(item.flex),
+    kind: item.kind,
+    kindLabel: adjustmentKindLabel(item.kind),
+    fromPlace: place(item.fromHangarId, item.fromLayoutId, item.fromStandId),
+    toPlace: place(item.toHangarId, item.toLayoutId, item.toStandId),
+    fromStartAt: new Date(item.fromStartMs).toISOString(),
+    toStartAt: new Date(item.toStartMs).toISOString(),
+    fromEndAt: new Date(item.fromEndMs).toISOString(),
+    toEndAt: new Date(item.toEndMs).toISOString(),
+    shiftHours: item.shiftHours,
+    penalty: Math.round(item.penalty)
+  }));
+}
+
+async function persistExistingAdjustments(
+  tx: Prisma.TransactionClient,
+  adjustments: ExistingAdjustment[],
+  sandboxId: string | null
+) {
+  for (const adj of adjustments) {
+    const startAt = new Date(adj.toStartMs);
+    const endAt = new Date(adj.toEndMs);
+    const delta = adj.toStartMs - adj.fromStartMs;
+    if (adj.coversEvent) {
+      await tx.maintenanceEvent.update({
+        where: { id: adj.eventId },
+        data: {
+          startAt,
+          endAt,
+          hangarId: adj.toHangarId,
+          layoutId: adj.toLayoutId
+        }
+      });
+    }
+    const placementData = {
+      startAt,
+      endAt,
+      hangarId: adj.toHangarId,
+      layoutId: adj.toLayoutId,
+      standId: adj.toStandId
+    };
+    if (adj.placementId) {
+      await tx.eventPlacement.update({ where: { id: adj.placementId }, data: placementData });
+    } else {
+      await tx.eventPlacement.updateMany({
+        where: { eventId: adj.eventId, standId: adj.fromStandId },
+        data: placementData
+      });
+    }
+    await tx.standReservation.update({
+      where: { id: adj.reservationId },
+      data: { standId: adj.toStandId, layoutId: adj.toLayoutId, startAt, endAt }
+    });
+    if (adj.coversEvent && delta !== 0) {
+      const tows = await tx.eventTow.findMany({
+        where: { eventId: adj.eventId },
+        select: { id: true, startAt: true, endAt: true, occupancyEndAt: true }
+      });
+      for (const tow of tows) {
+        await tx.eventTow.update({
+          where: { id: tow.id },
+          data: {
+            startAt: new Date(tow.startAt.getTime() + delta),
+            endAt: new Date(tow.endAt.getTime() + delta),
+            ...(tow.occupancyEndAt ? { occupancyEndAt: new Date(tow.occupancyEndAt.getTime() + delta) } : {})
+          }
+        });
+      }
+    }
+    await tx.maintenanceEventAudit.create({
+      data: {
+        eventId: adj.eventId,
+        sandboxId,
+        action: EventAuditAction.UPDATE,
+        reason: "Массовое планирование: корректировка, чтобы разместить новые события",
+        changes: {
+          massAdjust: {
+            kind: adj.kind,
+            flex: adj.flex,
+            penalty: adj.penalty,
+            from: {
+              hangarId: adj.fromHangarId,
+              layoutId: adj.fromLayoutId,
+              standId: adj.fromStandId,
+              startAt: new Date(adj.fromStartMs).toISOString(),
+              endAt: new Date(adj.fromEndMs).toISOString()
+            },
+            to: {
+              hangarId: adj.toHangarId,
+              layoutId: adj.toLayoutId,
+              standId: adj.toStandId,
+              startAt: startAt.toISOString(),
+              endAt: endAt.toISOString()
+            }
+          }
+        }
+      }
+    });
+  }
+}
+
 export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
+  app.get("/profiles", async (req) => {
+    assertCanWriteEvent(req);
+    return listMassOptimizationProfiles(app.prisma);
+  });
+
   /**
    * Массовое планирование: виртуальные борта (без реального Aircraft), период [startFrom, endTo].
    * endTo — крайний допустимый старт события; окончание может выходить за endTo (переходные события).
@@ -1139,6 +1455,10 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
         towBeforeMinutes: z.number().int().min(0).max(24 * 60).optional().default(0),
         towAfterMinutes: z.number().int().min(0).max(24 * 60).optional().default(0),
         towBlocksStand: z.boolean().optional().default(false),
+        stationCode: zOptionalStation,
+        aircraftId: zOptionalAircraftId,
+        fillBudgetFromSlot: z.boolean().optional().default(false),
+        optimizationProfileId: zUuid.nullable().optional(),
         dryRun: z.boolean().optional()
       })
       .refine((v) => Number.isFinite(v.startFrom.getTime()), { message: UserMsg.INVALID_DATE })
@@ -1158,7 +1478,14 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
       .parse(req.body);
 
     const dryRun = Boolean(body.dryRun);
+    const optimization = await loadMassOptimization(app.prisma, body.optimizationProfileId ?? null);
+    if (optimization.missing) throw app.httpErrors.badRequest("Профиль оптимизации не найден");
     const workshopFields = await resolveMassWorkshopFields(app.prisma, app, body);
+    const [massAircraft] = await resolveMassAircraftMany(
+      app.prisma,
+      (message) => app.httpErrors.badRequest(message),
+      [{ aircraftId: body.aircraftId ?? null, operatorId: body.operatorId, aircraftTypeId: body.aircraftTypeId }]
+    );
     const tatMs = body.tatHours * 60 * 60 * 1000;
     const spacingMs = body.spacingHours * 60 * 60 * 1000;
     const cadenceMs = body.cadenceHours ? body.cadenceHours * 60 * 60 * 1000 : null;
@@ -1169,7 +1496,7 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
     const windowEnd = new Date(Math.max(endToMs + tatMs + towAfterMs, startFromMs + body.count * (tatMs + spacingMs)));
     const { hangarsOrdered, preferredHangarIds, strictHangarSearch, layoutHangarIds } = await loadMassHangars(app.prisma, body);
 
-    const [eventType, aircraftType, layoutsWithStands, reservations, bodyTypeScoreRules] = await Promise.all([
+    const [eventType, aircraftType, layoutsWithStands, reservations, statusCatalog] = await Promise.all([
       app.prisma.eventType.findUniqueOrThrow({ where: { id: body.eventTypeId } }).then((row) => {
         if (!row.isActive) throw app.httpErrors.badRequest(`Тип события «${row.name}» неактивен`);
         return row;
@@ -1197,29 +1524,38 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
       app.prisma.standReservation.findMany({
         where: {
           ...sandboxFilter(req),
-          startAt: { lt: windowEnd },
-          endAt: { gt: body.startFrom },
+          startAt: { lt: new Date(windowEnd.getTime() + ADJUST_LOOKAROUND_MS) },
+          endAt: { gt: new Date(body.startFrom.getTime() - ADJUST_LOOKAROUND_MS) },
           event: { status: { notIn: [EventStatus.CANCELLED, EventStatus.DELETED] } }
         },
         select: {
+          id: true,
+          eventId: true,
+          placementId: true,
           standId: true,
           layoutId: true,
           startAt: true,
           endAt: true,
-          layout: { select: { hangarId: true } },
-          event: { select: { towSegments: { select: { startAt: true, endAt: true } } } }
+          layout: { select: { hangarId: true, name: true } },
+          event: {
+            select: {
+              title: true,
+              status: true,
+              startAt: true,
+              endAt: true,
+              hangarId: true,
+              virtualAircraft: true,
+              aircraft: { select: { tailNumber: true, typeId: true } },
+              primaryExtension: { select: { stationCode: true } },
+              towSegments: { select: { startAt: true, endAt: true } }
+            }
+          }
         }
       }),
-      app.prisma.optimizationScoreRule.findMany({
-        where: {
-          isActive: true,
-          code: { in: ["wide_body_placement_priority", "narrow_body_placement_priority"] },
-          profile: { isDefault: true, isActive: true }
-        },
-        select: { code: true, value: true }
-      })
+      app.prisma.eventStatusCatalog.findMany({ select: { code: true, sortOrder: true } })
     ]);
-    const bodyTypeScoreByCode = new Map(bodyTypeScoreRules.map((rule) => [rule.code, rule.value]));
+    const bodyTypeScoreByCode = optimization.bodyTypeScoreByCode;
+    const statusOrder = new Map(statusCatalog.map((row) => [row.code, row.sortOrder]));
 
     const hangarIdSet = new Set(hangarsOrdered.map((h) => h.id));
     const priorityRules = await app.prisma.placementPriorityRule.findMany({
@@ -1308,15 +1644,19 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
       if (ai !== bi) return ai - bi;
       return (b.priorityScore ?? 0) - (a.priorityScore ?? 0);
     });
+    const stationHangarIds = hangarIdsForStation(hangarsOrdered, body.stationCode);
+    const stationScopedStands = stationHangarIds
+      ? standOrder.filter((entry) => stationHangarIds.has(entry.hangarId))
+      : standOrder;
 
     const titleBase = body.titleTemplate ?? eventType.name;
-    const virtualLabel = (_i: number) => VIRTUAL_AIRCRAFT_LABEL;
+    const virtualLabel = (_i: number) => massAircraft?.tailNumber ?? VIRTUAL_AIRCRAFT_LABEL;
 
-    const { placements: placementsPreview, unplaced: unplacedPreview } = await buildMassPlanPlacements({
+    let { placements: placementsPreview, unplaced: unplacedPreview } = await buildMassPlanPlacements({
       count: body.count,
       titleBase,
       virtualLabel,
-      standOrder,
+      standOrder: stationScopedStands,
       busyByStand,
       layoutLocksByHangar,
       startFromMs,
@@ -1332,24 +1672,93 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
       towAfterMs,
       towBlocksStand: body.towBlocksStand
     });
+    if (stationHangarIds && stationHangarIds.size === 0 && body.stationCode) {
+      const message = massStationHangarMissMessage(body.stationCode);
+      for (const item of unplacedPreview) item.warnings.unshift(message);
+    }
+
+    const standCatalog = standCatalogFromLayouts(layoutsWithStands);
+    const placeNames = {
+      hangar: new Map(hangarsOrdered.map((hangar) => [hangar.id, hangar.name])),
+      layout: new Map(standCatalog.map((stand) => [stand.layoutId, stand.layoutName])),
+      stand: new Map(standCatalog.map((stand) => [stand.standId, stand.standCode]))
+    };
+    const singleAdjust =
+      body.placementMode === "draftOnConflict"
+        ? { adjustments: [] as ExistingAdjustment[], placed: [] }
+        : relocateExistingEvents({
+            policy: optimization.policy,
+            reservations: reservations.map((row) => toAdjustReservation(row, standCatalog, hangarsOrdered, statusOrder, body.towBlocksStand)),
+            fixed: fixedFromPlacements(placementsPreview, body.towBlocksStand),
+            jobs: unplacedPreview.map((item) => ({
+              id: String(item.index),
+              index: item.index,
+              earliestMs: body.scheduleMode === "compact" ? startFromMs : item.intendedStartAt,
+              latestStartMs: endToMs,
+              fixedStart: body.scheduleMode === "fixedCadence",
+              tatMs,
+              towBeforeMs,
+              towAfterMs,
+              stands: stationScopedStands.map((entry) => ({ hangarId: entry.hangarId, layoutId: entry.layoutId, standId: entry.standId }))
+            }))
+          });
+    const singlePlacedIds = new Set(singleAdjust.placed.map((item) => item.jobId));
+    for (const placed of singleAdjust.placed) {
+      const source = unplacedPreview.find((item) => String(item.index) === placed.jobId);
+      if (!source) continue;
+      placementsPreview.push(
+        addTowFields(
+          {
+            index: source.index,
+            title: source.title,
+            label: source.label,
+            startAt: placed.startMs,
+            endAt: placed.endMs,
+            hangarId: placed.hangarId,
+            layoutId: placed.layoutId,
+            standId: placed.standId,
+            scheduledBy: body.scheduleMode,
+            warnings: placed.viaAdjustment ? ["Размещено после корректировки уже стоящих событий"] : [],
+            score: 0,
+            scoreDetails: placed.viaAdjustment ? ["Корректировка существующих событий"] : []
+          },
+          towBeforeMs,
+          towAfterMs,
+          startFromMs
+        )
+      );
+    }
+    unplacedPreview = unplacedPreview.filter((item) => !singlePlacedIds.has(String(item.index)));
+    const adjustmentDtos = serializeAdjustments(singleAdjust.adjustments, placeNames);
 
     if (dryRun) {
       return {
         ok: true,
         dryRun: true,
-        placements: placementsPreview.map((p) => ({
+        placements: placementsPreview.map((p) => {
+          const startAt = new Date(p.startAt);
+          const endAt = new Date(p.endAt);
+          const budget = massBudgetWindow({
+            fillBudgetFromSlot: body.fillBudgetFromSlot,
+            startAt,
+            endAt,
+            budgetStartAt: body.budgetStartAt,
+            budgetEndAt: body.budgetEndAt
+          });
+          return {
           ...p,
-          startAt: new Date(p.startAt).toISOString(),
-          endAt: new Date(p.endAt).toISOString(),
-          budgetStartAt: body.budgetStartAt?.toISOString() ?? null,
-          budgetEndAt: body.budgetEndAt?.toISOString() ?? null,
+          startAt: startAt.toISOString(),
+          endAt: endAt.toISOString(),
+          budgetStartAt: budget.budgetStartAt?.toISOString() ?? null,
+          budgetEndAt: budget.budgetEndAt?.toISOString() ?? null,
           actualStartAt: body.actualStartAt?.toISOString() ?? null,
           actualEndAt: body.actualEndAt?.toISOString() ?? null,
           towBeforeStartAt: p.towBeforeStartAt ? new Date(p.towBeforeStartAt).toISOString() : undefined,
           towBeforeEndAt: p.towBeforeEndAt ? new Date(p.towBeforeEndAt).toISOString() : undefined,
           towAfterStartAt: p.towAfterStartAt ? new Date(p.towAfterStartAt).toISOString() : undefined,
           towAfterEndAt: p.towAfterEndAt ? new Date(p.towAfterEndAt).toISOString() : undefined
-        })),
+          };
+        }),
         unplaced: unplacedPreview.map((u) => ({
           ...u,
           intendedStartAt: new Date(u.intendedStartAt).toISOString()
@@ -1360,8 +1769,11 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
           unplaced: unplacedPreview.length,
           createdTowsBefore: placementsPreview.filter((p) => p.towBeforeStartAt != null).length,
           createdTowsAfter: placementsPreview.filter((p) => p.towAfterStartAt != null).length,
-          draftOnConflict: body.placementMode === "draftOnConflict"
-        }
+          draftOnConflict: body.placementMode === "draftOnConflict",
+          adjusted: adjustmentDtos.length
+        },
+        adjustments: adjustmentDtos,
+        optimizationProfile: optimization.profile
       };
     }
 
@@ -1373,6 +1785,7 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
 
     const result = await app.prisma.$transaction(
       async (tx: Prisma.TransactionClient) => {
+        await persistExistingAdjustments(tx, singleAdjust.adjustments, sbId);
         const created: Array<{
           eventId: string;
           label: string;
@@ -1396,12 +1809,19 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
       for (let i = 0; i < body.count; i++) {
         const title = titleBase.includes("%") ? titleBase.replace("%", String(i + 1)) : `${titleBase} #${i + 1}`;
         const label = virtualLabel(i);
-        const virtualAircraft = { ...virtualAircraftBase, label } as object;
+        const virtualAircraft = { ...virtualAircraftBase, label: VIRTUAL_AIRCRAFT_LABEL } as Prisma.InputJsonValue;
 
         const p = placementsPreview.find((x) => x.index === i);
         if (p) {
           const startAt = new Date(p.startAt);
           const endAt = new Date(p.endAt);
+          const budget = massBudgetWindow({
+            fillBudgetFromSlot: body.fillBudgetFromSlot,
+            startAt,
+            endAt,
+            budgetStartAt: body.budgetStartAt,
+            budgetEndAt: body.budgetEndAt
+          });
           const location = resolveStandLocation({
             hangarId: p.hangarId,
             layoutId: p.layoutId,
@@ -1411,21 +1831,22 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
             data: {
               level: PlanningLevel.OPERATIONAL,
               status: EventStatus.PENDING_EXECUTOR_APPROVAL,
-              planningKind: body.budgetStartAt && body.budgetEndAt ? "PLANNED" : "UNPLANNED",
+              planningKind: budget.planningKind,
               title,
               sandboxId: sbId,
               eventTypeId: body.eventTypeId,
               startAt,
               endAt,
-              budgetStartAt: body.budgetStartAt ?? null,
-              budgetEndAt: body.budgetEndAt ?? null,
+              budgetStartAt: budget.budgetStartAt,
+              budgetEndAt: budget.budgetEndAt,
               actualStartAt: body.actualStartAt ?? null,
               actualEndAt: body.actualEndAt ?? null,
               hangarId: location.hangarId,
               layoutId: location.layoutId,
               workshopId: workshopFields.workshopId,
               lineBase: workshopFields.lineBase,
-              virtualAircraft: virtualAircraft as Prisma.InputJsonValue
+              ...massAircraftWrite(massAircraft ?? null, virtualAircraft),
+              ...massStationExtension(body.stationCode, sbId)
             }
           });
           const placement = await tx.eventPlacement.create({
@@ -1434,8 +1855,8 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
               sandboxId: sbId,
               startAt,
               endAt,
-              budgetStartAt: body.budgetStartAt ?? null,
-              budgetEndAt: body.budgetEndAt ?? null,
+              budgetStartAt: budget.budgetStartAt,
+              budgetEndAt: budget.budgetEndAt,
               actualStartAt: body.actualStartAt ?? null,
               actualEndAt: body.actualEndAt ?? null,
               hangarId: location.hangarId,
@@ -1491,8 +1912,11 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
                   towBeforeMinutes: body.towBeforeMinutes,
                   towAfterMinutes: body.towAfterMinutes,
                   towBlocksStand: body.towBlocksStand,
-                  budgetStartAt: body.budgetStartAt?.toISOString() ?? null,
-                  budgetEndAt: body.budgetEndAt?.toISOString() ?? null,
+                  stationCode: body.stationCode,
+                  aircraftId: massAircraft?.id ?? null,
+                  fillBudgetFromSlot: body.fillBudgetFromSlot,
+                  budgetStartAt: budget.budgetStartAt?.toISOString() ?? null,
+                  budgetEndAt: budget.budgetEndAt?.toISOString() ?? null,
                   actualStartAt: body.actualStartAt?.toISOString() ?? null,
                   actualEndAt: body.actualEndAt?.toISOString() ?? null,
                   score: p.score ?? 0,
@@ -1509,8 +1933,8 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
             title: ev.title,
             startAt,
             endAt,
-            budgetStartAt: body.budgetStartAt ?? null,
-            budgetEndAt: body.budgetEndAt ?? null,
+            budgetStartAt: budget.budgetStartAt,
+            budgetEndAt: budget.budgetEndAt,
             actualStartAt: body.actualStartAt ?? null,
             actualEndAt: body.actualEndAt ?? null,
             hangarId: location.hangarId,
@@ -1538,25 +1962,33 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
               })
           );
           const endAt = new Date(startAt.getTime() + tatMs);
+          const budget = massBudgetWindow({
+            fillBudgetFromSlot: body.fillBudgetFromSlot,
+            startAt,
+            endAt,
+            budgetStartAt: body.budgetStartAt,
+            budgetEndAt: body.budgetEndAt
+          });
           const ev = await tx.maintenanceEvent.create({
             data: {
               level: PlanningLevel.OPERATIONAL,
               status: EventStatus.PENDING_EXECUTOR_APPROVAL,
-              planningKind: body.budgetStartAt && body.budgetEndAt ? "PLANNED" : "UNPLANNED",
+              planningKind: budget.planningKind,
               title,
               sandboxId: sbId,
               eventTypeId: body.eventTypeId,
               startAt,
               endAt,
-              budgetStartAt: body.budgetStartAt ?? null,
-              budgetEndAt: body.budgetEndAt ?? null,
+              budgetStartAt: budget.budgetStartAt,
+              budgetEndAt: budget.budgetEndAt,
               actualStartAt: body.actualStartAt ?? null,
               actualEndAt: body.actualEndAt ?? null,
               hangarId: null,
               layoutId: null,
               workshopId: workshopFields.workshopId,
               lineBase: workshopFields.lineBase,
-              virtualAircraft: virtualAircraft as Prisma.InputJsonValue
+              ...massAircraftWrite(massAircraft ?? null, virtualAircraft),
+              ...massStationExtension(body.stationCode, sbId)
             }
           });
           await tx.maintenanceEventAudit.create({
@@ -1578,8 +2010,11 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
                   towBeforeMinutes: body.towBeforeMinutes,
                   towAfterMinutes: body.towAfterMinutes,
                   towBlocksStand: body.towBlocksStand,
-                  budgetStartAt: body.budgetStartAt?.toISOString() ?? null,
-                  budgetEndAt: body.budgetEndAt?.toISOString() ?? null,
+                  stationCode: body.stationCode,
+                  aircraftId: massAircraft?.id ?? null,
+                  fillBudgetFromSlot: body.fillBudgetFromSlot,
+                  budgetStartAt: budget.budgetStartAt?.toISOString() ?? null,
+                  budgetEndAt: budget.budgetEndAt?.toISOString() ?? null,
                   actualStartAt: body.actualStartAt?.toISOString() ?? null,
                   actualEndAt: body.actualEndAt?.toISOString() ?? null,
                   warnings: u?.warnings ?? []
@@ -1593,8 +2028,8 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
             title: ev.title,
             startAt,
             endAt,
-            budgetStartAt: body.budgetStartAt ?? null,
-            budgetEndAt: body.budgetEndAt ?? null,
+            budgetStartAt: budget.budgetStartAt,
+            budgetEndAt: budget.budgetEndAt,
             actualStartAt: body.actualStartAt ?? null,
             actualEndAt: body.actualEndAt ?? null,
             hangarId: null,
@@ -1619,6 +2054,9 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
       unplaced: result.filter((r) => r.standId == null && r.hangarId == null).length,
       createdTowsBefore: result.filter((r) => r.towBeforeStartAt != null).length,
       createdTowsAfter: result.filter((r) => r.towAfterStartAt != null).length,
+      adjusted: adjustmentDtos.length,
+      adjustments: adjustmentDtos,
+      optimizationProfile: optimization.profile,
       events: result.map((r) => ({
         ...r,
         startAt: r.startAt.toISOString(),
@@ -1652,7 +2090,9 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
         titleTemplate: z.string().trim().min(1).max(200).optional(),
         spacingHours: z.number().min(0).max(8760).optional().default(0),
         scheduleMode: z.enum(["compact", "sequential", "fixedCadence"]).optional().default("compact"),
-        cadenceHours: z.number().positive().max(8760).optional()
+        cadenceHours: z.number().positive().max(8760).optional(),
+        stationCode: zOptionalStation,
+        aircraftId: zOptionalAircraftId
       })
       .refine((v) => Number.isFinite(v.startFrom.getTime()), { message: UserMsg.INVALID_DATE })
       .refine((v) => Number.isFinite(v.endTo.getTime()), { message: UserMsg.INVALID_DATE })
@@ -1674,7 +2114,9 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
         towBeforeMinutes: z.number().int().min(0).max(24 * 60).optional().default(0),
         towAfterMinutes: z.number().int().min(0).max(24 * 60).optional().default(0),
         towBlocksStand: z.boolean().optional().default(false),
+        fillBudgetFromSlot: z.boolean().optional().default(false),
         solverMode: z.enum(["ortools", "hybrid", "heuristic"]).optional().default("ortools"),
+        optimizationProfileId: zUuid.nullable().optional(),
         dryRun: z.boolean().optional()
       })
       .refine((v) => Boolean(v.budgetStartAt) === Boolean(v.budgetEndAt), { message: UserMsg.BUDGET_BOTH_DATES })
@@ -1688,7 +2130,14 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
       .parse(req.body);
 
     const dryRun = Boolean(body.dryRun);
+    const optimization = await loadMassOptimization(app.prisma, body.optimizationProfileId ?? null);
+    if (optimization.missing) throw app.httpErrors.badRequest("Профиль оптимизации не найден");
     const workshopFieldsByRow = await resolveMassWorkshopFieldsMany(app.prisma, app, body.items);
+    const aircraftByRow = await resolveMassAircraftMany(
+      app.prisma,
+      (message) => app.httpErrors.badRequest(message),
+      body.items
+    );
     const towBeforeMs = body.towBeforeMinutes * 60 * 1000;
     const towAfterMs = body.towAfterMinutes * 60 * 1000;
     const blockBefore = body.towBlocksStand ? towBeforeMs : 0;
@@ -1701,7 +2150,7 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
     const eventTypeIds = Array.from(new Set(body.items.map((item) => item.eventTypeId)));
     const { hangarsOrdered, preferredHangarIds, strictHangarSearch, layoutHangarIds } = await loadMassHangars(app.prisma, body);
 
-    const [eventTypes, aircraftTypes, allWideAircraftTypes, layoutsWithStands, reservations, priorityRules, bodyTypeScoreRules] = await Promise.all([
+    const [eventTypes, aircraftTypes, allWideAircraftTypes, layoutsWithStands, reservations, priorityRules, statusCatalog] = await Promise.all([
       app.prisma.eventType.findMany({ where: { id: { in: eventTypeIds } } }),
       app.prisma.aircraftType.findMany({ where: { id: { in: aircraftTypeIds } } }),
       app.prisma.aircraftType.findMany({ where: { bodyType: "WIDE_BODY" }, select: { id: true } }),
@@ -1725,13 +2174,14 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
       app.prisma.standReservation.findMany({
         where: {
           ...sandboxFilter(req),
-          startAt: { lt: maxEnd },
-          endAt: { gt: minStart },
+          startAt: { lt: new Date(maxEnd.getTime() + ADJUST_LOOKAROUND_MS) },
+          endAt: { gt: new Date(minStart.getTime() - ADJUST_LOOKAROUND_MS) },
           event: { status: { notIn: [EventStatus.CANCELLED, EventStatus.DELETED] } }
         },
         select: {
           id: true,
           eventId: true,
+          placementId: true,
           standId: true,
           layoutId: true,
           startAt: true,
@@ -1741,8 +2191,13 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
           event: {
             select: {
               title: true,
+              status: true,
+              startAt: true,
+              endAt: true,
+              hangarId: true,
               virtualAircraft: true,
               aircraft: { select: { tailNumber: true, typeId: true } },
+              primaryExtension: { select: { stationCode: true } },
               towSegments: { select: { startAt: true, endAt: true } }
             }
           }
@@ -1755,16 +2210,10 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
           aircraftTypes: { select: { aircraftTypeId: true } }
         }
       }),
-      app.prisma.optimizationScoreRule.findMany({
-        where: {
-          isActive: true,
-          code: { in: ["wide_body_placement_priority", "narrow_body_placement_priority"] },
-          profile: { isDefault: true, isActive: true }
-        },
-        select: { code: true, value: true }
-      })
+      app.prisma.eventStatusCatalog.findMany({ select: { code: true, sortOrder: true } })
     ]);
-    const bodyTypeScoreByCode = new Map(bodyTypeScoreRules.map((rule) => [rule.code, rule.value]));
+    const bodyTypeScoreByCode = optimization.bodyTypeScoreByCode;
+    const statusOrder = new Map(statusCatalog.map((row) => [row.code, row.sortOrder]));
     const wideBodyPlacementScore = bodyTypeScoreByCode.get("wide_body_placement_priority") ?? BODY_TYPE_SCORE_FALLBACK.WIDE_BODY;
 
     const eventTypeById = new Map(eventTypes.map((eventType) => [eventType.id, eventType]));
@@ -1870,8 +2319,14 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
       const spacingMs = item.spacingHours * 60 * 60 * 1000;
       const cadenceMs = item.cadenceHours ? item.cadenceHours * 60 * 60 * 1000 : null;
       const titleBase = item.titleTemplate ?? eventType.name;
+      const stationHangarIds = hangarIdsForStation(hangarsOrdered, item.stationCode);
+      const placementBlockReason =
+        stationHangarIds != null && stationHangarIds.size === 0 && item.stationCode
+          ? massStationHangarMissMessage(item.stationCode)
+          : null;
       const compatibleEntries = allStands
         .filter((entry) => {
+          if (stationHangarIds && !stationHangarIds.has(entry.hangarId)) return false;
           const allowed = standMeta.get(entry.standId)?.aircraftTypeIds ?? [];
           return allowed.length === 0 || allowed.includes(item.aircraftTypeId);
         })
@@ -1916,7 +2371,7 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
           aircraftTypeId: item.aircraftTypeId,
           eventTypeId: item.eventTypeId,
           title: titleBase.includes("%") ? titleBase.replace("%", String(i + 1)) : `${titleBase} #${i + 1}`,
-          label: VIRTUAL_AIRCRAFT_LABEL,
+          label: aircraftByRow[itemIndex]?.tailNumber ?? VIRTUAL_AIRCRAFT_LABEL,
           startFromMs: item.startFrom.getTime(),
           endToMs: item.endTo.getTime(),
           tatMs,
@@ -1926,6 +2381,7 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
           nominalStartAt,
           bodyType: aircraftType.bodyType,
           compatibleEntries,
+          placementBlockReason,
           candidateCount: compatibleEntries.length,
           maxPriorityScore: Number.isFinite(maxPriorityScore) ? maxPriorityScore : 0,
           windowSlackMs: item.endTo.getTime() - nominalStartAt
@@ -2125,11 +2581,12 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
           const scoreSummary = unplacedScoreSummary(job, { busyByStand: localBusyWork, layoutLocksByHangar: localLayoutLocksWork, blockBefore, blockAfter });
         const draftStartAt = batchJobDraftStartMs(job, intendedStart);
         const warnings = [
-          body.placementMode === "draftOnConflict"
-            ? "Целевой слот занят, событие будет создано черновиком"
-            : strictHangarSearch
-              ? "Не найден свободный слот в выбранных ангарах"
-              : "Не найден свободный слот в выбранном периоде"
+          job.placementBlockReason ??
+            (body.placementMode === "draftOnConflict"
+              ? "Целевой слот занят, событие будет создано черновиком"
+              : strictHangarSearch
+                ? "Не найден свободный слот в выбранных ангарах"
+                : "Не найден свободный слот в выбранном периоде")
         ];
         if (draftStartAt !== intendedStart) warnings.push("Время черновика назначено внутри выбранного периода");
           unplaced.push({
@@ -2233,6 +2690,7 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
         localLayoutLocksWork.set(entry.hangarId, arr);
       };
       const markUnplaced = (job: BatchPlanningJob, warning: string) => {
+        const text = job.placementBlockReason ?? warning;
         const scoreSummary = unplacedScoreSummary(job, { busyByStand: localBusyWork, layoutLocksByHangar: localLayoutLocksWork, blockBefore, blockAfter });
         const intendedStartAt = batchJobIntendedStartMs(job);
         const draftStartAt = batchJobDraftStartMs(job, intendedStartAt);
@@ -2246,7 +2704,7 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
           title: job.title,
           label: job.label,
           intendedStartAt: draftStartAt,
-          warnings: draftStartAt === intendedStartAt ? [warning] : [warning, "Время черновика назначено внутри выбранного периода"],
+          warnings: draftStartAt === intendedStartAt ? [text] : [text, "Время черновика назначено внутри выбранного периода"],
           ...scoreSummary
         });
       };
@@ -2273,7 +2731,11 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
           addLocalLayoutLock(picked.entry, picked.slot, endAt);
           return;
         }
-        markUnplaced(job, strictHangarSearch ? "Не найден свободный слот в выбранных ангарах" : "Не найден свободный слот в выбранном периоде");
+        markUnplaced(
+          job,
+          job.placementBlockReason ??
+            (strictHangarSearch ? "Не найден свободный слот в выбранных ангарах" : "Не найден свободный слот в выбранном периоде")
+        );
       };
 
       type SchedulingAssignment = {
@@ -2727,22 +3189,90 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
       }
     }
 
-    const placementsPreview = solverResult.placements;
-    const unplacedPreview = solverResult.unplaced;
+    let placementsPreview = solverResult.placements.slice();
+    let unplacedPreview = solverResult.unplaced.slice();
+    const batchStandCatalog = standCatalogFromLayouts(layoutsWithStands);
+    const batchPlaceNames = {
+      hangar: new Map(hangarsOrdered.map((hangar) => [hangar.id, hangar.name])),
+      layout: new Map(batchStandCatalog.map((stand) => [stand.layoutId, stand.layoutName])),
+      stand: new Map(batchStandCatalog.map((stand) => [stand.standId, stand.standCode]))
+    };
+    const jobByIndex = new Map(jobs.map((job) => [job.flatIndex, job]));
+    const batchAdjustJobs: AdjustJob[] = unplacedPreview.flatMap((item) => {
+      const job = jobByIndex.get(item.index);
+      if (!job || job.compatibleEntries.length === 0) return [];
+      return [{
+        id: String(item.index),
+        index: item.index,
+        earliestMs: job.scheduleMode === "compact" ? job.startFromMs : item.intendedStartAt,
+        latestStartMs: job.endToMs,
+        fixedStart: job.scheduleMode === "fixedCadence",
+        tatMs: job.tatMs,
+        towBeforeMs,
+        towAfterMs,
+        stands: job.compatibleEntries.map((entry) => ({ hangarId: entry.hangarId, layoutId: entry.layoutId, standId: entry.standId }))
+      }];
+    });
+    const batchAdjust =
+      body.placementMode === "draftOnConflict"
+        ? { adjustments: [] as ExistingAdjustment[], placed: [] }
+        : relocateExistingEvents({
+            policy: optimization.policy,
+            reservations: reservations.map((row) =>
+              toAdjustReservation(row, batchStandCatalog, hangarsOrdered, statusOrder, body.towBlocksStand)
+            ),
+            fixed: fixedFromPlacements(placementsPreview, body.towBlocksStand),
+            jobs: batchAdjustJobs
+          });
+    const batchPlacedIds = new Set(batchAdjust.placed.map((item) => item.jobId));
+    for (const placed of batchAdjust.placed) {
+      const job = jobByIndex.get(Number(placed.jobId));
+      if (!job) continue;
+      const placement = buildBatchPlacement(
+        job,
+        {
+          hangarId: placed.hangarId,
+          layoutId: placed.layoutId,
+          standId: placed.standId,
+          priorityScore: 0,
+          scoreDetails: placed.viaAdjustment ? ["Корректировка существующих событий"] : [],
+          priorityRuleIds: []
+        },
+        placed.startMs,
+        towBeforeMs,
+        towAfterMs,
+        preferredHangarIds
+      );
+      if (placed.viaAdjustment) placement.warnings.push("Размещено после корректировки уже стоящих событий");
+      placementsPreview.push(placement);
+    }
+    unplacedPreview = unplacedPreview.filter((item) => !batchPlacedIds.has(String(item.index)));
+    const adjustmentDtos = serializeAdjustments(batchAdjust.adjustments, batchPlaceNames);
 
-    const serializePlacement = (p: typeof placementsPreview[number]) => ({
+    const serializePlacement = (p: typeof placementsPreview[number]) => {
+      const startAt = new Date(p.startAt);
+      const endAt = new Date(p.endAt);
+      const budget = massBudgetWindow({
+        fillBudgetFromSlot: body.fillBudgetFromSlot,
+        startAt,
+        endAt,
+        budgetStartAt: body.budgetStartAt,
+        budgetEndAt: body.budgetEndAt
+      });
+      return {
       ...p,
-      startAt: new Date(p.startAt).toISOString(),
-      endAt: new Date(p.endAt).toISOString(),
-      budgetStartAt: body.budgetStartAt?.toISOString() ?? null,
-      budgetEndAt: body.budgetEndAt?.toISOString() ?? null,
+      startAt: startAt.toISOString(),
+      endAt: endAt.toISOString(),
+      budgetStartAt: budget.budgetStartAt?.toISOString() ?? null,
+      budgetEndAt: budget.budgetEndAt?.toISOString() ?? null,
       actualStartAt: body.actualStartAt?.toISOString() ?? null,
       actualEndAt: body.actualEndAt?.toISOString() ?? null,
       towBeforeStartAt: p.towBeforeStartAt ? new Date(p.towBeforeStartAt).toISOString() : undefined,
       towBeforeEndAt: p.towBeforeEndAt ? new Date(p.towBeforeEndAt).toISOString() : undefined,
       towAfterStartAt: p.towAfterStartAt ? new Date(p.towAfterStartAt).toISOString() : undefined,
       towAfterEndAt: p.towAfterEndAt ? new Date(p.towAfterEndAt).toISOString() : undefined
-    });
+      };
+    };
 
     if (dryRun) {
       return {
@@ -2760,8 +3290,11 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
           createdTowsAfter: placementsPreview.filter((p) => p.towAfterStartAt != null).length,
           solver: solverResult.solver,
           solverFallbackReason: solverResult.fallbackReason ?? null,
-          draftOnConflict: body.placementMode === "draftOnConflict"
+          draftOnConflict: body.placementMode === "draftOnConflict",
+          adjusted: adjustmentDtos.length
         },
+        adjustments: adjustmentDtos,
+        optimizationProfile: optimization.profile,
         solverDiagnostics: solverResult.diagnostics ?? null
       };
     }
@@ -2769,12 +3302,15 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
     const sbId = sandboxIdFor(req);
     const result = await app.prisma.$transaction(
       async (tx: Prisma.TransactionClient) => {
+        await persistExistingAdjustments(tx, batchAdjust.adjustments, sbId);
         const created: Array<{
           eventId: string;
           label: string;
           title: string;
           startAt: Date;
           endAt: Date;
+          budgetStartAt: Date | null;
+          budgetEndAt: Date | null;
           hangarId: string | null;
           layoutId: string | null;
           standId: string | null;
@@ -2784,12 +3320,22 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
       const placementRows: Prisma.EventPlacementCreateManyInput[] = [];
       const reservationRows: Prisma.StandReservationCreateManyInput[] = [];
       const towRows: Prisma.EventTowCreateManyInput[] = [];
+      const extensionRows: Prisma.EventPrimaryExtensionCreateManyInput[] = [];
 
       for (const p of placementsPreview) {
         const eventId = randomUUID();
         const placementId = randomUUID();
         const startAt = new Date(p.startAt);
         const endAt = new Date(p.endAt);
+        const budget = massBudgetWindow({
+          fillBudgetFromSlot: body.fillBudgetFromSlot,
+          startAt,
+          endAt,
+          budgetStartAt: body.budgetStartAt,
+          budgetEndAt: body.budgetEndAt
+        });
+        const aircraft = aircraftByRow[p.rowIndex] ?? null;
+        const stationCode = body.items[p.rowIndex]?.stationCode ?? null;
         const location = resolveStandLocation({
           hangarId: p.hangarId,
           layoutId: p.layoutId,
@@ -2799,30 +3345,35 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
           id: eventId,
           level: PlanningLevel.OPERATIONAL,
           status: EventStatus.PENDING_EXECUTOR_APPROVAL,
-          planningKind: body.budgetStartAt && body.budgetEndAt ? "PLANNED" : "UNPLANNED",
+          planningKind: budget.planningKind,
           title: p.title,
           sandboxId: sbId,
           eventTypeId: p.eventTypeId,
           startAt,
           endAt,
-          budgetStartAt: body.budgetStartAt ?? null,
-          budgetEndAt: body.budgetEndAt ?? null,
+          budgetStartAt: budget.budgetStartAt,
+          budgetEndAt: budget.budgetEndAt,
           actualStartAt: body.actualStartAt ?? null,
           actualEndAt: body.actualEndAt ?? null,
           hangarId: location.hangarId,
           layoutId: location.layoutId,
           workshopId: workshopFieldsByRow[p.rowIndex]?.workshopId ?? null,
           lineBase: workshopFieldsByRow[p.rowIndex]?.lineBase ?? null,
-          virtualAircraft: { operatorId: p.operatorId, aircraftTypeId: p.aircraftTypeId, label: p.label } as Prisma.InputJsonValue
+          ...massAircraftWrite(aircraft, {
+            operatorId: p.operatorId,
+            aircraftTypeId: p.aircraftTypeId,
+            label: VIRTUAL_AIRCRAFT_LABEL
+          } as Prisma.InputJsonValue)
         });
+        if (stationCode) extensionRows.push({ eventId, sandboxId: sbId, stationCode });
         placementRows.push({
           id: placementId,
           eventId,
           sandboxId: sbId,
           startAt,
           endAt,
-          budgetStartAt: body.budgetStartAt ?? null,
-          budgetEndAt: body.budgetEndAt ?? null,
+          budgetStartAt: budget.budgetStartAt,
+          budgetEndAt: budget.budgetEndAt,
           actualStartAt: body.actualStartAt ?? null,
           actualEndAt: body.actualEndAt ?? null,
           hangarId: location.hangarId,
@@ -2853,6 +3404,8 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
           title: p.title,
           startAt,
           endAt,
+          budgetStartAt: budget.budgetStartAt,
+          budgetEndAt: budget.budgetEndAt,
           hangarId: location.hangarId,
           layoutId: location.layoutId,
           standId: location.standId,
@@ -2866,30 +3419,57 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
         const tatMs = item.tatHours * 60 * 60 * 1000;
         const startAt = new Date(u.intendedStartAt);
         const endAt = new Date(u.intendedStartAt + tatMs);
+        const budget = massBudgetWindow({
+          fillBudgetFromSlot: body.fillBudgetFromSlot,
+          startAt,
+          endAt,
+          budgetStartAt: body.budgetStartAt,
+          budgetEndAt: body.budgetEndAt
+        });
+        const aircraft = aircraftByRow[u.rowIndex] ?? null;
+        const stationCode = item.stationCode ?? null;
         eventRows.push({
           id: eventId,
           level: PlanningLevel.OPERATIONAL,
           status: EventStatus.PENDING_EXECUTOR_APPROVAL,
-          planningKind: body.budgetStartAt && body.budgetEndAt ? "PLANNED" : "UNPLANNED",
+          planningKind: budget.planningKind,
           title: u.title,
           sandboxId: sbId,
           eventTypeId: u.eventTypeId,
           startAt,
           endAt,
-          budgetStartAt: body.budgetStartAt ?? null,
-          budgetEndAt: body.budgetEndAt ?? null,
+          budgetStartAt: budget.budgetStartAt,
+          budgetEndAt: budget.budgetEndAt,
           actualStartAt: body.actualStartAt ?? null,
           actualEndAt: body.actualEndAt ?? null,
           hangarId: null,
           layoutId: null,
           workshopId: workshopFieldsByRow[u.rowIndex]?.workshopId ?? null,
           lineBase: workshopFieldsByRow[u.rowIndex]?.lineBase ?? null,
-          virtualAircraft: { operatorId: u.operatorId, aircraftTypeId: u.aircraftTypeId, label: u.label } as Prisma.InputJsonValue
+          ...massAircraftWrite(aircraft, {
+            operatorId: u.operatorId,
+            aircraftTypeId: u.aircraftTypeId,
+            label: VIRTUAL_AIRCRAFT_LABEL
+          } as Prisma.InputJsonValue)
         });
-        created.push({ eventId, label: u.label, title: u.title, startAt, endAt, hangarId: null, layoutId: null, standId: null, status: EventStatus.PENDING_EXECUTOR_APPROVAL });
+        if (stationCode) extensionRows.push({ eventId, sandboxId: sbId, stationCode });
+        created.push({
+          eventId,
+          label: u.label,
+          title: u.title,
+          startAt,
+          endAt,
+          budgetStartAt: budget.budgetStartAt,
+          budgetEndAt: budget.budgetEndAt,
+          hangarId: null,
+          layoutId: null,
+          standId: null,
+          status: EventStatus.PENDING_EXECUTOR_APPROVAL
+        });
       }
 
       if (eventRows.length > 0) await tx.maintenanceEvent.createMany({ data: eventRows });
+      if (extensionRows.length > 0) await tx.eventPrimaryExtension.createMany({ data: extensionRows });
       if (placementRows.length > 0) await tx.eventPlacement.createMany({ data: placementRows });
       if (reservationRows.length > 0) {
         await lockOccupancy(
@@ -2915,7 +3495,16 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
       unplaced: result.filter((r) => r.standId == null && r.hangarId == null).length,
       solver: solverResult.solver,
       solverFallbackReason: solverResult.fallbackReason ?? null,
-      events: result.map((r) => ({ ...r, startAt: r.startAt.toISOString(), endAt: r.endAt.toISOString() }))
+      adjusted: adjustmentDtos.length,
+      adjustments: adjustmentDtos,
+      optimizationProfile: optimization.profile,
+      events: result.map((r) => ({
+        ...r,
+        startAt: r.startAt.toISOString(),
+        endAt: r.endAt.toISOString(),
+        budgetStartAt: r.budgetStartAt?.toISOString() ?? null,
+        budgetEndAt: r.budgetEndAt?.toISOString() ?? null
+      }))
     };
   });
 };

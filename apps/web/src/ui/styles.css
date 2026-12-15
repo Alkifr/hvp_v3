@@ -2757,6 +2757,8 @@ a {
     minmax(110px, 1.1fr)
     minmax(110px, 1fr)
     72px
+    88px
+    minmax(120px, 1fr)
     64px
     58px
     124px
@@ -2769,7 +2771,7 @@ a {
   gap: 8px;
   align-items: start;
   padding: 8px 10px;
-  min-width: 1560px;
+  min-width: 1780px;
 }
 
 .massBatchHead {

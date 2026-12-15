@@ -6,6 +6,7 @@ export type MassBatchUnresolved = {
   operator?: string;
   aircraftType?: string;
   eventType?: string;
+  tail?: string;
 };
 
 export type MassBatchGapRow = {
@@ -24,6 +25,8 @@ export type MassPlanBatchRow = MassBatchGapRow & {
   tatHours: number;
   workshopId: string;
   lineBase: LineBase | "";
+  station: string;
+  aircraftId: string;
   count: number;
   titleTemplate: string;
   spacingHours: number;
@@ -103,7 +106,8 @@ const MISSING_LABEL: Record<"operator" | "aircraft" | "event" | "start" | "end" 
 const UNRESOLVED_LABEL: Record<keyof MassBatchUnresolved, string> = {
   operator: "оператор",
   aircraftType: "тип ВС",
-  eventType: "вид события"
+  eventType: "вид события",
+  tail: "борт"
 };
 
 export function massPlanBlockMessage(
