@@ -1,5 +1,6 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 
+import { filterStandCatalog, standCatalogStand } from "../../lib/standCatalogFilter";
 import { DraftNumberInput } from "../components/DraftNumberInput";
 import { MultiSelectDropdown } from "../components/MultiSelectDropdown";
 import { SwitchToggle } from "../components/SwitchToggle";
@@ -28,7 +29,10 @@ export type StandRow = {
     name?: string | null;
     hangar?: { id?: string | null; name?: string | null } | null;
   } | null;
-  allowedAircraftTypes?: Array<{ aircraftType?: { name?: string | null; icaoType?: string | null } | null } | null>;
+  allowedAircraftTypes?: Array<{
+    aircraftTypeId?: string | null;
+    aircraftType?: { id?: string | null; name?: string | null; icaoType?: string | null } | null;
+  } | null>;
 };
 
 function standTypeLabel(row: StandRow) {
@@ -103,8 +107,7 @@ export function LayoutsLibrary(props: {
                 className={`refPickRow${props.hangarId === hangar.id ? " refPickRowActive" : ""}`}
                 onClick={() => props.onSelectHangar(hangar.id)}
               >
-                <span>{hangar.name || "—"}</span>
-                <span className="muted">{hangar.code && hangar.code !== hangar.name ? hangar.code : ""}</span>
+                <span style={{ gridColumn: "1 / -1" }}>{hangar.name || "—"}</span>
               </button>
             ))}
           </div>
@@ -190,10 +193,12 @@ export function LayoutsTable(props: { rows: LayoutRow[]; editingId: string; onOp
 
 export function StandsLibrary(props: {
   hangars: Array<{ id: string; code?: string | null; name?: string | null }>;
-  layouts: Array<{ id: string; code?: string | null; name?: string | null; hangar?: { name?: string | null } | null }>;
+  layouts: Array<{ id: string; code?: string | null; name?: string | null; hangar?: { id?: string | null; name?: string | null } | null }>;
   rows: StandRow[];
   hangarId: string;
   layoutId: string;
+  aircraftTypeId: string;
+  search: string;
   selectedId: string;
   canAdd: boolean;
   detail: ReactNode;
@@ -208,22 +213,54 @@ export function StandsLibrary(props: {
   const hangarText = hangarQuery.trim().toLowerCase();
   const layoutText = layoutQuery.trim().toLowerCase();
   const standText = standQuery.trim().toLowerCase();
+  const headerSearch = props.search.trim().toLowerCase();
+  const scope = useMemo(
+    () =>
+      filterStandCatalog({
+        stands: props.rows.map((row) => standCatalogStand(row)),
+        aircraftTypeId: props.aircraftTypeId,
+        hangarId: props.hangarId,
+        layoutId: props.layoutId
+      }),
+    [props.aircraftTypeId, props.hangarId, props.layoutId, props.rows]
+  );
   const hangars = props.hangars.filter((hangar) => {
+    if (scope.restrictHangars && !scope.hangarIds.has(hangar.id)) return false;
     if (!hangarText) return true;
     return `${hangar.name ?? ""} ${hangar.code ?? ""}`.toLowerCase().includes(hangarText);
   });
   const layouts = props.layouts.filter((layout) => {
+    if (props.hangarId && layout.hangar?.id && layout.hangar.id !== props.hangarId) return false;
+    if (props.aircraftTypeId && !scope.layoutIds.has(layout.id)) return false;
     if (!layoutText) return true;
     return `${layout.name ?? ""} ${layout.code ?? ""} ${layout.hangar?.name ?? ""}`.toLowerCase().includes(layoutText);
   });
-  const rows = props.rows.filter((row) => !standText || standSearchText(row).includes(standText));
-  const emptyStands = standText
+  const rows = props.rows.filter((row) => {
+    if (!scope.standIds.has(row.id)) return false;
+    const text = standSearchText(row);
+    if (standText && !text.includes(standText)) return false;
+    if (headerSearch && !text.includes(headerSearch)) return false;
+    return true;
+  });
+  const emptyStands = standText || headerSearch
     ? "Ничего не найдено."
-    : props.layoutId
-      ? "Нет мест для выбранного варианта."
-      : props.hangarId
-        ? "Нет мест для выбранного ангара."
-        : "Нет мест.";
+    : props.aircraftTypeId
+      ? "Нет мест для этого типа ВС."
+      : props.layoutId
+        ? "Нет мест для выбранного варианта."
+        : props.hangarId
+          ? "Нет мест для выбранного ангара."
+          : "Нет мест.";
+  const emptyLayouts = layoutText
+    ? "Ничего не найдено."
+    : props.aircraftTypeId
+      ? "Нет вариантов для этого типа ВС."
+      : "Нет вариантов.";
+  const emptyHangars = hangarText
+    ? "Ничего не найдено."
+    : props.aircraftTypeId
+      ? "Нет ангаров для этого типа ВС."
+      : "";
 
   return (
     <div className="refAircraftAdmin">
@@ -239,8 +276,9 @@ export function StandsLibrary(props: {
           <div className="refPickScroll refPickScrollShort">
             <button type="button" className={`refPickRow${props.hangarId ? "" : " refPickRowActive"}`} onClick={() => props.onSelectHangar("")}>
               <span>Все ангары</span>
-              <span className="muted">без фильтра</span>
+              <span className="muted">{props.aircraftTypeId ? "по типу ВС" : "без фильтра"}</span>
             </button>
+            {hangars.length === 0 ? <div className="refPickEmpty muted">{emptyHangars}</div> : null}
             {hangars.map((hangar) => (
               <button
                 key={hangar.id}
@@ -248,8 +286,7 @@ export function StandsLibrary(props: {
                 className={`refPickRow${props.hangarId === hangar.id ? " refPickRowActive" : ""}`}
                 onClick={() => props.onSelectHangar(hangar.id)}
               >
-                <span>{hangar.name || "—"}</span>
-                <span className="muted">{hangar.code && hangar.code !== hangar.name ? hangar.code : ""}</span>
+                <span style={{ gridColumn: "1 / -1" }}>{hangar.name || "—"}</span>
               </button>
             ))}
           </div>
@@ -265,10 +302,10 @@ export function StandsLibrary(props: {
           <div className="refPickScroll refPickScrollShort">
             <button type="button" className={`refPickRow${props.layoutId ? "" : " refPickRowActive"}`} onClick={() => props.onSelectLayout("")}>
               <span>Все варианты</span>
-              <span className="muted">без фильтра</span>
+              <span className="muted">{props.aircraftTypeId ? "по типу ВС" : "без фильтра"}</span>
             </button>
             {layouts.length === 0 ? (
-              <div className="refPickEmpty muted">{layoutText ? "Ничего не найдено." : "Нет вариантов."}</div>
+              <div className="refPickEmpty muted">{emptyLayouts}</div>
             ) : (
               layouts.map((layout) => (
                 <button

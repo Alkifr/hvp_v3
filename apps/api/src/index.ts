@@ -1,3 +1,4 @@
+import "./lib/threadpoolBoot.js";
 import dotenv from "dotenv";
 import path from "node:path";
 

@@ -7,8 +7,17 @@ import { zDateTime, zUuid } from "../lib/zod.js";
 import { isSystemAdmin, assertPermission, requirePermission } from "../lib/rbac.js";
 import { UserMsg } from "../lib/userErrors.js";
 import { EventStatus } from "../lib/eventStatusCatalog.js";
+import { visibleSandboxEventCount } from "../lib/sandboxEventCount.js";
 import { noteBulk } from "../lib/liveBus.js";
 import { copyPlanToSandbox, eventFingerprint, resolveOriginEventId } from "../lib/sandboxCopy.js";
+import {
+  createManyInChunks,
+  eventIsInactive,
+  findPromoteConflicts,
+  indexOccupancyReservations,
+  indexPromoteReservations,
+  promoteReservationBlockMessage
+} from "../lib/sandboxPromote.js";
 import { logUserActivity } from "../lib/userActivity.js";
 
 function getActor(req: any) {
@@ -95,7 +104,7 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
         members: {
           include: { user: { select: { id: true, email: true, displayName: true } } }
         },
-        _count: { select: { events: true } }
+        _count: { select: { events: visibleSandboxEventCount } }
       },
       orderBy: [{ updatedAt: "desc" }]
     });
@@ -254,7 +263,7 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
       }
       const sb = await app.prisma.sandbox.findUnique({
         where: { id },
-        select: { id: true, name: true, _count: { select: { events: true } } }
+        select: { id: true, name: true, _count: { select: { events: visibleSandboxEventCount } } }
       });
       sourcesMeta.push({ id, name: sb?.name ?? id, role, eventCount: sb?._count.events ?? 0 });
     }
@@ -281,7 +290,7 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
     const candidates: Cand[] = [];
     for (const meta of sourcesMeta) {
       const events = await app.prisma.maintenanceEvent.findMany({
-        where: { sandboxId: meta.id, ...rangeWhere },
+        where: { sandboxId: meta.id, status: { not: EventStatus.DELETED }, ...rangeWhere },
         include: {
           aircraft: { select: { tailNumber: true } },
           eventType: { select: { name: true } },
@@ -672,40 +681,40 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
       }>;
     };
 
+    const prodReservations = prodEvents.flatMap((pe) => {
+      const aircraftLabel =
+        pe.aircraft?.tailNumber ?? ((pe.virtualAircraft as any)?.label as string | undefined) ?? "—";
+      return pe.reservations.map((pr) => ({
+        eventId: pe.id,
+        standId: pr.standId,
+        layoutId: pr.layoutId,
+        hangarId: pr.layout?.hangarId ?? null,
+        startAt: pr.startAt,
+        endAt: pr.endAt,
+        title: pe.title,
+        aircraftLabel,
+        standCode: pr.stand?.code ?? null
+      }));
+    });
+
+    const prodIndex = indexPromoteReservations(prodReservations);
     const items: DiffItem[] = [];
     for (const se of sandboxEvents) {
       const label =
         se.aircraft?.tailNumber ?? ((se.virtualAircraft as any)?.label as string | undefined) ?? "—";
       const seReservation = se.reservations[0] ?? null;
       const standCode = seReservation?.stand?.code ?? null;
-      const conflicts = prodEvents
-        .filter((pe) =>
-          se.reservations.some((sr) =>
-            pe.reservations.some((pr) => {
-              const sameTime = sr.startAt < pr.endAt && sr.endAt > pr.startAt;
-              if (!sameTime) return false;
-              if (sr.standId === pr.standId) return true;
-              return Boolean(
-                sr.layout?.hangarId &&
-                  pr.layout?.hangarId &&
-                  sr.layout.hangarId === pr.layout.hangarId &&
-                  sr.layoutId !== pr.layoutId
-              );
-            })
-          )
-        )
-        .map((pe) => ({
-          ...(() => {
-            const peReservation = pe.reservations[0] ?? null;
-            return { standCode: peReservation?.stand?.code ?? null };
-          })(),
-          prodEventId: pe.id,
-          title: pe.title,
-          aircraftLabel:
-            pe.aircraft?.tailNumber ?? ((pe.virtualAircraft as any)?.label as string | undefined) ?? "—",
-          startAt: pe.startAt.toISOString(),
-          endAt: pe.endAt.toISOString()
-        }));
+      const conflicts = findPromoteConflicts(
+        se.reservations.map((sr) => ({
+          eventId: se.id,
+          standId: sr.standId,
+          layoutId: sr.layoutId,
+          hangarId: sr.layout?.hangarId ?? null,
+          startAt: sr.startAt,
+          endAt: sr.endAt
+        })),
+        prodIndex
+      );
 
       items.push({
         sandboxEventId: se.id,
@@ -760,7 +769,7 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
             })
           )
           .min(1)
-          .max(5000),
+          .max(20000),
         deleteProdInRange: z.boolean().default(false)
       })
       .refine((v) => v.to > v.from, { message: UserMsg.END_AFTER_START })
@@ -810,8 +819,9 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
         const eventIdMap = new Map<string, string>();
         for (const src of sourceEvents) eventIdMap.set(src.id, randomUUID());
 
-        await tx.maintenanceEvent.createMany({
-          data: sourceEvents.map((src) => ({
+        await createManyInChunks(
+          (chunk) => tx.maintenanceEvent.createMany({ data: chunk }),
+          sourceEvents.map((src) => ({
             id: eventIdMap.get(src.id)!,
             sandboxId: null,
             level: src.level,
@@ -837,10 +847,11 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
             sourceEventId: src.id,
             sourceSandboxId: sandboxId
           }))
-        });
+        );
 
-        await tx.maintenanceEventAudit.createMany({
-          data: sourceEvents.map((src) => ({
+        await createManyInChunks(
+          (chunk) => tx.maintenanceEventAudit.createMany({ data: chunk }),
+          sourceEvents.map((src) => ({
             eventId: eventIdMap.get(src.id)!,
             sandboxId: null,
             action: EventAuditAction.CREATE,
@@ -854,7 +865,7 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
               }
             } as Prisma.InputJsonValue
           }))
-        });
+        );
 
         const srcIds = Array.from(eventIdMap.keys());
 
@@ -864,8 +875,9 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
         });
         if (sourcePlacements.length > 0) {
           for (const p of sourcePlacements) placementIdMap.set(p.id, randomUUID());
-          await tx.eventPlacement.createMany({
-            data: sourcePlacements.map((p) => ({
+          await createManyInChunks(
+            (chunk) => tx.eventPlacement.createMany({ data: chunk }),
+            sourcePlacements.map((p) => ({
               id: placementIdMap.get(p.id)!,
               eventId: eventIdMap.get(p.eventId)!,
               sandboxId: null,
@@ -881,7 +893,7 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
               standId: p.standId,
               sortOrder: p.sortOrder
             }))
-          });
+          );
         }
 
         const reservations = await tx.standReservation.findMany({
@@ -898,38 +910,115 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
               hangarLockKey(null, reservation.layout.hangarId)
             ])
           );
-          const activeEvent = { status: { notIn: [EventStatus.CANCELLED, EventStatus.DELETED] } };
-          for (const reservation of reservations) {
-            const standHit = await tx.standReservation.findFirst({
-              where: {
-                sandboxId: null,
-                standId: reservation.standId,
-                startAt: { lt: reservation.endAt },
-                endAt: { gt: reservation.startAt },
-                event: activeEvent
-              },
-              select: { id: true }
-            });
-            if (standHit) {
-              const err: any = new Error("Перенос отменён: место уже занято в рабочем контуре");
-              err.statusCode = 409;
-              throw err;
+          const statusByEventId = new Map(sourceEvents.map((event) => [event.id, event.status]));
+          const activeReservations = reservations.filter((reservation) => !eventIsInactive(statusByEventId.get(reservation.eventId)));
+          if (activeReservations.length > 0) {
+            let windowStart = activeReservations[0]!.startAt;
+            let windowEnd = activeReservations[0]!.endAt;
+            const hangarIds = new Set<string>();
+            for (const reservation of activeReservations) {
+              if (reservation.startAt < windowStart) windowStart = reservation.startAt;
+              if (reservation.endAt > windowEnd) windowEnd = reservation.endAt;
+              if (reservation.layout.hangarId) hangarIds.add(reservation.layout.hangarId);
             }
-            const layoutHit = await tx.standReservation.findFirst({
-              where: {
-                sandboxId: null,
-                layoutId: { not: reservation.layoutId },
-                startAt: { lt: reservation.endAt },
-                endAt: { gt: reservation.startAt },
-                layout: { hangarId: reservation.layout.hangarId },
-                event: activeEvent
-              },
-              select: { id: true }
-            });
-            if (layoutHit) {
-              const err: any = new Error("Перенос отменён: в ангаре уже используется другая схема");
-              err.statusCode = 409;
-              throw err;
+            const hangarIdList = [...hangarIds];
+            const [prodRows, holdRows, occupancyRows] = await Promise.all([
+              tx.standReservation.findMany({
+                where: {
+                  sandboxId: null,
+                  startAt: { lt: windowEnd },
+                  endAt: { gt: windowStart },
+                  event: { status: { notIn: [EventStatus.CANCELLED, EventStatus.DELETED] } }
+                },
+                select: {
+                  eventId: true,
+                  standId: true,
+                  layoutId: true,
+                  startAt: true,
+                  endAt: true,
+                  layout: { select: { hangarId: true } }
+                }
+              }),
+              hangarIdList.length === 0
+                ? Promise.resolve([])
+                : tx.spaceHold.findMany({
+                    where: {
+                      sandboxId: null,
+                      hangarId: { in: hangarIdList },
+                      startAt: { lt: windowEnd },
+                      endAt: { gt: windowStart }
+                    },
+                    select: {
+                      hangarId: true,
+                      layoutId: true,
+                      standId: true,
+                      title: true,
+                      startAt: true,
+                      endAt: true
+                    }
+                  }),
+              hangarIdList.length === 0
+                ? Promise.resolve([])
+                : tx.eventPlacement.findMany({
+                    where: {
+                      sandboxId: null,
+                      hangarId: { in: hangarIdList },
+                      startAt: { lt: windowEnd },
+                      endAt: { gt: windowStart },
+                      event: {
+                        status: { notIn: [EventStatus.CANCELLED, EventStatus.DELETED] },
+                        eventType: { kind: "OCCUPANCY" }
+                      }
+                    },
+                    select: {
+                      hangarId: true,
+                      layoutId: true,
+                      standId: true,
+                      startAt: true,
+                      endAt: true,
+                      event: { select: { title: true } }
+                    }
+                  })
+            ]);
+            const prodReservations = indexOccupancyReservations(prodRows.map((row) => ({
+              eventId: row.eventId,
+              standId: row.standId,
+              layoutId: row.layoutId,
+              hangarId: row.layout.hangarId,
+              startAt: row.startAt,
+              endAt: row.endAt
+            })));
+            const holds = [
+              ...holdRows,
+              ...occupancyRows
+                .filter((row) => row.hangarId)
+                .map((row) => ({
+                  hangarId: row.hangarId!,
+                  layoutId: row.layoutId,
+                  standId: row.standId,
+                  title: row.event?.title || "Занятость",
+                  startAt: row.startAt,
+                  endAt: row.endAt
+                }))
+            ];
+            for (const reservation of activeReservations) {
+              const message = promoteReservationBlockMessage(
+                {
+                  eventId: reservation.eventId,
+                  standId: reservation.standId,
+                  layoutId: reservation.layoutId,
+                  hangarId: reservation.layout.hangarId,
+                  startAt: reservation.startAt,
+                  endAt: reservation.endAt
+                },
+                prodReservations,
+                holds
+              );
+              if (message) {
+                const err: any = new Error(message);
+                err.statusCode = 409;
+                throw err;
+              }
             }
           }
           const toCreate = reservations.map((r) => ({
@@ -942,8 +1031,12 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
             endAt: r.endAt
           }));
           if (toCreate.length > 0) {
-            const c = await tx.standReservation.createMany({ data: toCreate });
-            createdReservations = c.count;
+            let created = 0;
+            await createManyInChunks(async (chunk) => {
+              const result = await tx.standReservation.createMany({ data: chunk });
+              created += result.count;
+            }, toCreate);
+            createdReservations = created;
           }
         }
 
@@ -952,23 +1045,25 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
         });
         let createdTows = 0;
         if (tows.length > 0) {
-          const c = await tx.eventTow.createMany({
-            data: tows.map((t) => ({
-              eventId: eventIdMap.get(t.eventId)!,
-              sandboxId: null,
-              startAt: t.startAt,
-              endAt: t.endAt,
-              fromStandId: t.fromStandId,
-              toStandId: t.toStandId,
-              fromLabel: t.fromLabel,
-              toLabel: t.toLabel,
-              notes: t.notes,
-              positionComment: t.positionComment,
-              startChangeReason: t.startChangeReason,
-              placementId: t.placementId ? (placementIdMap.get(t.placementId) ?? null) : null
-            }))
-          });
-          createdTows = c.count;
+          let created = 0;
+          await createManyInChunks(async (chunk) => {
+            const result = await tx.eventTow.createMany({ data: chunk });
+            created += result.count;
+          }, tows.map((t) => ({
+            eventId: eventIdMap.get(t.eventId)!,
+            sandboxId: null,
+            startAt: t.startAt,
+            endAt: t.endAt,
+            fromStandId: t.fromStandId,
+            toStandId: t.toStandId,
+            fromLabel: t.fromLabel,
+            toLabel: t.toLabel,
+            notes: t.notes,
+            positionComment: t.positionComment,
+            startChangeReason: t.startChangeReason,
+            placementId: t.placementId ? (placementIdMap.get(t.placementId) ?? null) : null
+          })));
+          createdTows = created;
         }
 
         return {
@@ -978,7 +1073,7 @@ export const sandboxRoutes: FastifyPluginAsync = async (app) => {
           createdTows
         };
       },
-      { timeout: 120_000, maxWait: 15_000 }
+      { timeout: 180_000, maxWait: 15_000 }
     );
 
     if (result.promoted > 0) noteBulk(req, null);

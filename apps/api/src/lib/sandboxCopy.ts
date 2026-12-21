@@ -1,6 +1,8 @@
 import { EventAuditAction, Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 
+import { copySpaceHolds } from "./spaceHold.js";
+
 export type CopyRange = { from?: Date; to?: Date };
 
 export type CopyPlanResult = {
@@ -134,6 +136,14 @@ export async function copyPlanToSandbox(
     auditLines: 0,
     skippedDuplicates: 0
   };
+  if (!eventIds?.length && !skipDuplicates) {
+    await copySpaceHolds(tx, {
+      sourceSandboxId,
+      targetSandboxId,
+      from: range?.from,
+      to: range?.to
+    });
+  }
   if (sourceEvents.length === 0) return counts;
 
   const originSet = occupiedOrigins ?? new Set<string>();

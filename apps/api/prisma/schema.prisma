@@ -523,6 +523,7 @@ model Sandbox {
   reportScalars        EventReportScalar[]
   ptoRollingEntries    EventPtoRollingEntry[]
   aCheckAnalyses       EventACheckAnalysis[]
+  spaceHolds           SpaceHold[]
 
   @@index([ownerId])
   @@index([status])
@@ -683,14 +684,21 @@ model Aircraft {
   @@index([typeId])
 }
 
+enum EventTypeKind {
+  EVENT
+  OCCUPANCY
+}
+
 model EventType {
-  id        String   @id @default(uuid())
-  code      String   @unique
+  id        String        @id @default(uuid())
+  code      String        @unique
   name      String
   color     String? // hex, например #3b82f6
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  /// Событие требует борт. Занятость закрывает ангар или место без борта и типа ВС.
+  kind      EventTypeKind @default(EVENT)
+  isActive  Boolean       @default(true)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
 
   events                 MaintenanceEvent[]
   placementPriorityRules PlacementPriorityRuleEventType[]
@@ -988,7 +996,7 @@ model Hangar {
   name       String
   /// Код станции выполнения ТО (например SVO, REN)
   station    String?
-  /// false = внешний MRO / «сторонний» контур (не физический ангар площадки)
+  /// false = виртуальная площадка (не физический ангар; в расстановке не участвует)
   isPhysical Boolean  @default(true)
   isActive   Boolean  @default(true)
   createdAt  DateTime @default(now())
@@ -999,6 +1007,7 @@ model Hangar {
   placements             EventPlacement[]
   placementPriorityRules PlacementPriorityRule[]
   aircraftWorkshops      AircraftWorkshopHangar[]
+  spaceHolds             SpaceHold[]
 }
 
 model HangarLayout {
@@ -1023,6 +1032,7 @@ model HangarLayout {
   events                 MaintenanceEvent[]
   placements             EventPlacement[]
   placementPriorityRules PlacementPriorityRule[]
+  spaceHolds             SpaceHold[]
 
   @@unique([hangarId, code])
   @@index([hangarId])
@@ -1054,6 +1064,7 @@ model HangarStand {
   placementPriorityRules PlacementPriorityRule[]
   towsFrom               EventTow[]                @relation("EventTowFromStand")
   towsTo                 EventTow[]                @relation("EventTowToStand")
+  spaceHolds             SpaceHold[]
 
   @@unique([layoutId, code])
   @@index([layoutId])
@@ -1863,6 +1874,31 @@ model StandReservation {
   @@index([layoutId])
   @@index([standId, startAt, endAt])
   @@index([sandboxId])
+}
+
+/// Занятие ангара или места без борта и типа ВС: ремонт, резерв площадки и т.п.
+model SpaceHold {
+  id        String   @id @default(uuid())
+  sandboxId String?
+  hangarId  String
+  /// Заполнены вместе со standId. Пустые standId и layoutId — занят весь ангар.
+  layoutId  String?
+  standId   String?
+  startAt   DateTime
+  endAt     DateTime
+  title     String
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  sandbox Sandbox?      @relation(fields: [sandboxId], references: [id], onDelete: Cascade)
+  hangar  Hangar        @relation(fields: [hangarId], references: [id])
+  layout  HangarLayout? @relation(fields: [layoutId], references: [id])
+  stand   HangarStand?  @relation(fields: [standId], references: [id])
+
+  @@index([sandboxId, hangarId, startAt, endAt])
+  @@index([standId, startAt, endAt])
+  @@index([hangarId])
 }
 
 /// Пользовательский отчёт конструктора аналитики (СКД-подобный конфиг в JSON).

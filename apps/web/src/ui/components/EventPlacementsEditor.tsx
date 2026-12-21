@@ -8,10 +8,11 @@ import {
   placementWarnings,
   type PlacementDraft
 } from "../../lib/placementDraft";
+import { hangarAllowsStandPlacement, hangarFilterLabel } from "../../lib/hangarPlacement";
 import { SingleSelectDropdown } from "./SingleSelectDropdown";
 import { SwitchToggle } from "./SwitchToggle";
 
-type HangarOption = { id: string; name: string };
+type HangarOption = { id: string; name: string; isPhysical?: boolean };
 type LayoutOption = { id: string; name: string; isCompatible?: boolean; standsSummary?: string };
 type StandOption = { id: string; code: string; name: string; isCompatible?: boolean };
 
@@ -134,8 +135,11 @@ export function EventPlacementsEditor(props: {
                 </div>
               );
             }
-            const layoutOptions = p.hangarId ? props.layoutsByHangar.get(p.hangarId) ?? [] : [];
-            const standOptions = p.layoutId ? props.standsByLayout.get(p.layoutId) ?? [] : [];
+            const hangarAllowsPlacement = hangarAllowsStandPlacement(
+              props.hangars.find((hangar) => hangar.id === p.hangarId) ?? { isPhysical: true }
+            );
+            const layoutOptions = p.hangarId && hangarAllowsPlacement ? props.layoutsByHangar.get(p.hangarId) ?? [] : [];
+            const standOptions = p.layoutId && hangarAllowsPlacement ? props.standsByLayout.get(p.layoutId) ?? [] : [];
             const extra = extraOpen[p.clientKey] === true;
             return (
               <div className="evStageCard" key={p.clientKey}>
@@ -185,7 +189,7 @@ export function EventPlacementsEditor(props: {
                       searchPlaceholder="Ангар"
                       placeholder="— не задан —"
                       emptyLabel="— не задан —"
-                      options={props.hangars.map((hangar) => ({ id: hangar.id, label: hangar.name }))}
+                      options={props.hangars.map((hangar) => ({ id: hangar.id, label: hangarFilterLabel(hangar) }))}
                       value={p.hangarId}
                       disabled={props.disabled}
                       onChange={(hangarId) => props.onPatch(p.clientKey, { hangarId, layoutId: "", standId: "" })}
@@ -208,7 +212,7 @@ export function EventPlacementsEditor(props: {
                         disabled: layout.isCompatible === false
                       }))}
                       value={p.layoutId}
-                      disabled={props.disabled || !p.hangarId}
+                      disabled={props.disabled || !p.hangarId || !hangarAllowsPlacement}
                       onChange={(layoutId) => props.onPatch(p.clientKey, { layoutId, standId: "" })}
                       width="100%"
                     />
@@ -228,7 +232,7 @@ export function EventPlacementsEditor(props: {
                         disabled: stand.isCompatible === false
                       }))}
                       value={p.standId}
-                      disabled={props.disabled || !p.layoutId}
+                      disabled={props.disabled || !p.layoutId || !hangarAllowsPlacement}
                       onChange={(standId) => props.onPatch(p.clientKey, { standId })}
                       width="100%"
                     />

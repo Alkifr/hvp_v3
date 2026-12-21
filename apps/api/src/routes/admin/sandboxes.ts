@@ -3,6 +3,7 @@ import { UserActivityAction } from "@prisma/client";
 import { z } from "zod";
 
 import { assertPermission, assertSystemAdmin } from "../../lib/rbac.js";
+import { visibleSandboxEventCount } from "../../lib/sandboxEventCount.js";
 import { logUserActivity } from "../../lib/userActivity.js";
 import { zUuid } from "../../lib/zod.js";
 
@@ -30,7 +31,7 @@ function serializeAdminSandbox(s: any) {
 const includeAdmin = {
   owner: { select: { id: true, email: true, displayName: true, isActive: true } },
   members: { select: { userId: true } },
-  _count: { select: { events: true } }
+  _count: { select: { events: visibleSandboxEventCount } }
 } as const;
 
 export const sandboxAdminRoutes: FastifyPluginAsync = async (app) => {

@@ -38,7 +38,7 @@ import {
   type TowDraftRow,
   type TowServerRow
 } from "../../lib/towDraft";
-import { DEADLINE_SLOT_HINT, slotStartAfterDeadline } from "../../lib/deadline";
+import { DEADLINE_SLOT_HINT, isCCheckType, slotStartAfterDeadline } from "../../lib/deadline";
 import { barPlannerWarnings, eventWarningLines, formatEventTooltip, type EventWarning, type LaborPresence } from "../../lib/eventTooltip";
 import { planDndDisplace, planDndLayoutLock, type DndDisplacePlan, type DndStandOccupant } from "../../lib/dndDisplace";
 import {
@@ -49,6 +49,12 @@ import {
   type DndSlotStand
 } from "../../lib/dndSlotHighlight";
 import { buildDndReasonPreview, type DndReasonPreviewInput } from "../../lib/dndReasonPreview";
+import {
+  dndStandIsDropZone,
+  parseDndCatalogMode,
+  standAllowedAircraftTypeIds,
+  type DndCatalogMode
+} from "../../lib/dndCatalogMode";
 import { planEdgeTows, type EdgePlacement } from "../../lib/edgeTowPlan";
 import { parseGanttViewShare, syncGanttViewHash } from "../../lib/viewShareUrl";
 import {
@@ -61,6 +67,11 @@ import {
 import { eventAllowsOverlap, eventHasSlotOverlap } from "../../lib/eventSlotOverlap";
 import { ganttBarNotesText, rowHasGanttBarNotes } from "../../lib/ganttBarNotes";
 import { hasPermission } from "../../lib/permissionCatalog";
+import {
+  hangarAllowsStandPlacement,
+  hangarFilterLabel,
+  VIRTUAL_HANGAR_NO_PLACEMENT
+} from "../../lib/hangarPlacement";
 import { lineBaseAfterWorkshopChange, parseLineBase, LINE_BASE_LABEL, type LineBase } from "../../lib/lineBase";
 import {
   extractDiffEntries,
@@ -84,6 +95,7 @@ import {
 import {
   statusAllowsVirtualAircraft,
   VIRTUAL_AIRCRAFT_LABEL,
+  VIRTUAL_AIRCRAFT_OPTION_ID,
   VIRTUAL_AIRCRAFT_NEEDS_REAL_MESSAGE,
   virtualAircraftDisplayLabel,
   virtualAircraftStatusError
@@ -126,6 +138,8 @@ const FIELD_LABEL: Record<string, string> = {
   status: "Статус",
   planningKind: "Тип планирования",
   aircraftId: "Борт",
+  virtualOperatorId: "Оператор VIRT",
+  virtualTypeId: "Тип ВС VIRT",
   eventTypeId: "Тип события",
   startAtLocal: "Начало",
   endAtLocal: "Окончание",
@@ -228,7 +242,7 @@ type EventRow = {
     type?: { id: string; icaoType?: string | null; name: string } | null;
   } | null;
   virtualAircraft?: { operatorId?: string; aircraftTypeId?: string; label?: string } | null;
-  eventType: { id?: string; name: string; color?: string | null };
+  eventType: { id?: string; code?: string | null; name: string; color?: string | null; kind?: "EVENT" | "OCCUPANCY" | null };
   hangar?: { id?: string; name: string } | null;
   workshop?: { id?: string; code?: string | null; name: string } | null;
   layout?: { id?: string; name: string; hangarId?: string } | null;
@@ -613,7 +627,7 @@ type Aircraft = {
   type?: { id: string; icaoType?: string | null; name: string } | null;
 };
 type AircraftTypeRef = { id: string; icaoType?: string | null; name: string };
-type EventType = { id: string; code: string; name: string; color?: string | null };
+type EventType = { id: string; code: string; name: string; color?: string | null; kind?: "EVENT" | "OCCUPANCY" | null };
 type OperatorRef = { id: string; code?: string | null; name: string; isActive?: boolean };
 type Hangar = { id: string; name: string; code?: string; isPhysical?: boolean };
 type Layout = { id: string; name: string; hangarId: string; code?: string; capacitySummary?: string; standsSummary?: string; isCompatible?: boolean };
@@ -896,6 +910,8 @@ type EditorDraft = {
   status: EventStatusCode | string;
   planningKind: "PLANNED" | "UNPLANNED";
   aircraftId: string;
+  virtualOperatorId: string;
+  virtualTypeId: string;
   eventTypeId: string;
   startAtLocal: string; // YYYY-MM-DDTHH:mm
   endAtLocal: string; // YYYY-MM-DDTHH:mm
@@ -918,6 +934,20 @@ type EditorDraft = {
   placements: PlacementDraft[];
   baseUpdatedAt?: string;
 };
+
+function aircraftDraftFromEvent(ev: EventRow): Pick<EditorDraft, "aircraftId" | "virtualOperatorId" | "virtualTypeId"> {
+  const aircraftId = String((ev.aircraft as { id?: string } | null | undefined)?.id ?? (ev as { aircraftId?: string }).aircraftId ?? "");
+  if (aircraftId) return { aircraftId, virtualOperatorId: "", virtualTypeId: "" };
+  const virtual = ev.virtualAircraft;
+  if (virtual) {
+    return {
+      aircraftId: VIRTUAL_AIRCRAFT_OPTION_ID,
+      virtualOperatorId: virtual.operatorId ?? "",
+      virtualTypeId: virtual.aircraftTypeId ?? ""
+    };
+  }
+  return { aircraftId: "", virtualOperatorId: "", virtualTypeId: "" };
+}
 
 type EventAudit = {
   id: string;
@@ -1560,7 +1590,9 @@ function eventWarningInput(ev: EventRow, catalog: EventStatusCatalogItem[] | und
     inProgressSortOrder: catalog?.find((item) => item.code === "IN_PROGRESS")?.sortOrder,
     inHangar: eventPlacedInHangar(ev),
     allowOverlap,
-    slotAfterDeadline: slotStartAfterDeadline(toInputMsk(startAt), ev.deadlineAt ? toInputMskDate(ev.deadlineAt) : "")
+    slotAfterDeadline: slotStartAfterDeadline(toInputMsk(startAt), ev.deadlineAt ? toInputMskDate(ev.deadlineAt) : ""),
+    cCheck: isCCheckType(ev.eventType),
+    occupancy: ev.eventType?.kind === "OCCUPANCY"
   };
 }
 
@@ -2472,6 +2504,13 @@ function EvToggle(props: {
   );
 }
 
+function ganttRowKeyFromPoint(clientX: number, clientY: number): string | null {
+  const top = document.elementFromPoint(clientX, clientY);
+  if (!(top instanceof Element)) return null;
+  const key = top.closest("[data-gantt-row]")?.getAttribute("data-gantt-row");
+  return key || null;
+}
+
 function EvCardTitle(props: { children: React.ReactNode; helpLabel: string; help: React.ReactNode; badge?: React.ReactNode }) {
   return (
     <div className="evCardTitleRow">
@@ -2620,6 +2659,8 @@ export function GanttView() {
   const axisSortMenuRef = useRef<HTMLDivElement | null>(null);
   const [hoverCursorLabel, setHoverCursorLabel] = useState("");
   const [markerAtMs, setMarkerAtMs] = useState<number | null>(null);
+  const [markedGanttRowKeys, setMarkedGanttRowKeys] = useState<Set<string>>(() => new Set());
+  const ganttRowPointerRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     const minorIdx = ZOOM_ORDER.indexOf(minorScale);
@@ -2685,7 +2726,22 @@ export function GanttView() {
     placeholderData: (prev) => prev ?? EMPTY_EVENTS,
     staleTime: EVENTS_LIST_STALE_MS
   });
-
+  const spaceHoldsQ = useQuery({
+    queryKey: ["space-holds", from.toISOString(), to.toISOString()],
+    queryFn: () =>
+      apiGet<{ holds: Array<{
+        id: string;
+        hangarId: string;
+        hangarName: string;
+        layoutId: string | null;
+        standId: string | null;
+        standCode: string | null;
+        scope: "hangar" | "stand";
+        startAt: string;
+        endAt: string;
+        title: string;
+      }> }>(`/api/space-holds?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`)
+  });
   const aircraftQ = useQuery({
     queryKey: ["ref", "aircraft"],
     queryFn: () => apiGet<Aircraft[]>("/api/ref/aircraft")
@@ -2780,6 +2836,10 @@ export function GanttView() {
     return [];
   });
   const [dndZoneOnly, setDndZoneOnly] = useState<boolean>(() => Boolean(savedUi?.dndZoneOnly ?? false));
+  const [dndCatalogMode, setDndCatalogMode] = useState<DndCatalogMode>(() => parseDndCatalogMode(savedUi?.dndCatalogMode));
+  const [dndProbeAircraftTypeId, setDndProbeAircraftTypeId] = useState<string>(() =>
+    String(savedUi?.dndProbeAircraftTypeId ?? "")
+  );
   const [selectedDndEventIds, setSelectedDndEventIds] = useState<string[]>([]);
   /** Показывать на диаграмме отдельную строку отменённых событий. По умолчанию — да. */
   const [showCancelledOnGantt, setShowCancelledOnGantt] = useState<boolean>(
@@ -2803,6 +2863,8 @@ export function GanttView() {
     setDndHangarIds([]);
     setDndLayoutIds([]);
     setDndZoneOnly(false);
+    setDndCatalogMode("all");
+    setDndProbeAircraftTypeId("");
     setSelectedDndEventIds([]);
 
     setRangeFromInput(rf);
@@ -2818,17 +2880,24 @@ export function GanttView() {
   const dndIncludeUnassigned = dndHangarSelection.includes(NO_HANGAR_FILTER_ID);
   const dndHangarScopeIds = hangarIdsWithoutNone(dndHangarSelection);
   const dndHangarScopeKey = dndHangarScopeExplicit ? dndHangarScopeIds.slice().sort().join(",") || "__none__" : "";
+  // «Под тип ВС» ищет места по всем ангарам, пока список «Ангар DnD» пуст.
+  // Фильтр ангара диаграммы при этом не прячет уже расставленные события.
+  const dndProbeAllHangars =
+    dndCatalogMode === "aircraft" && dndHangarIds.length === 0 && dndProbeAircraftTypeId.trim().length > 0;
+  const dndCatalogHangarScopeExplicit = dndProbeAllHangars ? false : dndHangarScopeExplicit;
+  const dndCatalogHangarScopeIds = dndProbeAllHangars ? [] : dndHangarScopeIds;
+  const dndCatalogHangarScopeKey = dndProbeAllHangars ? "" : dndHangarScopeKey;
 
   const dndLayoutsQ = useQuery({
-    queryKey: ["ref", "dnd-layouts", dndHangarScopeKey],
+    queryKey: ["ref", "dnd-layouts", dndCatalogHangarScopeKey],
     enabled: dndActive,
     queryFn: async () => {
-      if (!dndHangarScopeExplicit) {
+      if (!dndCatalogHangarScopeExplicit) {
         return await apiGet<Layout[]>("/api/ref/layouts?activeOnly=1");
       }
-      if (dndHangarScopeIds.length === 0) return [];
+      if (dndCatalogHangarScopeIds.length === 0) return [];
       const chunks = await Promise.all(
-        dndHangarScopeIds.map((hid) =>
+        dndCatalogHangarScopeIds.map((hid) =>
           apiGet<Layout[]>(`/api/ref/layouts?hangarId=${encodeURIComponent(hid)}&activeOnly=1`)
         )
       );
@@ -2839,10 +2908,12 @@ export function GanttView() {
   });
 
   const dndLayoutOptions = useMemo(() => {
-    return (dndLayoutsQ.data ?? []).map((l) => {
-      const hangarName = (hangarsQ.data ?? []).find((h) => h.id === l.hangarId)?.name ?? "Ангар";
-      return { id: l.id, label: `${hangarName} / ${l.name}` };
-    });
+    return (dndLayoutsQ.data ?? [])
+      .filter((l) => hangarAllowsStandPlacement((hangarsQ.data ?? []).find((h) => h.id === l.hangarId) ?? { isPhysical: true }))
+      .map((l) => {
+        const hangarName = (hangarsQ.data ?? []).find((h) => h.id === l.hangarId)?.name ?? "Ангар";
+        return { id: l.id, label: `${hangarName} / ${l.name}` };
+      });
   }, [dndLayoutsQ.data, hangarsQ.data]);
 
   useEffect(() => {
@@ -2857,19 +2928,20 @@ export function GanttView() {
     queryKey: [
       "ref",
       "dnd-stands",
-      dndHangarScopeKey,
-      dndLayoutIds.slice().sort().join(",")
+      dndCatalogHangarScopeKey,
+      dndLayoutIds.slice().sort().join(","),
+      (hangarsQ.data ?? []).map((h) => `${h.id}:${h.isPhysical === false ? 0 : 1}`).join(",")
     ],
     enabled: dndActive,
     queryFn: async () => {
       let layouts: Layout[];
-      if (!dndHangarScopeExplicit) {
+      if (!dndCatalogHangarScopeExplicit) {
         layouts = await apiGet<Layout[]>("/api/ref/layouts?activeOnly=1");
-      } else if (dndHangarScopeIds.length === 0) {
+      } else if (dndCatalogHangarScopeIds.length === 0) {
         layouts = [];
       } else {
         const chunks = await Promise.all(
-          dndHangarScopeIds.map((hid) =>
+          dndCatalogHangarScopeIds.map((hid) =>
             apiGet<Layout[]>(`/api/ref/layouts?hangarId=${encodeURIComponent(hid)}&activeOnly=1`)
           )
         );
@@ -2883,11 +2955,12 @@ export function GanttView() {
         const allow = new Set(dndLayoutIds);
         layouts = layouts.filter((l) => allow.has(l.id));
       }
+      const hangarById = new Map(
+        (hangarsQ.data ?? []).map((h) => [h.id, { name: h.name, code: h.code ?? "", isPhysical: h.isPhysical }] as const)
+      );
+      layouts = layouts.filter((layout) => hangarAllowsStandPlacement(hangarById.get(layout.hangarId) ?? { isPhysical: true }));
       const standsPerLayout = await Promise.all(
         layouts.map((l) => apiGet<Stand[]>(`/api/ref/stands?layoutId=${encodeURIComponent(l.id)}&activeOnly=1`))
-      );
-      const hangarById = new Map(
-        (hangarsQ.data ?? []).map((h) => [h.id, { name: h.name, code: h.code ?? "" }] as const)
       );
       const out: DndStand[] = [];
       for (let i = 0; i < layouts.length; i++) {
@@ -2917,6 +2990,72 @@ export function GanttView() {
     for (const s of dndStandsQ.data ?? []) m.set(s.id, s);
     return m;
   }, [dndStandsQ.data]);
+
+  const dndProbeLayoutIds = useMemo(() => {
+    if (!dndActive || dndCatalogMode !== "aircraft" || !dndProbeAircraftTypeId.trim() || !dndStandsQ.data) return null;
+    const ids = new Set<string>();
+    for (const stand of dndStandsQ.data) {
+      if (
+        dndStandIsDropZone({
+          mode: "aircraft",
+          aircraftTypeId: dndProbeAircraftTypeId,
+          allowedAircraftTypeIds: standAllowedAircraftTypeIds(stand.allowedAircraftTypes)
+        })
+      ) {
+        ids.add(stand.layoutId);
+      }
+    }
+    return ids;
+  }, [dndActive, dndCatalogMode, dndProbeAircraftTypeId, dndStandsQ.data]);
+
+  const dndProbeStandIds = useMemo(() => {
+    if (!dndActive || dndCatalogMode !== "aircraft" || !dndProbeAircraftTypeId.trim() || !dndStandsQ.data) return null;
+    const ids = new Set<string>();
+    for (const stand of dndStandsQ.data) {
+      if (
+        dndStandIsDropZone({
+          mode: "aircraft",
+          aircraftTypeId: dndProbeAircraftTypeId,
+          allowedAircraftTypeIds: standAllowedAircraftTypeIds(stand.allowedAircraftTypes)
+        })
+      ) {
+        ids.add(stand.id);
+      }
+    }
+    return ids;
+  }, [dndActive, dndCatalogMode, dndProbeAircraftTypeId, dndStandsQ.data]);
+
+  const dndProbeHangarIds = useMemo(() => {
+    if (!dndActive || !dndProbeAllHangars || !dndStandsQ.data) return null;
+    const ids = new Set<string>();
+    for (const stand of dndStandsQ.data) {
+      if (!dndProbeLayoutIds?.has(stand.layoutId)) continue;
+      ids.add(stand.hangarId);
+    }
+    return ids;
+  }, [dndActive, dndProbeAllHangars, dndProbeLayoutIds, dndStandsQ.data]);
+
+  const dndVisibleLayoutOptions = useMemo(() => {
+    if (!dndProbeLayoutIds) return dndLayoutOptions;
+    return dndLayoutOptions.filter((option) => dndProbeLayoutIds.has(option.id));
+  }, [dndLayoutOptions, dndProbeLayoutIds]);
+
+  const dndProbeTypeOptions = useMemo(
+    () =>
+      (aircraftTypesQ.data ?? [])
+        .map((type) => ({
+          id: type.id,
+          label: type.icaoType ? `${type.icaoType} · ${type.name}` : type.name
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label, "ru")),
+    [aircraftTypesQ.data]
+  );
+
+  useEffect(() => {
+    if (!dndProbeLayoutIds || dndLayoutIds.length === 0) return;
+    const next = dndLayoutIds.filter((id) => dndProbeLayoutIds.has(id));
+    if (next.length !== dndLayoutIds.length) setDndLayoutIds(next);
+  }, [dndProbeLayoutIds, dndLayoutIds]);
 
   useEffect(() => {
     safeWriteGanttUi({
@@ -2950,6 +3089,8 @@ export function GanttView() {
       dndHangarIds,
       dndLayoutIds,
       dndZoneOnly,
+      dndCatalogMode,
+      dndProbeAircraftTypeId,
       showCancelledOnGantt,
       showGanttNotes,
       zoom: minorScale
@@ -2984,6 +3125,8 @@ export function GanttView() {
     dndHangarIds,
     dndLayoutIds,
     dndZoneOnly,
+    dndCatalogMode,
+    dndProbeAircraftTypeId,
     showCancelledOnGantt,
     showGanttNotes,
   ]);
@@ -3121,7 +3264,7 @@ export function GanttView() {
         .filter((h) => events.length === 0 || hangarIdSet.has(h.id))
         .map((h) => ({
           id: h.id,
-          label: h.isPhysical === false ? `${h.name} (MRO)` : h.name
+          label: hangarFilterLabel(h)
         }))
         .sort((a, b) => a.label.localeCompare(b.label, "ru"))
     ];
@@ -3270,6 +3413,7 @@ export function GanttView() {
     ganttHoverXRef.current = null;
     ganttHoverClientXRef.current = null;
     ganttHoverClientYRef.current = null;
+    ganttRowPointerRef.current = null;
     setHoverCursorLabel("");
   }, [panelView]);
 
@@ -3282,10 +3426,24 @@ export function GanttView() {
       return Boolean(el.isContentEditable);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.code !== "KeyR") return;
+      if (e.code !== "KeyR" && e.code !== "KeyF") return;
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       if (isTypingTarget(e.target)) return;
       if (panelView !== "DIAGRAM") return;
+      if (e.code === "KeyF") {
+        const pt = ganttRowPointerRef.current;
+        if (!pt) return;
+        const key = ganttRowKeyFromPoint(pt.x, pt.y);
+        if (!key) return;
+        e.preventDefault();
+        setMarkedGanttRowKeys((prev) => {
+          const next = new Set(prev);
+          if (next.has(key)) next.delete(key);
+          else next.add(key);
+          return next;
+        });
+        return;
+      }
       const clientX = ganttHoverClientXRef.current;
       const clientY = ganttHoverClientYRef.current;
       if (clientX == null || clientY == null) return;
@@ -3866,13 +4024,17 @@ export function GanttView() {
     if (!id) return null;
     return (aircraftQ.data ?? []).find((a) => a.id === id) ?? null;
   }, [draft?.aircraftId, aircraftQ.data]);
+  const virtDraft = draft?.aircraftId === VIRTUAL_AIRCRAFT_OPTION_ID;
+  const occupancyDraft = (eventTypesQ.data ?? []).some((type) => type.id === draft?.eventTypeId && type.kind === "OCCUPANCY");
+  const draftEventType = (eventTypesQ.data ?? []).find((type) => type.id === draft?.eventTypeId);
   const aircraftSelectOptions = useMemo(() => {
+    const virt = { id: VIRTUAL_AIRCRAFT_OPTION_ID, label: `${VIRTUAL_AIRCRAFT_LABEL} — борт ещё не назначен` };
     const selectedId = draft?.aircraftId ?? "";
     const opts = (aircraftQ.data ?? []).map((a) => ({ id: a.id, label: a.tailNumber }));
-    if (!selectedId) return opts;
+    if (!selectedId || selectedId === VIRTUAL_AIRCRAFT_OPTION_ID) return [virt, ...opts];
     const selected = opts.filter((o) => o.id === selectedId);
     const rest = opts.filter((o) => o.id !== selectedId);
-    return [...selected, ...rest];
+    return [...selected, virt, ...rest];
   }, [aircraftQ.data, draft?.aircraftId]);
   /** В статусе «Завершено» нельзя менять даты, тип планирования/события, ангар и буксировки. */
   const scheduleLockedByDone = draft?.status === "DONE";
@@ -3880,6 +4042,7 @@ export function GanttView() {
     if (!draft?.id) return null;
     return events.find((ev) => ev.id === draft.id) ?? null;
   }, [draft?.id, events]);
+  const draftIsCCheck = isCCheckType(draftEventType ?? selectedDraftEvent?.eventType);
 
   const editorSummary = useMemo(() => {
     if (!draft) return "";
@@ -3888,10 +4051,12 @@ export function GanttView() {
       selectedDraftEvent?.eventType?.name ??
       "Тип не указан";
     const aircraftLabel =
-      selectedAircraft?.tailNumber ??
-      selectedDraftEvent?.aircraft?.tailNumber ??
-      (selectedDraftEvent?.virtualAircraft ? virtualAircraftDisplayLabel() : null) ??
-      "Борт не указан";
+      draft.aircraftId === VIRTUAL_AIRCRAFT_OPTION_ID
+        ? VIRTUAL_AIRCRAFT_LABEL
+        : selectedAircraft?.tailNumber ??
+          selectedDraftEvent?.aircraft?.tailNumber ??
+          (selectedDraftEvent?.virtualAircraft ? virtualAircraftDisplayLabel() : null) ??
+          "Борт не указан";
     const title = draft.title?.trim() || "Без названия";
     const fmt = (v: string) => {
       if (!v) return "—";
@@ -3902,17 +4067,12 @@ export function GanttView() {
   }, [draft, eventTypesQ.data, selectedAircraft, selectedDraftEvent]);
 
   const selectedVirtualAircraft = selectedDraftEvent?.virtualAircraft ?? null;
-  const virtualNeedsRealAircraft = Boolean(selectedVirtualAircraft && !draft?.aircraftId);
+  const virtualNeedsRealAircraft = virtDraft;
   const aircraftFieldEditable =
     draft?.status != null &&
     (AIRCRAFT_EDITABLE_STATUSES.has(draft.status) || virtualNeedsRealAircraft);
-  const selectedVirtualOperatorName = selectedVirtualAircraft?.operatorId
-    ? ((operatorsQ.data ?? []).find((operator) => operator.id === selectedVirtualAircraft.operatorId)?.name ?? "—")
-    : "—";
-  const selectedVirtualAircraftType = selectedVirtualAircraft?.aircraftTypeId
-    ? ((aircraftTypesQ.data ?? []).find((type) => type.id === selectedVirtualAircraft.aircraftTypeId) ?? null)
-    : null;
-  const selectedAircraftTypeId = selectedAircraft?.typeId ?? selectedVirtualAircraft?.aircraftTypeId ?? "";
+  const selectedVirtualTypeId = virtDraft ? draft?.virtualTypeId ?? "" : selectedVirtualAircraft?.aircraftTypeId ?? "";
+  const selectedAircraftTypeId = virtDraft ? selectedVirtualTypeId : (selectedAircraft?.typeId ?? "");
   const aircraftFieldLabel =
     selectedAircraft?.tailNumber ??
     (virtualNeedsRealAircraft ? VIRTUAL_AIRCRAFT_LABEL : "—");
@@ -4036,6 +4196,8 @@ export function GanttView() {
       status: DEFAULT_EVENT_STATUS,
       planningKind: "PLANNED",
       aircraftId: defaultAircraft,
+      virtualOperatorId: "",
+      virtualTypeId: "",
       eventTypeId: defaultEventType,
       startAtLocal: defaultStart,
       endAtLocal: defaultEnd,
@@ -4095,7 +4257,7 @@ export function GanttView() {
       level: ev.level,
       status: (ev.status as any) ?? DEFAULT_EVENT_STATUS,
       planningKind: eventPlanningKind(ev),
-      aircraftId: (ev.aircraft as any)?.id ?? (ev as any).aircraftId ?? "",
+      ...aircraftDraftFromEvent(ev),
       eventTypeId: (ev.eventType as any)?.id ?? (ev as any)?.eventTypeId ?? "",
       startAtLocal,
       endAtLocal,
@@ -4153,7 +4315,7 @@ export function GanttView() {
       level: ev.level,
       status: DEFAULT_EVENT_STATUS,
       planningKind: eventPlanningKind(ev),
-      aircraftId: (ev.aircraft as any)?.id ?? (ev as any).aircraftId ?? "",
+      ...aircraftDraftFromEvent(ev),
       eventTypeId: (ev.eventType as any)?.id ?? (ev as any)?.eventTypeId ?? "",
       startAtLocal,
       endAtLocal,
@@ -4433,7 +4595,9 @@ export function GanttView() {
       inProgressSortOrder: statusCatalog.find((item) => item.code === "IN_PROGRESS")?.sortOrder,
       inHangar: draftPlacedInHangar(draft),
       allowOverlap: Boolean(draft.allowOverlap) || (selectedDraftEvent ? eventHasSlotOverlap(selectedDraftEvent, events) : false),
-      slotAfterDeadline: slotStartAfterDeadline(draft.startAtLocal, draft.deadlineAtLocal)
+      slotAfterDeadline: slotStartAfterDeadline(draft.startAtLocal, draft.deadlineAtLocal),
+      cCheck: draftIsCCheck,
+      occupancy: occupancyDraft
     });
     if (!draft.multiPlacement) return lines;
     const stage = placementWarnings({
@@ -4443,7 +4607,7 @@ export function GanttView() {
       autoFillGapPlacements: draft.autoFillGapPlacements
     }).map((text, index): EventWarning => ({ id: `stage-${index}`, text, section: "place" }));
     return [...lines, ...stage];
-  }, [draft, towRows, towDirty, selectedDraftEvent, statusCatalog, events]);
+  }, [draft, towRows, towDirty, selectedDraftEvent, statusCatalog, events, occupancyDraft, draftIsCCheck]);
 
   const editorNav: Array<{ id: EditorSection; label: string; count: number }> = [
     { id: "warnings", label: "Замечания", count: cardWarnings.length },
@@ -4477,6 +4641,8 @@ export function GanttView() {
       "status",
       "planningKind",
       "aircraftId",
+      "virtualOperatorId",
+      "virtualTypeId",
       "eventTypeId",
       "startAtLocal",
       "endAtLocal",
@@ -4525,11 +4691,13 @@ export function GanttView() {
       if (laborRef.current?.isDirty()) saveEventM.mutate();
       return;
     }
-    const virtualStatusError = virtualAircraftStatusError({
-      status: draft?.status,
-      aircraftId: draft?.aircraftId,
-      hasVirtualAircraft: Boolean(selectedVirtualAircraft)
-    });
+    const virtualStatusError = occupancyDraft
+      ? null
+      : virtualAircraftStatusError({
+          status: draft?.status,
+          aircraftId: draft?.aircraftId,
+          hasVirtualAircraft: virtDraft || Boolean(selectedVirtualAircraft)
+        });
     if (virtualStatusError) {
       saveEventM.mutate();
       return;
@@ -4809,12 +4977,18 @@ export function GanttView() {
         throw new Error(CHANGE_REASON_REQUIRED_MESSAGE);
       }
       if (!draft.eventTypeId) throw new Error("Заполните тип события");
-      if (!draft.aircraftId && !selectedVirtualAircraft) throw new Error("Заполните борт");
-      const virtualStatusError = virtualAircraftStatusError({
-        status: draft.status,
-        aircraftId: draft.aircraftId,
-        hasVirtualAircraft: Boolean(selectedVirtualAircraft)
-      });
+      const occupancy = (eventTypesQ.data ?? []).some((type) => type.id === draft.eventTypeId && type.kind === "OCCUPANCY");
+      if (occupancy && !draft.hangarId) throw new Error("Для занятости укажите ангар");
+      if (!occupancy && draft.aircraftId === VIRTUAL_AIRCRAFT_OPTION_ID) {
+        if (!draft.virtualOperatorId || !draft.virtualTypeId) throw new Error("Для борта VIRT укажите оператора и тип ВС");
+      } else if (!occupancy && !draft.aircraftId) throw new Error("Заполните борт");
+      const virtualStatusError = occupancy
+        ? null
+        : virtualAircraftStatusError({
+            status: draft.status,
+            aircraftId: draft.aircraftId,
+            hasVirtualAircraft: draft.aircraftId === VIRTUAL_AIRCRAFT_OPTION_ID
+          });
       if (virtualStatusError) throw new Error(virtualStatusError);
       const startAt = fromInputMskOptional(draft.startAtLocal);
       const endAt = fromInputMskOptional(draft.endAtLocal);
@@ -4886,8 +5060,17 @@ export function GanttView() {
         status: draft.status,
         planningKind: draft.planningKind,
         title: draft.title,
-        ...(draft.aircraftId ? { aircraftId: draft.aircraftId } : {}),
-        ...(!draft.aircraftId && selectedVirtualAircraft ? { virtualAircraft: selectedVirtualAircraft } : {}),
+        ...(occupancy
+          ? draft.aircraftId && draft.aircraftId !== VIRTUAL_AIRCRAFT_OPTION_ID
+            ? { aircraftId: draft.aircraftId }
+            : draft.id
+              ? { aircraftId: null }
+              : {}
+          : draft.aircraftId === VIRTUAL_AIRCRAFT_OPTION_ID
+          ? { virtualAircraft: { operatorId: draft.virtualOperatorId, aircraftTypeId: draft.virtualTypeId, label: VIRTUAL_AIRCRAFT_LABEL } }
+          : draft.aircraftId
+            ? { aircraftId: draft.aircraftId }
+            : {}),
         eventTypeId: draft.eventTypeId,
         startAt,
         endAt,
@@ -4977,6 +5160,8 @@ export function GanttView() {
       setChangeReason("");
       setChangeReasonIds([]);
       void qc.invalidateQueries({ queryKey: ["events", from.toISOString(), to.toISOString()] });
+      void qc.invalidateQueries({ queryKey: ["sandboxes"] });
+      void qc.invalidateQueries({ queryKey: ["admin", "sandboxes"] });
     }
   });
 
@@ -5015,7 +5200,7 @@ export function GanttView() {
   const [ptrPreview, setPtrPreview] = useState<null | DndPtrPreview>(null);
   const [ptrTarget, setPtrTarget] = useState<null | DndPtrTarget>(null);
 
-  // При смене песочницы/контура сбрасываем DnD, чтобы «Только зона» и фильтры не ломали чужой контекст.
+  // При смене песочницы/контура сбрасываем DnD, чтобы «Применить» и фильтры не ломали чужой контекст.
   const prevSandboxIdRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     const prev = prevSandboxIdRef.current;
@@ -5024,6 +5209,8 @@ export function GanttView() {
     if (prev === activeSandboxId) return;
     setDndEnabled(false);
     setDndZoneOnly(false);
+    setDndCatalogMode("all");
+    setDndProbeAircraftTypeId("");
     setDndHangarIds([]);
     setDndLayoutIds([]);
     setSelectedDndEventIds([]);
@@ -5989,6 +6176,13 @@ export function GanttView() {
 
     const visible = events
       .filter((e) => {
+        if (
+          dndProbeHangarIds &&
+          eventMatchesGanttFilters(e, ganttFilters, "hangarIds") &&
+          eventHangarIds(e).some((hangarId) => dndProbeHangarIds.has(hangarId))
+        ) {
+          return true;
+        }
         if (eventMatchesGanttFilters(e, ganttFilters)) return true;
         return (
           dndActive &&
@@ -6104,11 +6298,21 @@ export function GanttView() {
       });
     }
 
-    // Добавим пустые стоянки как drop-зоны только в режиме DnD
+    // Пустые стоянки — drop-зоны. «Только текущие» их не добавляет.
+    // «Под тип ВС» добавляет места, куда встаёт выбранный тип; занятые строки не трогает.
     if (dndActive) {
       for (const s of dndStandsQ.data ?? []) {
-        if (dndHangarScopeExplicit && !dndHangarScopeIds.includes(s.hangarId)) continue;
+        if (dndCatalogHangarScopeExplicit && !dndCatalogHangarScopeIds.includes(s.hangarId)) continue;
         if (dndLayoutIds.length > 0 && !dndLayoutIds.includes(s.layoutId)) continue;
+        if (
+          !dndStandIsDropZone({
+            mode: dndCatalogMode,
+            aircraftTypeId: dndProbeAircraftTypeId,
+            allowedAircraftTypeIds: standAllowedAircraftTypeIds(s.allowedAircraftTypes)
+          })
+        ) {
+          continue;
+        }
         if (!byStandId.has(s.id)) {
           byStandId.set(s.id, {
             standId: s.id,
@@ -6129,7 +6333,7 @@ export function GanttView() {
     // Режим «только зона DnD»: скрываем строки вне выбранных ангаров/схем
     if (dndActive && dndZoneOnly) {
       for (const [sid, rec] of Array.from(byStandId.entries())) {
-        if (dndHangarScopeExplicit && !dndHangarScopeIds.includes(rec.hangarId)) {
+        if (dndCatalogHangarScopeExplicit && !dndCatalogHangarScopeIds.includes(rec.hangarId)) {
           byStandId.delete(sid);
           continue;
         }
@@ -6158,6 +6362,45 @@ export function GanttView() {
         standId: s.standId,
         events: s.events
       });
+    }
+
+    const spaceHolds = spaceHoldsQ.data?.holds ?? [];
+    const knownStandIds = new Set(rows.filter((row) => row.standId).map((row) => String(row.standId)));
+    const knownHangarIds = new Set(rows.filter((row) => row.hangarId).map((row) => String(row.hangarId)));
+    for (const hold of spaceHolds) {
+      if (
+        selectedHangarIds.length > 0 &&
+        !selectedHangarIds.includes(hold.hangarId) &&
+        !dndProbeHangarIds?.has(hold.hangarId)
+      ) {
+        continue;
+      }
+      if (dndActive && dndZoneOnly && dndCatalogHangarScopeExplicit && !dndCatalogHangarScopeIds.includes(hold.hangarId)) continue;
+      if (hold.standId && !knownStandIds.has(hold.standId)) {
+        rows.push({
+          key: `stand:${hold.hangarId}|${hold.standId}`,
+          label: `${hold.hangarName} / ${hold.standCode ?? "место"}`,
+          title: `${hold.hangarName} / ${hold.standCode ?? "место"}`,
+          kind: "stand",
+          hangarId: hold.hangarId,
+          layoutId: hold.layoutId ?? "",
+          standId: hold.standId,
+          events: []
+        });
+        knownStandIds.add(hold.standId);
+        knownHangarIds.add(hold.hangarId);
+      }
+      if (!hold.standId && !knownHangarIds.has(hold.hangarId)) {
+        rows.push({
+          key: `hangar:${hold.hangarId}:hold`,
+          label: `${hold.hangarName} / занят`,
+          title: `${hold.hangarName} занят целиком`,
+          kind: "hangarNoStand",
+          hangarId: hold.hangarId,
+          events: []
+        });
+        knownHangarIds.add(hold.hangarId);
+      }
     }
 
     // Раскладка нахлёстов по тому же интервалу, что рисуется на шкале
@@ -6249,14 +6492,22 @@ export function GanttView() {
     dndStandById,
     dndHangarScopeIds,
     dndHangarScopeExplicit,
+    dndCatalogHangarScopeIds,
+    dndCatalogHangarScopeExplicit,
+    dndProbeAllHangars,
+    dndProbeHangarIds,
     dndIncludeUnassigned,
     dndLayoutIds,
     dndZoneOnly,
+    dndCatalogMode,
+    dndProbeAircraftTypeId,
     hangarMetaById,
     preferAxisCodes,
     ganttDisplayMode,
     hangarStandSort,
-    showCancelledOnGantt
+    showCancelledOnGantt,
+    spaceHoldsQ.data,
+    selectedHangarIds
   ]);
 
   // чтобы DnD-логика могла читать строки без "used before declaration"
@@ -6968,8 +7219,12 @@ export function GanttView() {
     return m;
   }, [allStandsQ.data, selectedDraftEvent, draft?.layoutId]);
 
+  const draftHangarAllowsPlacement = hangarAllowsStandPlacement(
+    (hangarsQ.data ?? []).find((hangar) => hangar.id === draft?.hangarId) ?? { isPhysical: true }
+  );
+
   const layoutSelectOptions = useMemo(() => {
-    if (!draft) return [];
+    if (!draft || !draftHangarAllowsPlacement) return [];
     const source = layoutsForEditorQ.data ?? (allLayoutsQ.data ?? []).filter((layout) => layout.hangarId === draft.hangarId);
     const options = source.map((layout) => ({
       id: layout.id,
@@ -6985,10 +7240,10 @@ export function GanttView() {
       options.unshift({ id: draft.layoutId, label: known, description: undefined, disabled: false });
     }
     return options;
-  }, [draft, layoutsForEditorQ.data, allLayoutsQ.data, selectedDraftEvent]);
+  }, [draft, draftHangarAllowsPlacement, layoutsForEditorQ.data, allLayoutsQ.data, selectedDraftEvent]);
 
   const standSelectOptions = useMemo(() => {
-    if (!draft) return [];
+    if (!draft || !draftHangarAllowsPlacement) return [];
     const source = standsForEditorQ.data ?? (allStandsQ.data ?? []).filter((stand) => stand.layoutId === draft.layoutId);
     const options = source.map((stand) => ({
       id: stand.id,
@@ -7002,7 +7257,7 @@ export function GanttView() {
       options.unshift({ id: draft.standId, label: known, disabled: false });
     }
     return options;
-  }, [draft, standsForEditorQ.data, allStandsQ.data, selectedDraftEvent]);
+  }, [draft, draftHangarAllowsPlacement, standsForEditorQ.data, allStandsQ.data, selectedDraftEvent]);
 
   const setDraftPlacement = (clientKey: string, patch: Partial<PlacementDraft>) => {
     setDraft((d) => {
@@ -7821,6 +8076,15 @@ export function GanttView() {
         {panelView === "DIAGRAM" && dndActive ? (
           <div className="ganttDndBar">
             <span className="tgLabel">DnD</span>
+            <button
+              type="button"
+              className={`btn${dndZoneOnly ? " btnPrimary" : ""}`}
+              aria-pressed={dndZoneOnly}
+              title="Показать только строки выбранных ангаров и схем"
+              onClick={() => setDndZoneOnly((v) => !v)}
+            >
+              Применить
+            </button>
             <ToolbarPopover
               label={dndHangarIds.length ? `Ангар · ${dndHangarIds.length}` : "Ангар DnD"}
               title="Ангары для drop-зон"
@@ -7832,7 +8096,9 @@ export function GanttView() {
                 <MultiSelectDropdown
                   options={[
                     { id: NO_HANGAR_FILTER_ID, label: "Без ангара" },
-                    ...(hangarsQ.data ?? []).map((h) => ({ id: h.id, label: h.name }))
+                    ...(hangarsQ.data ?? [])
+                      .filter((h) => hangarAllowsStandPlacement(h))
+                      .map((h) => ({ id: h.id, label: h.name }))
                   ]}
                   value={dndHangarIds}
                   onChange={setDndHangarIds}
@@ -7854,10 +8120,10 @@ export function GanttView() {
               <label className="tgField">
                 <span className="tgFieldLabel">Схемы</span>
                 <MultiSelectDropdown
-                  options={dndLayoutOptions}
+                  options={dndVisibleLayoutOptions}
                   value={dndLayoutIds}
                   onChange={setDndLayoutIds}
-                  placeholder="все активные"
+                  placeholder={dndCatalogMode === "aircraft" && dndProbeAircraftTypeId ? "совместимые" : "все активные"}
                   width={240}
                   maxHeight={280}
                   searchable
@@ -7866,15 +8132,62 @@ export function GanttView() {
                 />
               </label>
             </ToolbarPopover>
-            <button
-              type="button"
-              className={`btn${dndZoneOnly ? " btnPrimary" : ""}`}
-              aria-pressed={dndZoneOnly}
-              title="Показать только строки выбранных ангаров/схем"
-              onClick={() => setDndZoneOnly((v) => !v)}
-            >
-              Только зона
-            </button>
+            <div className="ganttViewToggle" role="group" aria-label="Какие схемы показывать">
+              <button
+                type="button"
+                className={`ganttViewToggleBtn${dndCatalogMode === "all" ? " ganttViewToggleBtnActive" : ""}`}
+                aria-pressed={dndCatalogMode === "all"}
+                title="Пустые места всех активных схем"
+                onClick={() => setDndCatalogMode("all")}
+              >
+                Все схемы
+              </button>
+              <button
+                type="button"
+                className={`ganttViewToggleBtn${dndCatalogMode === "current" ? " ganttViewToggleBtnActive" : ""}`}
+                aria-pressed={dndCatalogMode === "current"}
+                title="Только схемы, на которых уже стоят события — как без режима DnD"
+                onClick={() => setDndCatalogMode("current")}
+              >
+                Только текущие
+              </button>
+              <button
+                type="button"
+                className={`ganttViewToggleBtn${dndCatalogMode === "aircraft" ? " ganttViewToggleBtnActive" : ""}`}
+                aria-pressed={dndCatalogMode === "aircraft"}
+                title="Пустые ангары, схемы и места под выбранный тип. Уже расставленные события остаются. Пустой «Ангар DnD» показывает все ангары, заполненный — только выбранные"
+                onClick={() => setDndCatalogMode("aircraft")}
+              >
+                Под тип ВС
+              </button>
+            </div>
+            {dndCatalogMode === "aircraft" ? (
+              <ToolbarPopover
+                label={
+                  dndProbeTypeOptions.find((option) => option.id === dndProbeAircraftTypeId)?.label ?? "Тип ВС"
+                }
+                title="Места под выбранный тип. Уже расставленные события остаются"
+                active={Boolean(dndProbeAircraftTypeId)}
+                panelClassName="tbPopoverNarrow"
+              >
+                <label className="tgField">
+                  <span className="tgFieldLabel">Тип для мест</span>
+                  <SingleSelectDropdown
+                    searchable
+                    allowEmpty
+                    emptyLabel="не выбран"
+                    options={dndProbeTypeOptions}
+                    value={dndProbeAircraftTypeId}
+                    onChange={setDndProbeAircraftTypeId}
+                    placeholder="выберите тип"
+                    width={220}
+                    maxHeight={320}
+                    searchPlaceholder="Найти тип ВС"
+                    compact
+                  />
+                </label>
+              </ToolbarPopover>
+            ) : null}
             {selectedDndEventIds.length > 0 ? (
               <button
                 type="button"
@@ -8287,7 +8600,15 @@ export function GanttView() {
             )
           : null}
 
-        <div className="ganttBody">
+        <div
+          className="ganttBody"
+          onPointerMove={(e) => {
+            ganttRowPointerRef.current = { x: e.clientX, y: e.clientY };
+          }}
+          onPointerLeave={() => {
+            ganttRowPointerRef.current = null;
+          }}
+        >
           <div className="ganttLeftCol" style={ganttLabelColStyle} ref={ganttLeftColRef}>
             {virtRowStart > 0 ? <div className="ganttVirtSpacer" style={{ height: virtPaneTop }} aria-hidden="true" /> : null}
             {visibleDiagramRows.map((r, i) => {
@@ -8295,7 +8616,10 @@ export function GanttView() {
               const hangarBoundary = groupMode !== "AIRCRAFT" && isHangarBoundaryRow(rowIdx);
               return (
                 <div
-                  className={`ganttLabel${rowIdx % 2 ? " ganttRowAlt" : ""}${hangarBoundary ? " ganttHangarBoundary" : ""}`}
+                  className={`ganttLabel${rowIdx % 2 ? " ganttRowAlt" : ""}${hangarBoundary ? " ganttHangarBoundary" : ""}${
+                    "standId" in r && r.standId && dndProbeStandIds?.has(String(r.standId)) ? " ganttStandFitsType" : ""
+                  }${markedGanttRowKeys.has(r.key) ? " ganttRowMark" : ""}`}
+                  data-gantt-row={r.key}
                   key={r.key}
                   style={{ height: rowHAt(rowIdx) }}
                   title={
@@ -8369,7 +8693,7 @@ export function GanttView() {
                   ? aircraftRows.slice(virtRowStart, virtRowEnd).map((r, i) => {
                       const rowIdx = virtRowStart + i;
                       return (
-                      <div className={`ganttCanvas${rowIdx % 2 ? " ganttRowAlt" : ""}${rowNotesAt(rowIdx) ? " ganttRowWithNotes" : ""}`} key={r.key} style={{ width: paneWidth, height: rowHAt(rowIdx), minHeight: rowHAt(rowIdx) }}>
+                      <div className={`ganttCanvas${rowIdx % 2 ? " ganttRowAlt" : ""}${rowNotesAt(rowIdx) ? " ganttRowWithNotes" : ""}${markedGanttRowKeys.has(r.key) ? " ganttRowMark" : ""}`} data-gantt-row={r.key} key={r.key} style={{ width: paneWidth, height: rowHAt(rowIdx), minHeight: rowHAt(rowIdx) }}>
                         {r.events.map((p) => {
                           const ev = p.ev;
                           const displayPeriod = dndActive ? { startAt: ev.startAt, endAt: ev.endAt, source: "Опер." as const } : displayPeriodForMode(ev, ganttDisplayMode);
@@ -8467,7 +8791,10 @@ export function GanttView() {
                       const rowIdx = virtRowStart + i;
                       return (
                       <div
-                        className={`ganttCanvas${rowIdx % 2 ? " ganttRowAlt" : ""}${isHangarBoundaryRow(rowIdx) ? " ganttHangarBoundary" : ""}${rowNotesAt(rowIdx) ? " ganttRowWithNotes" : ""}`}
+                        className={`ganttCanvas${rowIdx % 2 ? " ganttRowAlt" : ""}${isHangarBoundaryRow(rowIdx) ? " ganttHangarBoundary" : ""}${rowNotesAt(rowIdx) ? " ganttRowWithNotes" : ""}${
+                          r.standId && dndProbeStandIds?.has(String(r.standId)) ? " ganttStandFitsType" : ""
+                        }${markedGanttRowKeys.has(r.key) ? " ganttRowMark" : ""}`}
+                        data-gantt-row={r.key}
                         key={r.key}
                         style={{
                           width: paneWidth,
@@ -8483,6 +8810,76 @@ export function GanttView() {
                         data-row-key={r.key}
                         data-hangar-id={r.hangarId ?? ""}
                       >
+                        {String(r.key).endsWith(":lane:0")
+                          ? [
+                              ...(spaceHoldsQ.data?.holds ?? [])
+                                .filter((hold) => {
+                                  if (!r.hangarId || hold.hangarId !== r.hangarId) return false;
+                                  if (r.kind === "stand" && r.standId) {
+                                    if (!hold.standId) return true;
+                                    if (hold.standId === r.standId) return true;
+                                    return Boolean(hold.layoutId && r.layoutId && hold.layoutId !== r.layoutId);
+                                  }
+                                  return r.kind === "hangarNoStand" && !hold.standId;
+                                })
+                                .map((hold) => {
+                                  const geom = calcBarXW({
+                                    startAt: hold.startAt,
+                                    endAt: hold.endAt,
+                                    from,
+                                    dayWidth,
+                                    canvasWidth,
+                                    timeMode: timelineTimeMode
+                                  });
+                                  if (!geom || !barInPane(geom.x, geom.w)) return null;
+                                  const where = !hold.standId ? "Ангар целиком" : `Место ${hold.standCode ?? ""}`.trim();
+                                  return (
+                                    <div
+                                      key={hold.id}
+                                      className="barHold"
+                                      style={{ left: toPaneX(geom.x), width: geom.w }}
+                                      title={`${hold.title}\n${where}\n${formatMskDateTime(hold.startAt)} — ${formatMskDateTime(hold.endAt)}`}
+                                    >
+                                      {hold.title}
+                                    </div>
+                                  );
+                                }),
+                              ...events
+                                .filter((ev) => {
+                                  const hangarId = ev.hangar?.id ?? ev.layout?.hangarId;
+                                  if (ev.eventType?.kind !== "OCCUPANCY" || !r.hangarId || hangarId !== r.hangarId) return false;
+                                  if (ev.reservation?.stand?.id) return false;
+                                  if (ev.status === "CANCELLED" || ev.status === "DELETED") return false;
+                                  if (r.kind === "stand" && r.standId) return true;
+                                  return r.kind === "hangarNoStand";
+                                })
+                                .map((ev) => {
+                                  const geom = calcBarXW({
+                                    startAt: ev.startAt,
+                                    endAt: ev.endAt,
+                                    from,
+                                    dayWidth,
+                                    canvasWidth,
+                                    timeMode: timelineTimeMode
+                                  });
+                                  if (!geom || !barInPane(geom.x, geom.w)) return null;
+                                  return (
+                                    <div
+                                      key={`occ-${ev.id}`}
+                                      className="barHold"
+                                      style={{ left: toPaneX(geom.x), width: geom.w }}
+                                      title={`${ev.title || "Занятость"}\nАнгар целиком\n${formatMskDateTime(ev.startAt)} — ${formatMskDateTime(ev.endAt)}`}
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        pickEvent(ev);
+                                      }}
+                                    >
+                                      {ev.title || "Занятость"}
+                                    </div>
+                                  );
+                                })
+                            ]
+                          : null}
                         {dndSlotPaint && r.kind === "stand" && r.standId && String(r.key).endsWith(":lane:0")
                           ? (dndSlotPaint.byStandId.get(String(r.standId)) ?? []).map((slot) => {
                               const geom = calcBarXW({
@@ -8914,9 +9311,9 @@ export function GanttView() {
                     <>
                       <p>То, на что планировщику стоит посмотреть в этом событии. Сохранение из-за замечания не блокируется.</p>
                       <ul>
-                        <li>На диаграмме «!» перед TAT стоит за буксировку, пустую трудоёмкость MPS, нахлёст, слот позже DeadLine и пустой факт у завершённого. Наведите на знак, чтобы прочитать список.</li>
+                        <li>На диаграмме «!» перед TAT стоит за пустые буксировки, пустую трудоёмкость MPS, нахлёст, слот C-check позже DeadLine и пустой факт у завершённого. Наведите на знак, чтобы прочитать список.</li>
                         <li>Строка открывает соответствующий раздел карточки.</li>
-                        <li>Здесь же видны пустые цех, вид ТО, дедлайн и трудоёмкость бюджета. Они на бар не выносятся.</li>
+                        <li>Пустые цех, вид ТО, дедлайн и трудоёмкость бюджета, а также буксировка при стоянке борта в ангаре, остаются жёлтым замечанием и на бар не выносятся. Слот позже DeadLine проверяется только у C-check.</li>
                       </ul>
                     </>
                   }
@@ -9031,13 +9428,31 @@ export function GanttView() {
                         options={(eventTypesQ.data ?? []).map((type) => ({ id: type.id, label: type.name }))}
                         value={draft.eventTypeId}
                         disabled={scheduleLockedByDone}
-                        onChange={(eventTypeId) => setDraft({ ...draft, eventTypeId })}
+                        onChange={(eventTypeId) => {
+                          const nextType = (eventTypesQ.data ?? []).find((type) => type.id === eventTypeId);
+                          const nextOccupancy = nextType?.kind === "OCCUPANCY";
+                          setDraft({
+                            ...draft,
+                            eventTypeId,
+                            ...(nextOccupancy
+                              ? {
+                                  aircraftId: "",
+                                  virtualOperatorId: "",
+                                  virtualTypeId: "",
+                                  title: !draft.title.trim() || draft.title === "ТО" ? nextType?.name || "Занятость" : draft.title
+                                }
+                              : {})
+                          });
+                        }}
                         width="100%"
                         maxHeight={280}
                       />
                     </div>
                   </div>
 
+                  {occupancyDraft ? (
+                    <p className="muted">Занятость без борта и типа ВС. Укажите ангар: без места закрыт весь ангар, с местом — только оно.</p>
+                  ) : (
                   <div className="evMainInfoGroup" aria-label="Воздушное судно">
                     <div className={`evField${virtualNeedsRealAircraft ? " evFieldVirtualAircraft" : ""}`}>
                       <span className="evFieldLabel">Борт</span>
@@ -9057,43 +9472,85 @@ export function GanttView() {
                           emptyLabel={virtualNeedsRealAircraft ? `${VIRTUAL_AIRCRAFT_LABEL} — выберите из справочника` : "— выберите —"}
                           options={aircraftSelectOptions}
                           value={draft.aircraftId}
-                          onChange={(aircraftId) => setDraft({ ...draft, aircraftId })}
+                          onChange={(aircraftId) => {
+                            if (aircraftId === VIRTUAL_AIRCRAFT_OPTION_ID) {
+                              const current = (aircraftQ.data ?? []).find((item) => item.id === draft.aircraftId);
+                              setDraft({
+                                ...draft,
+                                aircraftId,
+                                virtualOperatorId: draft.virtualOperatorId || current?.operatorId || "",
+                                virtualTypeId: draft.virtualTypeId || current?.typeId || ""
+                              });
+                              return;
+                            }
+                            setDraft({ ...draft, aircraftId });
+                          }}
                           width="100%"
                           maxHeight={280}
                         />
                       )}
                     </div>
+                    {virtDraft ? (
+                      <div className="evField">
+                        <span className="evFieldLabel">Оператор</span>
+                        <SingleSelectDropdown
+                          className="evSelect"
+                          searchable
+                          searchPlaceholder="Найти оператора"
+                          placeholder="— выберите —"
+                          emptyLabel="— выберите —"
+                          options={(operatorsQ.data ?? []).map((operator) => ({ id: operator.id, label: operator.name }))}
+                          value={draft.virtualOperatorId}
+                          onChange={(virtualOperatorId) => setDraft({ ...draft, virtualOperatorId })}
+                          width="100%"
+                          maxHeight={280}
+                        />
+                      </div>
+                    ) : (
                     <label className="evField">
                       <span className="evFieldLabel">Оператор</span>
                       <input
                         className="evInput evInputReadonly"
-                        value={
-                          draft.aircraftId
-                            ? selectedAircraft?.operator?.name ?? "—"
-                            : selectedVirtualAircraft
-                              ? selectedVirtualOperatorName
-                              : "—"
-                        }
+                        value={draft.aircraftId ? selectedAircraft?.operator?.name ?? "—" : "—"}
                         readOnly
                       />
                     </label>
+                    )}
+                    {virtDraft ? (
+                      <div className="evField">
+                        <span className="evFieldLabel">Тип ВС</span>
+                        <SingleSelectDropdown
+                          className="evSelect"
+                          searchable
+                          searchPlaceholder="Найти тип ВС"
+                          placeholder="— выберите —"
+                          emptyLabel="— выберите —"
+                          options={(aircraftTypesQ.data ?? []).map((type) => ({
+                            id: type.id,
+                            label: type.icaoType ? `${type.icaoType} • ${type.name}` : type.name
+                          }))}
+                          value={draft.virtualTypeId}
+                          onChange={(virtualTypeId) => setDraft({ ...draft, virtualTypeId })}
+                          width="100%"
+                          maxHeight={280}
+                        />
+                      </div>
+                    ) : (
                     <label className="evField">
                       <span className="evFieldLabel">Тип ВС</span>
                       <input
                         className="evInput evInputReadonly"
                         value={
-                          draft.aircraftId
-                            ? selectedAircraft?.type
-                              ? `${selectedAircraft.type.icaoType ? `${selectedAircraft.type.icaoType} • ` : ""}${selectedAircraft.type.name}`
-                              : "—"
-                            : selectedVirtualAircraftType
-                              ? `${selectedVirtualAircraftType.icaoType ? `${selectedVirtualAircraftType.icaoType} • ` : ""}${selectedVirtualAircraftType.name}`
-                              : "—"
+                          selectedAircraft?.type
+                            ? `${selectedAircraft.type.icaoType ? `${selectedAircraft.type.icaoType} • ` : ""}${selectedAircraft.type.name}`
+                            : "—"
                         }
                         readOnly
                       />
                     </label>
+                    )}
                   </div>
+                  )}
 
                   <div className="evMainInfoGroup" aria-label="Цех и контур">
                     <div className="evField">
@@ -9168,7 +9625,7 @@ export function GanttView() {
                       <p>Три периода события для планирования и сравнения.</p>
                       <ul>
                         <li>Оперативный период управляет полоской на Гантте и размещением в ангаре.</li>
-                        <li>Если начало оперативного слота позже DeadLine, показывается подсказка. Сохранение при этом не блокируется.</li>
+                        <li>Если у C-check начало оперативного слота позже DeadLine, показывается подсказка. Сохранение при этом не блокируется.</li>
                         <li>Бюджетный период нужен для планового TAT; у внеплановых событий он скрыт.</li>
                         <li>Фактический период заполняется по ходу работы. Статус «Завершено» ставится автоматически, когда фактическое окончание уже наступило, и снимается, если эта дата ещё впереди.</li>
                       </ul>
@@ -9207,7 +9664,7 @@ export function GanttView() {
                     <span className="evFieldLabel">TAT</span>
                     <input className="evInput evInputReadonly" value={formatTatDetailed(draft.startAtLocal, draft.endAtLocal)} readOnly />
                   </label>
-                  {slotStartAfterDeadline(draft.startAtLocal, draft.deadlineAtLocal) ? (
+                  {draftIsCCheck && slotStartAfterDeadline(draft.startAtLocal, draft.deadlineAtLocal) ? (
                     <div className="evDeadlineHint" role="status">
                       {DEADLINE_SLOT_HINT}
                     </div>
@@ -9307,7 +9764,7 @@ export function GanttView() {
                       searchPlaceholder="Введите ангар"
                       placeholder="— не задан —"
                       emptyLabel="— не задан —"
-                      options={(hangarsQ.data ?? []).map((hangar) => ({ id: hangar.id, label: hangar.name }))}
+                      options={(hangarsQ.data ?? []).map((hangar) => ({ id: hangar.id, label: hangarFilterLabel(hangar) }))}
                       value={draft.hangarId}
                       onChange={(hangarId) => setDraft({ ...draft, hangarId, layoutId: "", standId: "" })}
                       width="100%"
@@ -9323,7 +9780,7 @@ export function GanttView() {
                       emptyLabel="— не задан —"
                       options={layoutSelectOptions}
                       value={draft.layoutId}
-                      disabled={!draft.hangarId}
+                      disabled={!draft.hangarId || !draftHangarAllowsPlacement}
                       onChange={(layoutId) => setDraft({ ...draft, layoutId, standId: "" })}
                       width="100%"
                     />
@@ -9338,12 +9795,14 @@ export function GanttView() {
                       emptyLabel="— не выбрано —"
                       options={standSelectOptions}
                       value={draft.standId}
-                      disabled={!draft.layoutId}
+                      disabled={!draft.layoutId || !draftHangarAllowsPlacement}
                       onChange={(standId) => setDraft({ ...draft, standId })}
                       width="100%"
                     />
                   </div>
                 </div>
+                {occupancyDraft ? <p className="muted">Без выбранного места занят ангар целиком.</p> : null}
+                {draft.hangarId && !draftHangarAllowsPlacement ? <p className="muted">{VIRTUAL_HANGAR_NO_PLACEMENT}</p> : null}
                 <div className="evToggleStack">
                   <EvToggle
                     checked={draft.multiPlacement}

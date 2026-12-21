@@ -24,3 +24,10 @@ export function statusAllowsVirtualAircraft(status: string): boolean {
 export function virtualAircraftDisplayLabel(_raw?: string | null): string {
   return VIRTUAL_AIRCRAFT_LABEL;
 }
+
+const VIRTUAL_TAIL_TOKENS = new Set(["VIRT", "ВИРТ", "VIRTUAL", "ВИРТУАЛЬНЫЙ"]);
+
+/** Ячейка импорта, которая означает «борт ещё не назначен», а не номер из справочника. */
+export function isVirtualTailToken(value: string): boolean {
+  return VIRTUAL_TAIL_TOKENS.has(value.trim().toLocaleUpperCase("ru-RU"));
+}

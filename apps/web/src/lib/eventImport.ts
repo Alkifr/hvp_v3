@@ -3,8 +3,8 @@ import { normalizeImportRowsDates } from "./localDate";
 
 /** Пакеты короче типичного idle-timeout прокси (30–60 с UserGate). */
 export const EVENT_IMPORT_CHUNK_SIZE = 50;
-/** Предпросмотр быстрее записи — пакеты можно брать крупнее. */
-export const EVENT_IMPORT_PREVIEW_CHUNK_SIZE = 250;
+/** Предпросмотр одним пакетом до лимита API: иначе нахлёст стоянки между пакетами не виден. */
+export const EVENT_IMPORT_PREVIEW_CHUNK_SIZE = 5000;
 
 export type EventImportPreviewRow = {
   rowIndex: number;

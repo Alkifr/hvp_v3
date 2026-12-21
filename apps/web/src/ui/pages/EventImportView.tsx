@@ -78,7 +78,7 @@ function EventImportGuideReference() {
     {
       group: "Обязательные",
       rows: [
-        ["Aircraft", "борт"],
+        ["Aircraft", "борт, VIRT или пусто"],
         ["Event_name", "тип события"],
         ["startAt, endAt", "оперативный период"]
       ]
@@ -87,8 +87,8 @@ function EventImportGuideReference() {
       group: "Событие",
       rows: [
         ["Event_Title", "название, пусто = Event_name"],
-        ["Operator", "сверка с бортом"],
-        ["AircraftType", "тип берётся по борту"],
+        ["Operator", "для VIRT обязателен"],
+        ["AircraftType", "для VIRT обязателен"],
         ["Status", "пусто = на согласовании с исполнителем"],
         ["Reason", "причина продления"],
         ["Comment", "комментарий"]
@@ -140,19 +140,21 @@ function EventImportGuideReference() {
         Квалификации ME, AV, INT, NDT, SHOP, CabRep.
       </p>
       <div className="eventImportColumnRules">
-        <p><strong>Предупреждение</strong> Дубль того же борта и типа, нахлёст внутри файла, чужой оператор или тип ВС, начало слота позже DeadLine. Нахлёст внутри файла записывается только после подтверждения и при праве разрешать нахлёст.</p>
-        <p><strong>Ошибка</strong> Нет борта, типа, ангара или цеха, неверные даты, неактивный справочник, статус «Удалено», место или схема уже заняты в плане.</p>
+        <p><strong>Предупреждение</strong> Дубль того же борта и типа, нахлёст внутри файла, чужой оператор или тип ВС, у C-check начало слота позже DeadLine. Нахлёст внутри файла записывается только после подтверждения и при праве разрешать нахлёст.</p>
+        <p><strong>Ошибка</strong> Нет борта, а для VIRT — оператора или типа ВС; нет типа события, ангара или цеха; неверные даты; неактивный справочник; статус «Удалено»; место, схема или занятие ангара уже стоят в плане.</p>
       </div>
     </section>
   );
 }
 
-const REQUIRED_IMPORT_COLUMNS = ["Aircraft", "Event_name", "startAt", "endAt"] as const;
+const REQUIRED_IMPORT_COLUMNS = ["Event_name", "startAt", "endAt"] as const;
 
 function validateImportRowsShape(rows: any[]): string | null {
   if (!rows.length) return "В файле нет строк данных.";
   const keys = new Set(Object.keys(rows[0] ?? {}));
-  const missing = REQUIRED_IMPORT_COLUMNS.filter((col) => !keys.has(col));
+  const missing: string[] = REQUIRED_IMPORT_COLUMNS.filter((col) => !keys.has(col));
+  const canVirtual = keys.has("Operator") && keys.has("AircraftType");
+  if (!keys.has("Aircraft") && !canVirtual) missing.push("Aircraft");
   if (missing.length === 0) return null;
 
   const looksLikeMassPlan =

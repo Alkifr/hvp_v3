@@ -863,8 +863,8 @@ export function HangarsTable(props: { rows: HangarRow[]; editingId: string; onOp
     <table className="table refTable">
       <thead>
         <tr>
-          <th>Ангар</th>
           <th>Код</th>
+          <th>Ангар</th>
           <th>Станция</th>
           <th>Статус</th>
         </tr>
@@ -879,10 +879,10 @@ export function HangarsTable(props: { rows: HangarRow[]; editingId: string; onOp
         ) : (
           props.rows.map((row) => (
             <ClickRow key={row.id} editing={props.editingId === row.id} onOpen={() => props.onOpen(row)}>
+              <td>{row.code ? <span className="refCodeChip">{row.code}</span> : <span className="muted">—</span>}</td>
               <td>
                 <strong>{row.name || "—"}</strong>
               </td>
-              <td>{row.code ? <span className="refCodeChip">{row.code}</span> : <span className="muted">—</span>}</td>
               <td>{row.station || <span className="muted">—</span>}</td>
               <td>
                 <span className={row.isActive === false ? "refStatus refStatusInactive" : "refStatus refStatusActive"}>
@@ -890,7 +890,7 @@ export function HangarsTable(props: { rows: HangarRow[]; editingId: string; onOp
                 </span>
                 {row.isPhysical === false ? (
                   <span className="gpChip gpChipInfo" style={{ marginLeft: 6 }}>
-                    внешний MRO
+                    виртуальная площадка
                   </span>
                 ) : null}
               </td>
@@ -909,6 +909,7 @@ export function HangarCardModal(props: {
   station: string;
   isPhysical: boolean;
   isActive: boolean;
+  takenCodes?: string[];
   canEdit: boolean;
   saving: boolean;
   deleting: boolean;
@@ -928,10 +929,17 @@ export function HangarCardModal(props: {
     isActive: props.isActive
   });
   const [attempted, setAttempted] = useState(false);
-  const code = props.code.trim();
+  const code = props.code.trim().toUpperCase();
   const name = props.name.trim();
   const station = props.station.trim();
-  const codeError = !code ? "Укажите код" : code.length > 32 ? "Не длиннее 32 символов" : "";
+  const taken = new Set((props.takenCodes ?? []).map((item) => item.trim().toUpperCase()).filter(Boolean));
+  const codeError = !code
+    ? "Укажите код"
+    : code.length > 32
+      ? "Не длиннее 32 символов"
+      : taken.has(code)
+        ? "Ангар с таким кодом уже есть"
+        : "";
   const nameError = !name ? "Укажите название" : name.length > 200 ? "Не длиннее 200 символов" : "";
   const stationError = station.length > 32 ? "Не длиннее 32 символов" : "";
   const valid = !codeError && !nameError && !stationError;
@@ -953,7 +961,11 @@ export function HangarCardModal(props: {
       titleId="hangarCardTitle"
       kicker="Справочники · Ангары"
       title={props.mode === "create" ? "Новый ангар" : name || "Ангар"}
-      subtitle={props.mode === "create" ? "Новая карточка записи" : code || "Карточка ангара"}
+      subtitle={
+        props.mode === "create"
+          ? "Новая карточка записи"
+          : [code ? `Код ${code}` : "", station ? `Станция ${station}` : ""].filter(Boolean).join(" · ") || "Карточка ангара"
+      }
       active={props.isActive}
       canEdit={props.canEdit}
       saving={props.saving}
@@ -967,12 +979,27 @@ export function HangarCardModal(props: {
       onDelete={props.mode === "edit" ? props.onDelete : undefined}
     >
       <label className="refLabel">
+        <span>Код</span>
+        <input
+          className={`refInput${attempted && codeError ? " refInputInvalid" : ""}`}
+          value={props.code}
+          maxLength={32}
+          autoFocus
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="Например, H15"
+          disabled={!props.canEdit}
+          aria-invalid={attempted && Boolean(codeError)}
+          onChange={(e) => props.onChange({ code: e.target.value.toUpperCase() })}
+        />
+        {attempted && codeError ? <span className="operatorCardFieldError">{codeError}</span> : null}
+      </label>
+      <label className="refLabel">
         <span>Название</span>
         <input
           className={`refInput${attempted && nameError ? " refInputInvalid" : ""}`}
           value={props.name}
           maxLength={200}
-          autoFocus
           autoComplete="off"
           placeholder="Например, Ангар 1"
           disabled={!props.canEdit}
@@ -980,21 +1007,6 @@ export function HangarCardModal(props: {
           onChange={(e) => props.onChange({ name: e.target.value })}
         />
         {attempted && nameError ? <span className="operatorCardFieldError">{nameError}</span> : null}
-      </label>
-      <label className="refLabel">
-        <span>Код</span>
-        <input
-          className={`refInput${attempted && codeError ? " refInputInvalid" : ""}`}
-          value={props.code}
-          maxLength={32}
-          autoComplete="off"
-          spellCheck={false}
-          placeholder="Например, H1"
-          disabled={!props.canEdit}
-          aria-invalid={attempted && Boolean(codeError)}
-          onChange={(e) => props.onChange({ code: e.target.value })}
-        />
-        {attempted && codeError ? <span className="operatorCardFieldError">{codeError}</span> : null}
       </label>
       <label className="refLabel">
         <span>Станция</span>
@@ -1016,7 +1028,7 @@ export function HangarCardModal(props: {
         onChange={(next) => props.onChange({ isPhysical: next })}
         disabled={!props.canEdit}
         label="Физический ангар площадки"
-        hint="Выключите для внешнего MRO или стороннего контура."
+        hint="Выключите для виртуальной площадки. Такие площадки не участвуют в расстановке."
       />
       <SwitchToggle
         checked={props.isActive}

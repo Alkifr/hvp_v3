@@ -208,12 +208,14 @@ test("ref catalog kind search and hangar layout round-trip", () => {
     kind: "stands",
     search: "A1",
     filterHangarId: "h1",
-    filterLayoutId: "l9"
+    filterLayoutId: "l9",
+    filterAircraftTypeId: "a320"
   });
   assert.equal(q.get("kind"), "stands");
   assert.equal(q.get("q"), "A1");
   assert.equal(q.get("hangar"), "h1");
   assert.equal(q.get("layout"), "l9");
+  assert.equal(q.get("act"), "a320");
   assert.equal(q.has("sandbox"), false);
   const parsed = parseRefViewShare(q);
   assert.ok(parsed);
@@ -221,6 +223,7 @@ test("ref catalog kind search and hangar layout round-trip", () => {
   assert.equal(parsed.search, "A1");
   assert.equal(parsed.filterHangarId, "h1");
   assert.equal(parsed.filterLayoutId, "l9");
+  assert.equal(parsed.filterAircraftTypeId, "a320");
 });
 
 test("tows range and filters round-trip", () => {
@@ -255,7 +258,8 @@ test("ref operators always writes kind", () => {
     kind: "operators",
     search: "",
     filterHangarId: "",
-    filterLayoutId: ""
+    filterLayoutId: "",
+    filterAircraftTypeId: ""
   });
   assert.equal(q.get("kind"), "operators");
   const parsed = parseRefViewShare(q);

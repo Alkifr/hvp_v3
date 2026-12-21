@@ -14,6 +14,7 @@ import { useActiveSandbox } from "../components/SandboxSwitcher";
 import { ToolbarPopover } from "../components/ToolbarPopover";
 import { parseHashPage } from "../../lib/eventDeepLink";
 import { parseHangarViewShare, syncHangarViewHash } from "../../lib/viewShareUrl";
+import { hangarAllowsStandPlacement, hangarFilterLabel, VIRTUAL_HANGAR_LABEL } from "../../lib/hangarPlacement";
 
 const HANGAR_UI_LS_KEY = "hangarPlanning:hangarViewUi:v1";
 
@@ -79,7 +80,16 @@ type SummaryStand = {
   rotate: number;
   utilizationPct: number;
   occupiedAt: SummaryEvent | null;
+  holdAt?: StandHold | null;
+  holds?: StandHold[];
   reservations: SummaryEvent[];
+};
+type StandHold = {
+  id: string;
+  title: string;
+  scope: "hangar" | "stand" | "layout";
+  startAt: string;
+  endAt: string;
 };
 type SummaryHangar = {
   hangar: Hangar;
@@ -432,6 +442,7 @@ export function HangarView() {
   const layoutIdPerHangar = useMemo(() => {
     const out: Record<string, string> = {};
     for (const h of hangars) {
+      if (!hangarAllowsStandPlacement(h)) continue;
       const list = layoutsByHangar[h.id] ?? [];
       const preferred = layoutIdByHangarId[h.id];
       out[h.id] = preferred && list.some((l) => l.id === preferred) ? preferred : list[0]?.id ?? "";
@@ -441,7 +452,7 @@ export function HangarView() {
 
   const selectedLayoutIds = useMemo(() => Object.values(layoutIdPerHangar).filter(Boolean), [layoutIdPerHangar]);
   const summaryQ = useQuery({
-    queryKey: ["hangar-planning", "summary", from.toISOString(), to.toISOString(), selectedLayoutIds.join(",")],
+    queryKey: ["hangar-planning", "summary", from.toISOString(), to.toISOString(), selectedLayoutIds.join(","), viewMode, viewMode === "moment" ? at.toISOString() : ""],
     enabled: periodOk && hangarsQ.isSuccess && layoutsAllQ.isSuccess,
     queryFn: () => {
       const params = new URLSearchParams({
@@ -449,6 +460,7 @@ export function HangarView() {
         to: to.toISOString()
       });
       if (selectedLayoutIds.length > 0) params.set("layoutIds", selectedLayoutIds.join(","));
+      if (viewMode === "moment") params.set("at", at.toISOString());
       return apiGet<SummaryResponse>(`/api/hangar-planning/summary?${params.toString()}`);
     },
     placeholderData: (prev) => prev
@@ -478,12 +490,26 @@ export function HangarView() {
             : s.occupiedAt && match(s.occupiedAt)
               ? s.occupiedAt
               : null;
-        if (occupiedAt) occupiedAtCount += 1;
+        const holds = (s.holds ?? []).filter((hold) => {
+          const start = dayjs(hold.startAt).valueOf();
+          const end = dayjs(hold.endAt).valueOf();
+          if (viewMode === "moment") return start <= at.valueOf() && end > at.valueOf();
+          return end > from.valueOf() && start < to.valueOf();
+        });
+        const holdMs = holds.reduce((sum, hold) => {
+          const start = Math.max(dayjs(hold.startAt).valueOf(), from.valueOf());
+          const end = Math.min(dayjs(hold.endAt).valueOf(), to.valueOf());
+          return sum + Math.max(0, end - start);
+        }, 0);
+        const holdAt = holds[0] ?? null;
+        if (occupiedAt || holdAt) occupiedAtCount += 1;
         return {
           ...s,
           reservations,
           occupiedAt,
-          utilizationPct: Math.min(100, (occupiedMs / periodMs) * 100)
+          holds,
+          holdAt,
+          utilizationPct: Math.min(100, ((occupiedMs + holdMs) / periodMs) * 100)
         };
       });
       const assignedEvents = (h.assignedEvents ?? []).filter(match);
@@ -566,7 +592,7 @@ export function HangarView() {
       .filter((h) => allSummaryEvents.length === 0 || hangarIdSet.has(h.id) || filterHangarIds.includes(h.id))
       .map((h) => ({
         id: h.id,
-        label: h.isPhysical === false ? `${h.name} (MRO)` : h.name
+        label: hangarFilterLabel(h)
       }))
       .sort((a, b) => a.label.localeCompare(b.label, "ru"));
 
@@ -917,13 +943,13 @@ export function HangarView() {
   };
 
   const renderScheme = (hangar: SummaryHangar, compact: boolean) => {
-    if (!hangar.layout.id || hangar.standCount === 0) {
+    if (hangar.isPhysical === false || !hangar.layout.id || hangar.standCount === 0) {
       const assigned = hangar.assignedEvents ?? [];
       return (
         <div className="hangarNoLayoutBox">
           <div className="muted small">
             {hangar.isPhysical === false
-              ? "Внешний MRO / сторонний контур — схемы расстановки нет. События видны для оценки потребности."
+              ? "Виртуальная площадка — в расстановке не участвует. События видны для оценки потребности."
               : "Нет схемы расстановки. События с привязкой к ангару без мест:"}
           </div>
           {assigned.length === 0 ? (
@@ -960,11 +986,23 @@ export function HangarView() {
           const layoutLock = selectedEvent ? hasLayoutLock(hangar, hangar.layout.id, selectedEvent) : null;
           const isLockedLayout = Boolean(layoutLock);
           const occupied = viewMode === "moment" ? Boolean(stand.occupiedAt) : stand.utilizationPct > 0;
-          const fill = isBadType || isLockedLayout ? "rgba(100,116,139,0.65)" : viewMode === "moment" ? (occupied ? "rgba(239,68,68,0.82)" : "rgba(34,197,94,0.72)") : occupancyColor(stand.utilizationPct);
+          const held = Boolean(stand.holdAt) && !stand.occupiedAt;
+          const fill = isBadType || isLockedLayout
+            ? "rgba(100,116,139,0.65)"
+            : held
+              ? "rgba(180,83,9,0.88)"
+              : viewMode === "moment"
+                ? (occupied ? "rgba(239,68,68,0.82)" : "rgba(34,197,94,0.72)")
+                : occupancyColor(stand.utilizationPct);
+          const holdTitle = stand.holdAt
+            ? `${stand.holdAt.scope === "hangar" ? "ангар занят" : stand.holdAt.scope === "layout" ? "другая схема" : "место занято"}: ${stand.holdAt.title}`
+            : "";
           const title = isLockedLayout
             ? `${stand.code}: схема недоступна, активна «${layoutLock?.layoutName ?? "другая схема"}»`
             : viewMode === "moment" && stand.occupiedAt
-            ? `${stand.code}: ${stand.occupiedAt.aircraftLabel} • ${stand.occupiedAt.title}`
+            ? `${stand.code}: ${stand.occupiedAt.aircraftLabel} • ${stand.occupiedAt.title}${holdTitle ? ` · ${holdTitle}` : ""}`
+            : held
+              ? `${stand.code}: ${holdTitle}`
             : `${stand.code}: ${viewMode === "moment" ? "свободно" : `${stand.utilizationPct.toFixed(0)}%`}`;
           return (
             <g key={stand.id} transform={`rotate(${stand.rotate ?? 0} ${stand.x + stand.w / 2} ${stand.y + stand.h / 2})`} onClick={() => placeOnStand(hangar, stand)} style={{ cursor: canEditEvents && selectedEvent ? "pointer" : "default" }}>
@@ -985,7 +1023,7 @@ export function HangarView() {
               </text>
               {!compact ? (
                 <text x={stand.x + stand.w / 2} y={stand.y + stand.h / 2 + 1.5} fill="rgba(226,232,240,0.92)" fontSize="1.15" textAnchor="middle" dominantBaseline="middle">
-                  {viewMode === "moment" ? (stand.occupiedAt?.aircraftLabel ?? "free") : `${stand.utilizationPct.toFixed(0)}%`}
+                  {viewMode === "moment" ? (stand.occupiedAt?.aircraftLabel ?? (stand.holdAt ? "занято" : "free")) : `${stand.utilizationPct.toFixed(0)}%`}
                 </text>
               ) : null}
             </g>
@@ -1014,7 +1052,8 @@ export function HangarView() {
         : hangar.layout.id
           ? [{ id: hangar.layout.id, name: hangar.layout.name, code: hangar.layout.code, hangarId: hangar.hangar.id }]
           : [];
-    const hasLayout = Boolean(hangar.layout.id) || layouts.length > 0;
+    const isVirtualSite = hangar.isPhysical === false || hangar.hangar.isPhysical === false;
+    const hasLayout = !isVirtualSite && (Boolean(hangar.layout.id) || layouts.length > 0);
     const cap = hangar.layout.capacityByAircraftTypeRule;
     const efficiencyTooltip =
       `Эффективность активной схемы за выбранный период.\n` +
@@ -1043,7 +1082,7 @@ export function HangarView() {
             <div className="hangarPlanTitle">
               {hangar.hangar.name}
               {hangar.isPhysical === false || hangar.hangar.isPhysical === false ? (
-                <span className="gpChip gpChipInfo" style={{ marginLeft: 8, fontSize: 11 }}>внешний MRO</span>
+                <span className="gpChip gpChipInfo" style={{ marginLeft: 8, fontSize: 11 }}>{VIRTUAL_HANGAR_LABEL}</span>
               ) : null}
             </div>
             <div className="muted small">
@@ -1617,7 +1656,7 @@ export function HangarView() {
 
           {!summaryQ.isLoading && (summary?.hangars ?? []).length === 0 ? (
             <div className="sandboxesEmpty">
-              Нет ангаров со схемами и нет событий на сторонних MRO в выбранном периоде.
+              Нет ангаров со схемами и нет событий на виртуальных площадках в выбранном периоде.
             </div>
           ) : null}
           {summaryQ.isLoading ? <div className="muted">Загрузка аналитики ангаров…</div> : null}

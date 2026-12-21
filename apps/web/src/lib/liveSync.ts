@@ -55,7 +55,7 @@ const QUERY_KEYS: Record<Exclude<LiveTopic, "personnel" | "presence">, QueryKey[
     ["analytics", "primary-table"],
     ["hangar-planning"]
   ],
-  placements: [["hangar-planning"], ["reservations"], ["events"]],
+  placements: [["hangar-planning"], ["reservations"], ["events"], ["space-holds"]],
   tows: [
     ["tows-plan"],
     ["tows-report"],

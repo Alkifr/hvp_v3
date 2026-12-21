@@ -1,4 +1,5 @@
 export const VIRTUAL_AIRCRAFT_LABEL = "VIRT";
+export const VIRTUAL_AIRCRAFT_OPTION_ID = "__virt__";
 
 export const VIRTUAL_AIRCRAFT_NEEDS_REAL_MESSAGE =
   "Событие создано массовым планированием с виртуальным бортом. Выберите реальный борт из справочника, затем повторите смену статуса.";
@@ -31,8 +32,8 @@ export function virtualAircraftStatusError(params: {
   aircraftId?: string | null;
   hasVirtualAircraft: boolean;
 }): string | null {
-  if (params.aircraftId) return null;
-  if (!params.hasVirtualAircraft) return null;
+  if (params.aircraftId && params.aircraftId !== VIRTUAL_AIRCRAFT_OPTION_ID) return null;
+  if (!params.hasVirtualAircraft && params.aircraftId !== VIRTUAL_AIRCRAFT_OPTION_ID) return null;
   if (statusAllowsVirtualAircraft(params.status)) return null;
   return VIRTUAL_AIRCRAFT_NEEDS_REAL_MESSAGE;
 }
