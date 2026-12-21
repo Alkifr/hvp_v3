@@ -33,6 +33,7 @@ export type RemainingRefValues = {
   name: string;
   isActive: boolean;
   color: string;
+  eventTypeKind: "EVENT" | "OCCUPANCY";
   sortOrder: number;
   allowsAutoInProgress: boolean;
   manualOnly: boolean;
@@ -97,6 +98,116 @@ function scopeLabel(v: unknown) {
 
 function unitLabel(v: unknown) {
   return SCORE_UNIT[String(v)] ?? String(v ?? "—");
+}
+
+export type ScoreRuleRow = {
+  id: string;
+  code?: string | null;
+  name?: string | null;
+  category?: string | null;
+  scope?: string | null;
+  value?: number | null;
+  unit?: string | null;
+  isActive?: boolean;
+  profile?: { id?: string | null; name?: string | null } | null;
+};
+
+export function ScoreRulesLibrary(props: {
+  profiles: Array<{ id: string; code?: string | null; name?: string | null; isDefault?: boolean }>;
+  rows: ScoreRuleRow[];
+  profileId: string;
+  selectedId: string;
+  canAdd: boolean;
+  detail: ReactNode;
+  onSelectProfile: (id: string) => void;
+  onOpen: (row: ScoreRuleRow) => void;
+  onAdd: () => void;
+}) {
+  const [profileQuery, setProfileQuery] = useState("");
+  const [ruleQuery, setRuleQuery] = useState("");
+  const profileText = profileQuery.trim().toLowerCase();
+  const ruleText = ruleQuery.trim().toLowerCase();
+  const profiles = props.profiles.filter((profile) => {
+    if (!profileText) return true;
+    return `${profile.name ?? ""} ${profile.code ?? ""}`.toLowerCase().includes(profileText);
+  });
+  const rows = props.rows.filter((row) => {
+    if (!ruleText) return true;
+    return `${row.name ?? ""} ${row.code ?? ""} ${row.profile?.name ?? ""} ${categoryLabel(row.category)} ${scopeLabel(row.scope)}`.toLowerCase().includes(ruleText);
+  });
+
+  return (
+    <div className="refAircraftAdmin">
+      <div className="refAircraftStack">
+        <section className="card refPickCard">
+          <div className="refPickHead">
+            <strong>Профиль</strong>
+            <span className="muted">{profiles.length}</span>
+          </div>
+          <div className="refPickSearch">
+            <input value={profileQuery} placeholder="Поиск профиля" onChange={(e) => setProfileQuery(e.target.value)} />
+          </div>
+          <div className="refPickScroll refPickScrollShort">
+            <button type="button" className={`refPickRow${props.profileId ? "" : " refPickRowActive"}`} onClick={() => props.onSelectProfile("")}>
+              <span>Все профили</span>
+              <span className="muted">без фильтра</span>
+            </button>
+            {profiles.map((profile) => (
+              <button
+                key={profile.id}
+                type="button"
+                className={`refPickRow${props.profileId === profile.id ? " refPickRowActive" : ""}`}
+                onClick={() => props.onSelectProfile(profile.id)}
+              >
+                <span>{profile.name || "—"}</span>
+                <span className="muted">{profile.isDefault ? "по умолчанию" : ""}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+        <section className="card refPickCard">
+          <div className="refPickHead">
+            <strong>Правила</strong>
+            <span className="refPickHeadActions">
+              <span className="muted">{rows.length}</span>
+              {props.canAdd ? (
+                <button type="button" className="btn btnPrimary" onClick={props.onAdd}>
+                  + Добавить
+                </button>
+              ) : null}
+            </span>
+          </div>
+          <div className="refPickSearch">
+            <input value={ruleQuery} placeholder="Поиск правила" onChange={(e) => setRuleQuery(e.target.value)} />
+          </div>
+          <div className="refPickScroll refPickScrollTall">
+            {rows.length === 0 ? (
+              <div className="refPickEmpty muted">
+                {ruleText ? "Ничего не найдено." : props.profileId ? "Нет правил для выбранного профиля." : "Нет правил."}
+              </div>
+            ) : (
+              rows.map((row) => (
+                <button
+                  key={row.id}
+                  type="button"
+                  className={`refPickRow${props.selectedId === row.id ? " refPickRowActive" : ""}`}
+                  onClick={() => props.onOpen(row)}
+                >
+                  <span>{row.name || "—"}</span>
+                  <span className="muted">
+                    {props.profileId
+                      ? `${categoryLabel(row.category)} · ${row.value ?? 0}`
+                      : row.profile?.name || row.code || ""}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        </section>
+      </div>
+      <div className="refAircraftDetail">{props.detail}</div>
+    </div>
+  );
 }
 
 function lineBaseLabel(v: unknown) {
@@ -209,12 +320,13 @@ export function RemainingRefTable(props: {
   if (props.kind === "event-types") {
     return (
       <DataTable
-        headers={["Название", "Код", "Цвет", "Статус"]}
+        headers={["Название", "Код", "Вид", "Цвет", "Статус"]}
         rows={props.rows.map((row) => ({
           ...open(row),
           cells: [
             <strong key="n">{row.name || "—"}</strong>,
             codeCell(row.code),
+            row.kind === "OCCUPANCY" ? "Занятость" : "Событие",
             colorCell(row.color),
             activeMark(row.isActive !== false)
           ]
@@ -764,7 +876,7 @@ export function RemainingRefCard(props: {
     const codeError = text(v.code, "Укажите код", 32);
     const nameError = text(v.name, "Укажите название", 200);
     const colorError = /^#[0-9a-fA-F]{6}$/i.test(v.color.trim()) ? "" : "Укажите цвет #RRGGBB";
-    const dirty = baseDirty || v.color !== initial.current.color;
+    const dirty = baseDirty || v.color !== initial.current.color || v.eventTypeKind !== initial.current.eventTypeKind;
     return shell({
       titleId: "eventTypeCardTitle",
       kicker: "Справочники · Типы событий",
@@ -786,6 +898,19 @@ export function RemainingRefCard(props: {
           <TextField label="Код" value={v.code} maxLength={32} error={show(codeError)} disabled={!props.canEdit} autoFocus spellCheck={false} onChange={(code) => props.onChange({ code })} />
           <TextField label="Название" value={v.name} maxLength={200} error={show(nameError)} disabled={!props.canEdit} onChange={(name) => props.onChange({ name })} />
           <ColorField label="Цвет" value={v.color} error={show(colorError)} disabled={!props.canEdit} onChange={(color) => props.onChange({ color })} />
+          <Field label="Вид">
+            <div className="spaceHoldScope">
+              <label>
+                <input type="radio" name="eventTypeKind" checked={v.eventTypeKind !== "OCCUPANCY"} disabled={!props.canEdit} onChange={() => props.onChange({ eventTypeKind: "EVENT" })} />
+                Событие
+              </label>
+              <label>
+                <input type="radio" name="eventTypeKind" checked={v.eventTypeKind === "OCCUPANCY"} disabled={!props.canEdit} onChange={() => props.onChange({ eventTypeKind: "OCCUPANCY" })} />
+                Занятость
+              </label>
+            </div>
+          </Field>
+          <p className="muted">Занятость закрывает ангар или место на период. Борт и тип ВС для неё не нужны. Без места занят весь ангар.</p>
           {activeSwitch()}
         </>
       )
@@ -1045,7 +1170,7 @@ function statusText(active: boolean) {
 export function downloadRemainingRefXlsx(kind: RemainingRefKind, rows: any[]) {
   const sorted = [...rows].sort((a, b) => String(a.name ?? a.code ?? "").localeCompare(String(b.name ?? b.code ?? ""), "ru"));
   if (kind === "event-types") {
-    sheet("Типы событий", "event-types.xlsx", sorted.map((row) => ({ Код: row.code ?? "", Название: row.name ?? "", Цвет: row.color ?? "", Статус: statusText(row.isActive !== false) })), [16, 32, 12, 14]);
+    sheet("Типы событий", "event-types.xlsx", sorted.map((row) => ({ Код: row.code ?? "", Название: row.name ?? "", Вид: row.kind === "OCCUPANCY" ? "Занятость" : "Событие", Цвет: row.color ?? "", Статус: statusText(row.isActive !== false) })), [16, 32, 16, 12, 14]);
   } else if (kind === "event-statuses") {
     sheet("Статусы", "event-statuses.xlsx", sorted.map((row) => ({ Код: row.code ?? "", Название: row.name ?? "", Цвет: row.color ?? "", Порядок: row.sortOrder ?? "", "В форме": row.selectable === false || row.isActive === false ? "Нет" : "Да", "Авто в работе": row.allowsAutoInProgress ? "Да" : "Нет", "Только вручную": row.manualOnly ? "Да" : "Нет" })), [24, 32, 12, 12, 12, 16, 16]);
   } else if (kind === "placement-priorities") {

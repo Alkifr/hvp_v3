@@ -4,6 +4,7 @@ import { EventStatus } from "./eventStatusCatalog.js";
 
 import {
   isVirtualAircraftPlaceholder,
+  isVirtualTailToken,
   statusAllowsVirtualAircraft,
   VIRTUAL_AIRCRAFT_LABEL,
   virtualAircraftDisplayLabel
@@ -24,6 +25,13 @@ test("placeholder is virtual only without a real aircraftId", () => {
   assert.equal(isVirtualAircraftPlaceholder({ aircraftId: null, virtualAircraft: { label: "old" } }), true);
   assert.equal(isVirtualAircraftPlaceholder({ aircraftId: "a1", virtualAircraft: { label: "old" } }), false);
   assert.equal(isVirtualAircraftPlaceholder({ aircraftId: null, virtualAircraft: null }), false);
+});
+
+test("import accepts VIRT tokens and ignores a real tail", () => {
+  assert.equal(isVirtualTailToken("virt"), true);
+  assert.equal(isVirtualTailToken("ВИРТ"), true);
+  assert.equal(isVirtualTailToken("RA-73001"), false);
+  assert.equal(isVirtualTailToken(""), false);
 });
 
 test("display label is always VIRT", () => {

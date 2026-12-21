@@ -3,6 +3,8 @@ import test from "node:test";
 
 import {
   applyFileDuplicateWarnings,
+  chunkImportRows,
+  EVENT_IMPORT_PREVIEW_CHUNK_SIZE,
   FILE_DUPLICATE_WARNING_PREFIX,
   rowHasProbableDuplicate,
   type EventImportPreviewRow
@@ -56,4 +58,11 @@ test("file duplicates are joined across preview chunks and keep the plan warning
   assert.equal(rowHasProbableDuplicate(rows[1]!), true);
   assert.equal(rowHasProbableDuplicate(rows[2]!), false);
   assert.equal(rowHasProbableDuplicate({ warnings: ["Вероятный дубль в плане: уже есть."] }), true);
+});
+
+test("preview keeps a migration workbook of 1541 rows in one occupancy check", () => {
+  const rows = Array.from({ length: 1541 }, (_, index) => index);
+  const chunks = chunkImportRows(rows, EVENT_IMPORT_PREVIEW_CHUNK_SIZE);
+  assert.equal(chunks.length, 1);
+  assert.equal(chunks[0]?.length, 1541);
 });

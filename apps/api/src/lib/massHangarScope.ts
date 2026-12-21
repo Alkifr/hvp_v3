@@ -32,10 +32,10 @@ export type MassHangarSearch = {
 };
 
 /**
- * Пустой список — все активные ангары.
- * strictHangars не передан или true — только выбранные активные ангары.
- * strictHangars false — выбранные ангары предпочтительны, остальные активные остаются запасными.
- * Если выбраны только неактивные или неизвестные ангары и ограничение жёсткое, кандидатов нет.
+ * Пустой список — все ангары, переданные как доступные для расстановки.
+ * strictHangars не передан или true — только выбранные доступные ангары.
+ * strictHangars false — выбранные ангары предпочтительны, остальные доступные остаются запасными.
+ * Если выбраны только недоступные или неизвестные ангары и ограничение жёсткое, кандидатов нет.
  */
 export function resolveMassHangarSearch(params: {
   strictHangars?: boolean;
@@ -77,15 +77,29 @@ export function resolveMassHangarSearch(params: {
 export function pickScopedPlacement<T extends { hangarId: string; priorityScore?: number }>(
   entries: readonly T[],
   slotFor: (entry: T) => number | null,
-  options?: { preferredHangarIds?: ReadonlySet<string>; strict?: boolean }
+  options?: { preferredHangarIds?: ReadonlySet<string>; strict?: boolean; intendedStartMs?: number }
 ): { entry: T; slot: number } | null {
+  const intendedStartMs = options?.intendedStartMs;
+  const preferClosest = intendedStartMs != null && Number.isFinite(intendedStartMs);
   const pickAmong = (pool: readonly T[]) => {
     let best: { entry: T; slot: number; score: number } | null = null;
     for (const entry of pool) {
       const slot = slotFor(entry);
       if (slot == null) continue;
       const score = entry.priorityScore ?? 0;
-      if (!best || score > best.score || (score === best.score && slot < best.slot)) {
+      if (!best) {
+        best = { entry, slot, score };
+        continue;
+      }
+      if (preferClosest) {
+        const dist = Math.abs(slot - intendedStartMs);
+        const bestDist = Math.abs(best.slot - intendedStartMs);
+        if (dist < bestDist || (dist === bestDist && (score > best.score || (score === best.score && slot > best.slot)))) {
+          best = { entry, slot, score };
+        }
+        continue;
+      }
+      if (score > best.score || (score === best.score && slot < best.slot)) {
         best = { entry, slot, score };
       }
     }

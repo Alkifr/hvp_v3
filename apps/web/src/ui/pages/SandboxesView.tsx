@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { apiDelete, apiGet, apiPatch, apiPost, getActiveSandboxId, setActiveSandboxId } from "../../lib/api";
@@ -6,6 +6,11 @@ import { formatMskDateTime, fromInputMskOptional, toInputMsk } from "../../lib/l
 import { sandboxIsArchived, type SandboxSummary } from "../components/SandboxSwitcher";
 import { SwitchToggle } from "../components/SwitchToggle";
 import { grantAccessToUsers, isAllUsersShare, UserSharePicker, type DirectoryUser } from "../components/UserSharePicker";
+import {
+  defaultPromoteSelection,
+  promoteEventSelectable,
+  selectAllPromoteEvents
+} from "../../lib/sandboxPromoteSelect";
 
 type CopyScope = "full" | "range";
 type SandboxTab = "mine" | "shared" | "archived";
@@ -851,29 +856,37 @@ function PromoteSandboxModal({
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [diff, setDiff] = useState<DiffResponse | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewPending, setPreviewPending] = useState(false);
+  const [page, setPage] = useState(0);
+  const selectAllRef = useRef<HTMLInputElement | null>(null);
+  const pageSize = 80;
 
   const loadDiff = async () => {
     setPreviewError(null);
+    setPreviewPending(true);
     try {
       const fromIso = fromInputLocal(from).toISOString();
       const toIso = fromInputLocal(to).toISOString();
       const data = await apiGet<DiffResponse>(`/api/sandboxes/${sandbox.id}/diff?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}`);
       setDiff(data);
-      const next: Record<string, boolean> = {};
-      for (const it of data.items) next[it.sandboxEventId] = it.category === "newOnly";
-      setSelected(next);
+      setSelected(defaultPromoteSelection(data.items));
+      setPage(0);
     } catch (e: any) {
       setPreviewError(String(e?.message ?? e));
       setDiff(null);
+    } finally {
+      setPreviewPending(false);
     }
   };
 
   const promoteM = useMutation({
     mutationFn: async () => {
-      const items = (diff?.items ?? []).map((it) => ({
-        sandboxEventId: it.sandboxEventId,
-        action: (it.category !== "conflictSameStand" && selected[it.sandboxEventId] ? "add" : "skip") as "add" | "skip"
-      }));
+      const items = (diff?.items ?? [])
+        .filter((it) => promoteEventSelectable(it.category) && selected[it.sandboxEventId])
+        .map((it) => ({
+          sandboxEventId: it.sandboxEventId,
+          action: "add" as const
+        }));
       return await apiPost<{ ok: boolean; promoted: number; deletedProd: number; createdReservations: number; createdTows: number }>(
         `/api/sandboxes/${sandbox.id}/promote`,
         {
@@ -892,6 +905,19 @@ function PromoteSandboxModal({
   });
 
   const selectedCount = useMemo(() => Object.values(selected).filter(Boolean).length, [selected]);
+  const selectableItems = useMemo(
+    () => (diff?.items ?? []).filter((item) => promoteEventSelectable(item.category)),
+    [diff]
+  );
+  const allSelectableSelected =
+    selectableItems.length > 0 && selectableItems.every((item) => selected[item.sandboxEventId]);
+  const someSelectableSelected = selectableItems.some((item) => selected[item.sandboxEventId]);
+  const pageCount = Math.max(1, Math.ceil((diff?.items.length ?? 0) / pageSize));
+  const pageItems = (diff?.items ?? []).slice(page * pageSize, page * pageSize + pageSize);
+
+  useEffect(() => {
+    if (selectAllRef.current) selectAllRef.current.indeterminate = someSelectableSelected && !allSelectableSelected;
+  }, [someSelectableSelected, allSelectableSelected]);
 
   return (
     <ModalShell title={`Перенести «${sandbox.name}» в рабочий контур`} onClose={() => !promoteM.isPending && onClose()}>
@@ -905,7 +931,9 @@ function PromoteSandboxModal({
             <span>По</span>
             <input className="refInput" type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />
           </label>
-          <button type="button" className="btn btnPrimary" onClick={() => void loadDiff()}>Загрузить предпросмотр</button>
+          <button type="button" className="btn btnPrimary" onClick={() => void loadDiff()} disabled={previewPending || promoteM.isPending}>
+            {previewPending ? "Загружаем…" : "Загрузить предпросмотр"}
+          </button>
         </div>
 
         {previewError ? <div className="errorMsg">{previewError}</div> : null}
@@ -919,6 +947,18 @@ function PromoteSandboxModal({
               <span className="sandboxPromoteChip neutral">В проде за период: {diff.summary.prodEventsInRange}</span>
               <span className="sandboxPromoteChip selected">Выбрано: {selectedCount}</span>
             </div>
+
+            <label className="sandboxPromoteSelectAll">
+              <input
+                ref={selectAllRef}
+                type="checkbox"
+                checked={allSelectableSelected}
+                disabled={selectableItems.length === 0 || promoteM.isPending}
+                onChange={(e) => setSelected(selectAllPromoteEvents(diff.items, e.target.checked))}
+              />
+              <span>Выделить все</span>
+              <span className="muted small">Новые и отменённые события. Конфликт места перенести нельзя.</span>
+            </label>
 
             <div className="sandboxPromoteTableWrap">
               <table className="sandboxPromoteTable">
@@ -937,7 +977,7 @@ function PromoteSandboxModal({
                   {diff.items.length === 0 ? (
                     <tr><td colSpan={7} className="muted">Нет событий в песочнице за выбранный период</td></tr>
                   ) : null}
-                  {diff.items.map((it) => (
+                  {pageItems.map((it) => (
                     <tr
                       key={it.sandboxEventId}
                       className={
@@ -951,8 +991,8 @@ function PromoteSandboxModal({
                       <td>
                         <input
                           type="checkbox"
-                          checked={it.category !== "conflictSameStand" && Boolean(selected[it.sandboxEventId])}
-                          disabled={it.category === "conflictSameStand"}
+                          checked={promoteEventSelectable(it.category) && Boolean(selected[it.sandboxEventId])}
+                          disabled={!promoteEventSelectable(it.category) || promoteM.isPending}
                           onChange={(e) => setSelected((prev) => ({ ...prev, [it.sandboxEventId]: e.target.checked }))}
                         />
                       </td>
@@ -968,7 +1008,7 @@ function PromoteSandboxModal({
                       <td>
                         {it.title}
                         <div className="muted small">
-                          {it.eventTypeName ?? ""}{it.status === "CANCELLED" ? " · не выбирается автоматически" : ""}
+                          {it.eventTypeName ?? ""}{it.category === "cancelled" ? " · можно выбрать вручную или через «Выделить все»" : ""}
                         </div>
                       </td>
                       <td>{it.aircraftLabel}</td>
@@ -988,6 +1028,24 @@ function PromoteSandboxModal({
                 </tbody>
               </table>
             </div>
+            {diff.items.length > pageSize ? (
+              <div className="sandboxPromotePager">
+                <button type="button" className="btn btnSmall" disabled={page === 0} onClick={() => setPage((value) => Math.max(0, value - 1))}>
+                  Назад
+                </button>
+                <span className="muted small">
+                  {page * pageSize + 1}–{Math.min(diff.items.length, (page + 1) * pageSize)} из {diff.items.length}
+                </span>
+                <button
+                  type="button"
+                  className="btn btnSmall"
+                  disabled={page + 1 >= pageCount}
+                  onClick={() => setPage((value) => Math.min(pageCount - 1, value + 1))}
+                >
+                  Дальше
+                </button>
+              </div>
+            ) : null}
 
             <div className="sandboxPromoteDangerZone">
               {canDeleteProd ? (

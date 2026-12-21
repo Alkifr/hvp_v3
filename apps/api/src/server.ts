@@ -34,6 +34,7 @@ import { prunePresenceEvents } from "./lib/userPresence.js";
 import { flushRequestLive, noteLive } from "./lib/liveBus.js";
 import { isMutatingHttpMethod } from "./lib/writeBlocked.js";
 import { liveRoutes } from "./routes/live.js";
+import { stopMassSolverProcess } from "./lib/massSolverProcess.js";
 
 export async function buildServer() {
   const app = Fastify({
@@ -138,6 +139,7 @@ export async function buildServer() {
 
   app.addHook("onClose", async () => {
     clearInterval(maintenanceTimer);
+    await stopMassSolverProcess();
   });
 
   return app;

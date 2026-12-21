@@ -10,6 +10,8 @@ import {
   toDateInputValue
 } from "../../lib/aircraftAge";
 import { parseHashPage } from "../../lib/eventDeepLink";
+import { nextHangarCode } from "../../lib/hangarCode";
+import { filterStandCatalog, standCatalogStand } from "../../lib/standCatalogFilter";
 import { parseRefViewShare, syncRefViewHash, type RefShareKind } from "../../lib/viewShareUrl";
 import { authMe } from "../auth/authApi";
 import { DraftNumberInput } from "../components/DraftNumberInput";
@@ -25,7 +27,7 @@ import {
   PaletteCardModal,
   PaletteTable
 } from "./FleetRefCards";
-import { downloadRemainingRefXlsx, isRemainingRefKind, RemainingRefCard, RemainingRefTable, type RemainingRefKind, type RemainingRefValues } from "./CatalogRefCards";
+import { downloadRemainingRefXlsx, isRemainingRefKind, RemainingRefCard, RemainingRefTable, ScoreRulesLibrary, type RemainingRefKind, type RemainingRefValues } from "./CatalogRefCards";
 import { LayoutCardModal, LayoutsLibrary, StandCardModal, StandsLibrary } from "./LayoutStandCards";
 import { OperatorCardModal, OperatorsTable } from "./OperatorCard";
 import { TowNormCardModal, TowNormsTable, type TowNormRow } from "./TowNormsTable";
@@ -371,11 +373,11 @@ function downloadHangarsXlsx(
       Код: row.code ?? "",
       Название: row.name ?? "",
       Станция: row.station ?? "",
-      Тип: row.isPhysical === false ? "Внешний MRO" : "Физический",
+      Тип: row.isPhysical === false ? "Виртуальная площадка" : "Физический",
       Статус: row.isActive === false ? "Неактивен" : "Активен"
     }))
   );
-  sheet["!cols"] = [{ wch: 12 }, { wch: 28 }, { wch: 12 }, { wch: 16 }, { wch: 14 }];
+  sheet["!cols"] = [{ wch: 10 }, { wch: 28 }, { wch: 12 }, { wch: 16 }, { wch: 14 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, sheet, "Ангары");
   XLSX.writeFile(wb, "hangars.xlsx");
@@ -518,7 +520,7 @@ export function ReferenceView() {
   const catalogKind = isPersonnelCatalogKind(kind) || changeReasonCatalog;
   const canCreate = canMutate && !catalogKind;
   const catalogCreateRef = useRef<(() => void) | null>(null);
-  const splitRef = kind === "aircraft" || kind === "stands" || kind === "layouts";
+  const splitRef = kind === "aircraft" || kind === "stands" || kind === "layouts" || kind === "optimization-score-rules";
 
   const url = useMemo(() => `/api/ref/${kind}`, [kind]);
 
@@ -537,6 +539,7 @@ export function ReferenceView() {
   });
 
   const [filterAircraftTypeId, setFilterAircraftTypeId] = useState("");
+  const [filterStandAircraftTypeId, setFilterStandAircraftTypeId] = useState(() => initialShare?.filterAircraftTypeId ?? "");
   const [filterProfileId, setFilterProfileId] = useState("");
   const detailDirtyRef = useRef(false);
   const [filterHangarId, setFilterHangarId] = useState<string>(() => initialShare?.filterHangarId ?? "");
@@ -548,9 +551,10 @@ export function ReferenceView() {
       kind,
       search,
       filterHangarId,
-      filterLayoutId
+      filterLayoutId,
+      filterAircraftTypeId: kind === "stands" ? filterStandAircraftTypeId : ""
     });
-  }, [kind, search, filterHangarId, filterLayoutId]);
+  }, [kind, search, filterHangarId, filterLayoutId, filterStandAircraftTypeId]);
 
   const showFeedback = (type: "success" | "error" | "info", message: string) => {
     setFeedback({ type, message });
@@ -564,8 +568,6 @@ export function ReferenceView() {
 
   const listUrl = useMemo(() => {
     if (kind === "layouts" && filterHangarId) return `/api/ref/layouts?hangarId=${encodeURIComponent(filterHangarId)}`;
-    if (kind === "stands" && filterLayoutId) return `/api/ref/stands?layoutId=${encodeURIComponent(filterLayoutId)}`;
-    if (kind === "stands" && filterHangarId) return `/api/ref/stands?hangarId=${encodeURIComponent(filterHangarId)}`;
     if (kind === "placement-priorities" && filterLayoutId) return `/api/ref/placement-priorities?layoutId=${encodeURIComponent(filterLayoutId)}`;
     if (kind === "placement-priorities" && filterHangarId) return `/api/ref/placement-priorities?hangarId=${encodeURIComponent(filterHangarId)}`;
     if (kind === "optimization-score-rules" && filterProfileId) return `/api/ref/optimization-score-rules?profileId=${encodeURIComponent(filterProfileId)}`;
@@ -573,7 +575,7 @@ export function ReferenceView() {
   }, [kind, filterHangarId, filterLayoutId, filterProfileId, url]);
 
   const listQ = useQuery({
-    queryKey: ["ref", kind, filterHangarId, filterLayoutId, filterProfileId],
+    queryKey: ["ref", kind, kind === "stands" ? "all" : filterHangarId, kind === "stands" ? "" : filterLayoutId, filterProfileId],
     queryFn: () => apiGet<any[]>(listUrl),
     enabled: !catalogKind
   });
@@ -671,6 +673,7 @@ export function ReferenceView() {
   const [fOperatorId, setFOperatorId] = useState("");
   const [fTypeId, setFTypeId] = useState("");
   const [fColor, setFColor] = useState("#3b82f6");
+  const [fEventTypeKind, setFEventTypeKind] = useState<"EVENT" | "OCCUPANCY">("EVENT");
   const [fHangarId, setFHangarId] = useState("");
   const [fLayoutId, setFLayoutId] = useState("");
   const [fDescription, setFDescription] = useState("");
@@ -725,6 +728,7 @@ export function ReferenceView() {
     setFOperatorId(operatorsQ.data?.[0]?.id ?? "");
     setFTypeId(aircraftTypesQ.data?.[0]?.id ?? "");
     setFColor("#3b82f6");
+    setFEventTypeKind("EVENT");
     setFHangarId(hangarsQ.data?.[0]?.id ?? "");
     setFLayoutId(layoutsForStandsQ.data?.[0]?.id ?? "");
     setFDescription("");
@@ -781,6 +785,7 @@ export function ReferenceView() {
       setFCode("");
       setFName("");
       setFColor("#3b82f6");
+      setFEventTypeKind("EVENT");
     } else if (k === "event-statuses") {
       setFCode("");
       setFName("");
@@ -794,7 +799,11 @@ export function ReferenceView() {
       setFDefaultLineBase("");
       setFWithoutAircraftType(false);
     } else if (k === "hangars") {
-      setFCode("");
+      setFCode(
+        nextHangarCode(
+          ((listQ.data?.length ? listQ.data : hangarsQ.data) ?? []).map((row: { code?: string | null }) => String(row.code ?? ""))
+        )
+      );
       setFName("");
       setFStation("");
       setFIsPhysical(true);
@@ -914,6 +923,7 @@ export function ReferenceView() {
     setFOperatorId(String(row.operatorId ?? ""));
     setFTypeId(String(kind === "placement-priorities" ? row.standId ?? "" : row.typeId ?? row.aircraftTypeId ?? ""));
     setFColor(String(row.color ?? (kind === "event-statuses" ? "" : "#3b82f6")));
+    setFEventTypeKind(row.kind === "OCCUPANCY" ? "OCCUPANCY" : "EVENT");
     setFHangarId(String(row.hangarId ?? ""));
     setFLayoutId(String(row.layoutId ?? ""));
     setFDescription(String(row.description ?? ""));
@@ -1034,7 +1044,7 @@ export function ReferenceView() {
         isActive: fIsActive
       };
     if (kind === "event-types")
-      return { code: fCode.trim(), name: fName.trim(), color: fColor.trim() ? fColor.trim() : undefined, isActive: fIsActive };
+      return { code: fCode.trim(), name: fName.trim(), color: fColor.trim() ? fColor.trim() : undefined, kind: fEventTypeKind, isActive: fIsActive };
     if (kind === "event-statuses")
       return {
         ...(mode === "create" ? { code: fCode.trim().toUpperCase().replace(/[\s-]+/g, "_") } : {}),
@@ -1056,7 +1066,7 @@ export function ReferenceView() {
       };
     if (kind === "hangars") {
       return {
-        code: fCode.trim(),
+        code: fCode.trim().toUpperCase(),
         name: fName.trim(),
         station: fStation.trim() ? fStation.trim().toUpperCase() : null,
         isPhysical: fIsPhysical,
@@ -1160,7 +1170,26 @@ export function ReferenceView() {
     });
   }, [listQ.data, search, kind]);
 
-  const totalCount = listQ.data?.length ?? 0;
+  const standScope = useMemo(() => {
+    if (kind !== "stands") return null;
+    return filterStandCatalog({
+      stands: (listQ.data ?? []).map((row) => standCatalogStand(row)),
+      aircraftTypeId: filterStandAircraftTypeId,
+      hangarId: filterHangarId,
+      layoutId: filterLayoutId
+    });
+  }, [filterHangarId, filterLayoutId, filterStandAircraftTypeId, kind, listQ.data]);
+  const totalCount = kind === "stands" && standScope ? standScope.standIds.size : (listQ.data?.length ?? 0);
+
+  useEffect(() => {
+    if (kind !== "stands" || !filterStandAircraftTypeId || !standScope?.restrictHangars || !listQ.data) return;
+    if (filterHangarId && !standScope.hangarIds.has(filterHangarId)) {
+      setFilterHangarId("");
+      setFilterLayoutId("");
+      return;
+    }
+    if (filterLayoutId && !standScope.layoutIds.has(filterLayoutId)) setFilterLayoutId("");
+  }, [filterHangarId, filterLayoutId, filterStandAircraftTypeId, kind, listQ.data, standScope]);
   const effectivePreviewLayoutId = useMemo(() => {
     if (previewLayoutId) return previewLayoutId;
     return "";
@@ -1189,6 +1218,7 @@ export function ReferenceView() {
         name: fName,
         isActive: fIsActive,
         color: fColor,
+        eventTypeKind: fEventTypeKind,
         sortOrder: fSortOrder,
         allowsAutoInProgress: fAllowsAutoInProgress,
         manualOnly: fManualOnly,
@@ -1236,6 +1266,7 @@ export function ReferenceView() {
         if (patch.name != null) setFName(patch.name);
         if (patch.isActive != null) setFIsActive(patch.isActive);
         if (patch.color != null) setFColor(patch.color);
+        if (patch.eventTypeKind != null) setFEventTypeKind(patch.eventTypeKind);
         if (patch.sortOrder != null) setFSortOrder(patch.sortOrder);
         if (patch.allowsAutoInProgress != null) setFAllowsAutoInProgress(patch.allowsAutoInProgress);
         if (patch.manualOnly != null) setFManualOnly(patch.manualOnly);
@@ -1315,6 +1346,7 @@ export function ReferenceView() {
                         setKind(it.kind);
                         setSearch("");
                         setFilterAircraftTypeId("");
+                        setFilterStandAircraftTypeId("");
                         setFilterProfileId("");
                         closeDetail();
                         setFeedback(null);
@@ -1361,6 +1393,27 @@ export function ReferenceView() {
                 </button>
               ) : null}
             </div>
+            {kind === "stands" ? (
+              <label className="refHeaderFilter refStandTypeFilter">
+                <span className="muted">Тип ВС</span>
+                <select
+                  value={filterStandAircraftTypeId}
+                  title="Места без указанного типа подходят для любого борта"
+                  onChange={(e) => setFilterStandAircraftTypeId(e.target.value)}
+                >
+                  <option value="">все</option>
+                  {(aircraftTypesQ.data ?? [])
+                    .filter((type) => type.isActive !== false)
+                    .slice()
+                    .sort((a, b) => a.name.localeCompare(b.name, "ru"))
+                    .map((type) => (
+                      <option key={type.id} value={type.id}>
+                        {aircraftTypeNameLabel(type)}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            ) : null}
             {kind === "placement-priorities" ? (
               <>
                 <label className="refHeaderFilter">
@@ -1392,19 +1445,6 @@ export function ReferenceView() {
                   </select>
                 </label>
               </>
-            ) : null}
-            {kind === "optimization-score-rules" ? (
-              <label className="refHeaderFilter">
-                <span className="muted">Профиль</span>
-                <select value={filterProfileId} onChange={(e) => setFilterProfileId(e.target.value)}>
-                  <option value="">все</option>
-                  {(optimizationProfilesQ.data ?? []).map((profile) => (
-                    <option key={profile.id} value={profile.id}>
-                      {profile.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
             ) : null}
             {isRefCardKind(kind) && kind !== "tow-norms" ? (
               <RefExcelButton
@@ -1973,7 +2013,7 @@ export function ReferenceView() {
                   checked={fIsPhysical}
                   onChange={setFIsPhysical}
                   label="Физический ангар площадки"
-                  hint="Выключите для внешнего MRO / стороннего контура (удобно для потребности на Гантте)."
+                  hint="Выключите для виртуальной площадки. Такие площадки видны для потребности и не участвуют в расстановке."
                 />
               </>
             ) : null}
@@ -2202,9 +2242,11 @@ export function ReferenceView() {
           <StandsLibrary
             hangars={hangarsQ.data ?? []}
             layouts={layoutsForStandsQ.data ?? []}
-            rows={filteredRows}
+            rows={listQ.data ?? []}
             hangarId={filterHangarId}
             layoutId={filterLayoutId}
+            aircraftTypeId={filterStandAircraftTypeId}
+            search={search}
             selectedId={mode === "edit" ? editId : ""}
             canAdd={canMutate}
             onSelectHangar={(id) => {
@@ -2278,6 +2320,27 @@ export function ReferenceView() {
                 />
               ) : (
                 <div className="refDetailEmpty">Выберите место слева или добавьте новое.</div>
+              )
+            }
+          />
+        ) : kind === "optimization-score-rules" ? (
+          <ScoreRulesLibrary
+            profiles={optimizationProfilesQ.data ?? []}
+            rows={filteredRows}
+            profileId={filterProfileId}
+            selectedId={mode === "edit" ? editId : ""}
+            canAdd={canMutate}
+            onSelectProfile={setFilterProfileId}
+            onOpen={(row) => {
+              if ((mode !== "edit" || editId !== row.id) && !confirmLeaveDetail()) return;
+              openEdit(row);
+            }}
+            onAdd={openCreate}
+            detail={
+              mode ? (
+                renderRemainingCard(true)
+              ) : (
+                <div className="refDetailEmpty">Выберите правило слева или добавьте новое.</div>
               )
             }
           />
@@ -2431,6 +2494,9 @@ export function ReferenceView() {
           station={fStation}
           isPhysical={fIsPhysical}
           isActive={fIsActive}
+          takenCodes={(listQ.data ?? [])
+            .filter((row: { id?: string }) => row.id !== editId)
+            .map((row: { code?: string | null }) => String(row.code ?? ""))}
           canEdit={canMutate}
           saving={createM.isPending || updateM.isPending}
           deleting={deleteM.isPending}

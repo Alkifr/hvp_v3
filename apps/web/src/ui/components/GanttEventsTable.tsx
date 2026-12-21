@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import dayjs from "dayjs";
 
 import { apiDelete, apiGet, apiPatch, apiPost } from "../../lib/api";
+import { hangarAllowsStandPlacement, hangarFilterLabel } from "../../lib/hangarPlacement";
 import { EventWatchButton } from "./EventWatchButton";
 import { formatMskDate, formatMskDateTime, fromInputMskDate, fromInputMskOptional, toInputMsk, toInputMskDate } from "../../lib/localDate";
 import {
@@ -28,7 +29,7 @@ import {
   type GanttTableColId,
   type PrimaryCatalogField
 } from "../../lib/ganttTableColumns";
-import { DEADLINE_SLOT_HINT, slotStartAfterDeadline } from "../../lib/deadline";
+import { DEADLINE_SLOT_HINT, isCCheckType, slotStartAfterDeadline } from "../../lib/deadline";
 import {
   CHANGE_REASON_REQUIRED_MESSAGE,
   changeReasonBlocksSave,
@@ -152,7 +153,7 @@ type Aircraft = {
 type AircraftTypeRef = { id: string; icaoType?: string | null; name: string };
 type EventType = { id: string; code: string; name: string; color?: string | null };
 type Workshop = { id: string; code?: string; name: string; isActive?: boolean; defaultLineBase?: "LINE" | "BASE" | null };
-type Hangar = { id: string; name: string };
+type Hangar = { id: string; name: string; isPhysical?: boolean };
 type Layout = {
   id: string;
   name: string;
@@ -1790,6 +1791,7 @@ export function GanttEventsTable(props: {
     ctx: {
       layoutOptions: Layout[];
       standOptions: Stand[];
+      hangarAllowsPlacement: boolean;
       locationLocked: boolean;
       virtualAircraftPending: boolean;
       budgetDisabled: boolean;
@@ -1941,7 +1943,12 @@ export function GanttEventsTable(props: {
             className="evInput ganttTableInput"
             type="datetime-local"
             value={d.startAtLocal}
-            title={slotStartAfterDeadline(d.startAtLocal, d.deadlineAtLocal) ? DEADLINE_SLOT_HINT : undefined}
+            title={
+              isCCheckType(props.eventTypes.find((type) => type.id === d.eventTypeId)) &&
+              slotStartAfterDeadline(d.startAtLocal, d.deadlineAtLocal)
+                ? DEADLINE_SLOT_HINT
+                : undefined
+            }
             onChange={(e) => patchDraft({ startAtLocal: e.target.value })}
           />
         );
@@ -2027,7 +2034,7 @@ export function GanttEventsTable(props: {
             <option value="">— не задан —</option>
             {props.hangars.map((h) => (
               <option key={h.id} value={h.id}>
-                {h.name}
+                {hangarFilterLabel(h)}
               </option>
             ))}
           </select>
@@ -2039,7 +2046,7 @@ export function GanttEventsTable(props: {
           <select
             className="evInput ganttTableInput"
             value={d.layoutId}
-            disabled={!d.hangarId}
+            disabled={!d.hangarId || !ctx.hangarAllowsPlacement}
             onChange={(e) => patchDraft({ layoutId: e.target.value, standId: "" })}
           >
             <option value="">— не задан —</option>
@@ -2058,7 +2065,7 @@ export function GanttEventsTable(props: {
           <select
             className="evInput ganttTableInput"
             value={d.standId}
-            disabled={!d.layoutId}
+            disabled={!d.layoutId || !ctx.hangarAllowsPlacement}
             onChange={(e) => patchDraft({ standId: e.target.value })}
           >
             <option value="">— не выбрано —</option>
@@ -2139,7 +2146,9 @@ export function GanttEventsTable(props: {
   return (
     <div className="ganttTablePanel">
       {localError && !confirmOpen ? <div className="error ganttTableError">{localError}</div> : null}
-      {draft && slotStartAfterDeadline(draft.startAtLocal, draft.deadlineAtLocal) ? (
+      {draft &&
+      isCCheckType(props.eventTypes.find((type) => type.id === draft.eventTypeId)) &&
+      slotStartAfterDeadline(draft.startAtLocal, draft.deadlineAtLocal) ? (
         <div className="ganttTableDeadlineHint" role="status">
           {DEADLINE_SLOT_HINT}
         </div>
@@ -2245,11 +2254,15 @@ export function GanttEventsTable(props: {
                 }
 
                 const d = draft!;
-                const layoutOptions = d.hangarId ? layoutsByHangar.get(d.hangarId) ?? [] : [];
-                const standOptions = d.layoutId ? standsByLayout.get(d.layoutId) ?? [] : [];
+                const hangarAllowsPlacement = hangarAllowsStandPlacement(
+                  props.hangars.find((hangar) => hangar.id === d.hangarId) ?? { isPhysical: true }
+                );
+                const layoutOptions = d.hangarId && hangarAllowsPlacement ? layoutsByHangar.get(d.hangarId) ?? [] : [];
+                const standOptions = d.layoutId && hangarAllowsPlacement ? standsByLayout.get(d.layoutId) ?? [] : [];
                 const ctx = {
                   layoutOptions,
                   standOptions,
+                  hangarAllowsPlacement,
                   locationLocked: d.multiPlacement,
                   virtualAircraftPending: d.hasVirtualAircraft && !d.aircraftId,
                   budgetDisabled: d.planningKind === "UNPLANNED"

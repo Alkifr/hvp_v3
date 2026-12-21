@@ -21,7 +21,18 @@ export function hangarLockKey(sandboxId: string | null | undefined, hangarId: st
  */
 export async function lockOccupancy(tx: LockClient | Prisma.TransactionClient, keys: string[]) {
   const unique = [...new Set(keys.filter((key) => key.length > 0))].sort();
-  for (const key of unique) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+  if (unique.length === 0) return;
+  if (unique.length === 1) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${unique[0]}, 0))`;
+    return;
   }
+  // Один запрос вместо сотен round-trip: ключи уже отсортированы, порядок блокировок сохраняется.
+  await tx.$executeRaw`
+    SELECT pg_advisory_xact_lock(hashtextextended(ordered.k, 0))
+    FROM (
+      SELECT k
+      FROM unnest(${unique}::text[]) AS k
+      ORDER BY k
+    ) AS ordered
+  `;
 }

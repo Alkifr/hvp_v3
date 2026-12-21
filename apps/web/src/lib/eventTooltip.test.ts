@@ -13,6 +13,7 @@ function model(patch: Partial<EventTooltipModel> = {}): EventTooltipModel {
     operationalPeriod: "01.10.2026 08:00 – 03.10.2026 18:00",
     workshop: "Цех ТО",
     maintenanceType: "C-Check",
+    cCheck: true,
     deadlineFilled: true,
     hasTows: true,
     status: "IN_PROGRESS",
@@ -156,6 +157,21 @@ test("the bar mark skips an empty deadline and empty budget labor", () => {
     })
   );
   assert.deepEqual(lines, []);
+});
+
+test("a late slot warns only on a C-check", () => {
+  const late = { deadlineFilled: true, slotAfterDeadline: true };
+  assert.equal(eventWarningLines(model(late)).some((item) => item.id === "slot-deadline"), true);
+  assert.equal(
+    eventWarningLines(model({ ...late, cCheck: false, maintenanceType: "A-check" })).some((item) => item.id === "slot-deadline"),
+    false
+  );
+});
+
+test("tow while the aircraft stands in a hangar stays off the bar mark", () => {
+  const input = model({ inHangar: true, hasTows: true });
+  assert.equal(eventWarningLines(input).some((item) => item.id === "tow-in-hangar"), true);
+  assert.equal(barPlannerWarnings(input).some((item) => item.id === "tow-in-hangar"), false);
 });
 
 test("hangar without a tow asks for tows and does not claim the aircraft is being towed", () => {

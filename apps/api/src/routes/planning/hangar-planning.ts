@@ -6,6 +6,7 @@ import { assertPermission } from "../../lib/rbac.js";
 import { UserMsg } from "../../lib/userErrors.js";
 import { zDateTime, zUuid } from "../../lib/zod.js";
 import { canWriteInContext, sandboxFilter } from "../../plugins/sandbox.js";
+import { hangarAllowsStandPlacement } from "../../lib/hangarPlacement.js";
 
 function assertCanWriteEvent(req: any) {
   if (req.sandbox) {
@@ -32,6 +33,7 @@ type SummaryEvent = {
   bodyType: BodyType;
   eventTypeId: string | null;
   eventTypeName: string | null;
+  occupancy?: boolean;
   updatedAt?: Date;
   startAt: Date;
   endAt: Date;
@@ -60,7 +62,10 @@ function isActiveAt(startAt: Date, endAt: Date, at: Date): boolean {
 }
 
 function aircraftLabel(event: any): string {
-  return event.aircraft?.tailNumber ?? (event.virtualAircraft ? "VIRT" : "—");
+  const tail = event.aircraft?.tailNumber ?? (event.virtualAircraft ? "VIRT" : "");
+  if (tail) return tail;
+  if (event.eventType?.kind === "OCCUPANCY") return event.title || "Занятость";
+  return "—";
 }
 
 function eventBodyType(event: any, bodyTypeByAircraftTypeId: Map<string, BodyType>): BodyType {
@@ -115,6 +120,7 @@ function buildSummaryEvent(event: any, bodyTypeByAircraftTypeId: Map<string, Bod
     bodyType: eventBodyType(event, bodyTypeByAircraftTypeId),
     eventTypeId: eventEventTypeId(event),
     eventTypeName: event.eventType?.name ?? null,
+    occupancy: event.eventType?.kind === "OCCUPANCY",
     updatedAt: event.updatedAt,
     startAt: event.startAt,
     endAt: event.endAt,
@@ -135,6 +141,7 @@ function summaryEventFields(e: any, bodyTypeByAircraftTypeId: Map<string, BodyTy
     bodyType: eventBodyType(e, bodyTypeByAircraftTypeId),
     eventTypeId: eventEventTypeId(e),
     eventTypeName: e.eventType?.name ?? null,
+    occupancy: e.eventType?.kind === "OCCUPANCY",
     updatedAt: e.updatedAt
   };
 }
@@ -254,9 +261,9 @@ export const hangarPlanningRoutes: FastifyPluginAsync = async (app) => {
       .parse(req.query ?? {});
 
     const selectedLayoutIds = new Set(query.layoutIds ?? []);
-    const [layouts, events, aircraftTypes] = await Promise.all([
+    const [layouts, events, aircraftTypes, spaceHolds] = await Promise.all([
       app.prisma.hangarLayout.findMany({
-        where: { isActive: true },
+        where: { isActive: true, hangar: { isPhysical: true } },
         include: {
           hangar: true,
           stands: {
@@ -282,7 +289,15 @@ export const hangarPlanningRoutes: FastifyPluginAsync = async (app) => {
         },
         orderBy: [{ startAt: "asc" }]
       }),
-      app.prisma.aircraftType.findMany({ select: { id: true, bodyType: true } })
+      app.prisma.aircraftType.findMany({ select: { id: true, bodyType: true } }),
+      app.prisma.spaceHold.findMany({
+        where: {
+          ...sandboxFilter(req as any),
+          startAt: { lt: query.to },
+          endAt: { gt: query.from }
+        },
+        orderBy: [{ startAt: "asc" }]
+      })
     ]);
 
     const bodyTypeByAircraftTypeId = new Map<string, BodyType>(
@@ -343,13 +358,22 @@ export const hangarPlanningRoutes: FastifyPluginAsync = async (app) => {
       let occupiedMsTotal = 0;
       let occupiedNow = 0;
       const standSummaries = stands.map((stand: any) => {
-        const reservationsOnStand = summaryEvents.filter((e) => e.reservation?.standId === stand.id);
-        const occupiedMs = reservationsOnStand.reduce(
-          (sum, e) => sum + overlapMs(e.startAt, e.endAt, query.from, query.to),
-          0
+        const reservationsOnStand = summaryEvents.filter(
+          (e) => e.reservation?.standId === stand.id || (e.occupancy && !e.reservation?.standId && e.hangarId === layout.hangarId)
         );
+        const holdsOnStand = spaceHolds.filter((hold) => {
+          if (hold.hangarId !== layout.hangarId) return false;
+          if (!hold.standId) return true;
+          if (hold.layoutId && hold.layoutId !== layout.id) return true;
+          return hold.standId === stand.id;
+        });
+        const occupiedMs =
+          reservationsOnStand.reduce((sum, e) => sum + overlapMs(e.startAt, e.endAt, query.from, query.to), 0) +
+          holdsOnStand.reduce((sum, hold) => sum + overlapMs(hold.startAt, hold.endAt, query.from, query.to), 0);
         const atEvents = query.at ? reservationsOnStand.filter((e) => isActiveAt(e.startAt, e.endAt, query.at!)) : [];
-        if (atEvents.length > 0) occupiedNow += 1;
+        const holdNow = query.at ? holdsOnStand.filter((hold) => isActiveAt(hold.startAt, hold.endAt, query.at!)) : holdsOnStand;
+        if (query.at && (atEvents.length > 0 || holdNow.length > 0)) occupiedNow += 1;
+        const activeHold = holdNow[0] ?? null;
         occupiedMsTotal += occupiedMs;
         return {
           id: stand.id,
@@ -364,6 +388,22 @@ export const hangarPlanningRoutes: FastifyPluginAsync = async (app) => {
           rotate: stand.rotate,
           utilizationPct: Math.min(100, (occupiedMs / periodMs) * 100),
           occupiedAt: atEvents[0] ?? null,
+          holdAt: activeHold
+            ? {
+                id: activeHold.id,
+                title: activeHold.title,
+                scope: activeHold.standId ? (activeHold.standId === stand.id ? "stand" : "layout") : "hangar",
+                startAt: activeHold.startAt.toISOString(),
+                endAt: activeHold.endAt.toISOString()
+              }
+            : null,
+          holds: holdsOnStand.map((hold) => ({
+            id: hold.id,
+            title: hold.title,
+            scope: !hold.standId ? "hangar" : hold.standId === stand.id ? "stand" : "layout",
+            startAt: hold.startAt.toISOString(),
+            endAt: hold.endAt.toISOString()
+          })),
           reservations: reservationsOnStand
         };
       });
@@ -418,7 +458,7 @@ export const hangarPlanningRoutes: FastifyPluginAsync = async (app) => {
       }, 0)
     }));
 
-    // Только ангары без активных схем в БД (внешние MRO и т.п.)
+    // Ангары без схем расстановки и виртуальные площадки: события видны для потребности
     const allHangars = await app.prisma.hangar.findMany({
       where: { isActive: true },
       orderBy: { name: "asc" }
@@ -488,6 +528,14 @@ export const hangarPlanningRoutes: FastifyPluginAsync = async (app) => {
         hangarId: zUuid
       })
       .parse(req.body);
+
+    const hangar = await app.prisma.hangar.findUnique({
+      where: { id: body.hangarId },
+      select: { id: true, isPhysical: true }
+    });
+    if (!hangarAllowsStandPlacement(hangar)) {
+      throw app.httpErrors.badRequest(UserMsg.VIRTUAL_HANGAR_NO_PLACEMENT);
+    }
 
     const [event, layouts, aircraftTypes, reservations] = await Promise.all([
       app.prisma.maintenanceEvent.findFirst({
@@ -684,7 +732,8 @@ export const hangarPlanningRoutes: FastifyPluginAsync = async (app) => {
       locks.push({ layoutId: r.layoutId, startAt: r.startAt, endAt: r.endAt });
       layoutLocksByHangar.set(r.layout.hangarId, locks);
     }
-    const standOptions = layouts.flatMap((layout: any) =>
+    const placementLayouts = layouts.filter((layout: any) => hangarAllowsStandPlacement(layout.hangar));
+    const standOptions = placementLayouts.flatMap((layout: any) =>
       (layout.stands ?? []).map((stand: any) => ({
         hangarId: layout.hangarId,
         hangarName: layout.hangar.name,

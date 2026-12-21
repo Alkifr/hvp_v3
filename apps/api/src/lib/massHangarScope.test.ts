@@ -81,6 +81,20 @@ test("flexible placement uses another active hangar only when preferred hangars 
   assert.equal(picked?.entry.hangarId, "other");
 });
 
+test("even spread prefers the slot closest to the planned start", () => {
+  const entries = [
+    { hangarId: "early", priorityScore: 550 },
+    { hangarId: "late", priorityScore: 550 }
+  ];
+  const picked = pickScopedPlacement(
+    entries,
+    (entry) => (entry.hangarId === "early" ? 10 : 90),
+    { intendedStartMs: 100 }
+  );
+  assert.equal(picked?.entry.hangarId, "late");
+  assert.equal(picked?.slot, 90);
+});
+
 test("strict placement with no allowed hangar does not use the remaining stands", () => {
   const picked = pickScopedPlacement([{ hangarId: "other", priorityScore: 10 }], () => 1, {
     preferredHangarIds: new Set(),

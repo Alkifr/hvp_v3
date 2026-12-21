@@ -17,6 +17,7 @@ import { Chart } from "react-chartjs-2";
 import dayjs from "dayjs";
 
 import { apiGet } from "../../lib/api";
+import { hangarFilterLabel } from "../../lib/hangarPlacement";
 import { isValidDateInput } from "../../lib/dateInput";
 import { exportCompareExcel, exportTatExcel, exportUtilizationExcel } from "../../lib/analyticsExcel";
 import { MultiSelectDropdown } from "../components/MultiSelectDropdown";
@@ -613,7 +614,7 @@ export function AnalyticsView() {
 
     const hangars: RefOption[] = (hangarsQ.data ?? [])
       .filter((h) => filterSeedRows.length === 0 || hangarIdSet.has(h.id) || filterHangarIds.includes(h.id))
-      .map((h) => ({ id: h.id, label: h.isPhysical === false ? `${h.name} (MRO)` : h.name }))
+      .map((h) => ({ id: h.id, label: hangarFilterLabel(h) }))
       .sort((a, b) => a.label.localeCompare(b.label, "ru"));
 
     const operators: RefOption[] = (operatorsQ.data ?? [])

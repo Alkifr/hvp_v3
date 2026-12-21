@@ -38,7 +38,8 @@ const VIEW_SHARE_KEYS = new Set([
   "kind",
   "q",
   "layout",
-  "hsort"
+  "hsort",
+  "act"
 ]);
 
 export type GanttViewShare = {
@@ -450,6 +451,7 @@ export type RefViewShare = {
   search: string;
   filterHangarId: string;
   filterLayoutId: string;
+  filterAircraftTypeId: string;
 };
 
 function parseRefKind(raw: string | null): RefShareKind {
@@ -462,7 +464,8 @@ export function parseRefViewShare(query: URLSearchParams): RefViewShare | null {
     kind: parseRefKind(query.get("kind")),
     search: query.get("q")?.trim() ?? "",
     filterHangarId: csv(query, "hangar")[0] ?? "",
-    filterLayoutId: query.get("layout")?.trim() ?? ""
+    filterLayoutId: query.get("layout")?.trim() ?? "",
+    filterAircraftTypeId: query.get("act")?.trim() ?? ""
   };
 }
 
@@ -472,6 +475,7 @@ export function serializeRefViewShare(state: RefViewShare): URLSearchParams {
   if (state.search.trim()) q.set("q", state.search.trim());
   if (state.filterHangarId) q.set("hangar", state.filterHangarId);
   if (state.filterLayoutId) q.set("layout", state.filterLayoutId);
+  if (state.filterAircraftTypeId) q.set("act", state.filterAircraftTypeId);
   return q;
 }
 

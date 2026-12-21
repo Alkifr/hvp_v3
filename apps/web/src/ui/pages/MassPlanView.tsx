@@ -22,13 +22,14 @@ import {
   parseLineBase,
   type LineBase
 } from "../../lib/lineBase";
+import { hangarIsMassPlacementCandidate } from "../../lib/hangarPlacement";
 import { BlockHelp } from "../components/BlockHelp";
 import { DraftNumberInput } from "../components/DraftNumberInput";
 import { SwitchToggle } from "../components/SwitchToggle";
 import { useActiveSandbox } from "../components/SandboxSwitcher";
 import { MassBatchRows } from "./MassBatchRows";
 
-type Hangar = { id: string; name: string; code: string; station?: string | null; isActive?: boolean };
+type Hangar = { id: string; name: string; code: string; station?: string | null; isActive?: boolean; isPhysical?: boolean };
 type AircraftRef = { id: string; tailNumber: string; operatorId: string; typeId: string; isActive?: boolean };
 type Operator = { id: string; name: string; code: string };
 type AircraftType = { id: string; name: string; icaoType?: string | null; bodyType?: string | null };
@@ -437,6 +438,7 @@ export function MassPlanView(props: { hideHero?: boolean }) {
   const [scheduleMode, setScheduleMode] = useState<"compact" | "sequential" | "fixedCadence">("compact");
   const [spacingHours, setSpacingHours] = useState(0);
   const [cadenceHours, setCadenceHours] = useState(168);
+  const [spreadEvenly, setSpreadEvenly] = useState(false);
   const [placementMode, setPlacementMode] = useState<"auto" | "preferredHangars" | "draftOnConflict">("auto");
   const [budgetStartAtLocal, setBudgetStartAtLocal] = useState("");
   const [budgetEndAtLocal, setBudgetEndAtLocal] = useState("");
@@ -512,6 +514,7 @@ export function MassPlanView(props: { hideHero?: boolean }) {
     scheduleMode,
     spacingHours: Math.max(0, Number(spacingHours) || 0),
     cadenceHours: scheduleMode === "fixedCadence" ? Math.max(1, Number(cadenceHours) || 1) : undefined,
+    spreadEvenly,
     placementMode,
     budgetStartAt: fillBudgetFromSlot ? null : fromInputLocalOptional(budgetStartAtLocal),
     budgetEndAt: fillBudgetFromSlot ? null : fromInputLocalOptional(budgetEndAtLocal),
@@ -577,6 +580,7 @@ export function MassPlanView(props: { hideHero?: boolean }) {
     })),
     hangarIds: hangarPriority.length > 0 ? hangarPriority : undefined,
     strictHangars,
+    spreadEvenly,
     placementMode,
     fillBudgetFromSlot,
     budgetStartAt: fillBudgetFromSlot ? null : fromInputLocalOptional(budgetStartAtLocal),
@@ -612,7 +616,7 @@ export function MassPlanView(props: { hideHero?: boolean }) {
   });
 
   const hangars = hangarsQ.data ?? [];
-  const activeHangars = useMemo(() => hangars.filter((hangar) => hangar.isActive !== false), [hangars]);
+  const activeHangars = useMemo(() => hangars.filter((hangar) => hangarIsMassPlacementCandidate(hangar)), [hangars]);
   const operators = operatorsQ.data ?? [];
   const aircraftTypes = aircraftTypesQ.data ?? [];
   const eventTypes = useMemo(
@@ -644,7 +648,7 @@ export function MassPlanView(props: { hideHero?: boolean }) {
 
   useEffect(() => {
     if (!hangarsQ.data) return;
-    const activeIds = new Set(hangarsQ.data.filter((hangar) => hangar.isActive !== false).map((hangar) => hangar.id));
+    const activeIds = new Set(hangarsQ.data.filter((hangar) => hangarIsMassPlacementCandidate(hangar)).map((hangar) => hangar.id));
     setHangarPriority((prev) => {
       const next = prev.filter((id) => activeIds.has(id));
       return next.length === prev.length ? prev : next;
@@ -893,7 +897,7 @@ export function MassPlanView(props: { hideHero?: boolean }) {
                 <h2>
                   Основные параметры
                   <BlockHelp label="Основные параметры">
-                    <p>Серия событий с виртуальными бортами. Система подбирает места в активных ангарах и пишет в текущий контур: рабочий план или активную песочницу.</p>
+                    <p>Серия событий с виртуальными бортами. Система подбирает места в активных физических ангарах и пишет в текущий контур: рабочий план или активную песочницу. Виртуальные площадки в расстановке не участвуют.</p>
                     <ul>
                       <li>«Один шаблон» — одна серия одинаковых событий.</li>
                       <li>«Список строк» — несколько разных серий. Строки можно набрать вручную или загрузить из Excel.</li>
@@ -1232,6 +1236,7 @@ export function MassPlanView(props: { hideHero?: boolean }) {
                       <li>«Компактно» ставит событие в первый свободный слот с начала периода. Пауза и шаг на этот старт не влияют.</li>
                       <li>«Последовательно» начинает следующее событие после окончания предыдущего плюс пауза. Цепочка общая для строк с этим режимом. Ноль стыкует события без зазора.</li>
                       <li>«Фиксированный шаг» стремится стартовать первое событие в дату начала, каждое следующее — через заданные часы. Занятое место сдвигает старт на ближайшее свободное время, не позже крайнего старта.</li>
+                      <li>«Равномерно по периоду» раскладывает плановые старты между началом периода и крайним стартом. События с одним окном дат делят это окно вместе, в том числе строки списка с количеством 1. Если целевое время занято, сначала ищется свободное место позже, затем раньше. Пока переключатель включён, режим, пауза и шаг на плановый старт не влияют.</li>
                       <li>«Искать ближайшее свободное место» берёт первый подходящий слот.</li>
                       <li>«Искать по приоритету ангаров» сначала смотрит список в блоке ниже.</li>
                       <li>«Создавать черновик, если целевой слот занят» оставляет событие без места. Место потом ставится на «Плане».</li>
@@ -1340,6 +1345,18 @@ export function MassPlanView(props: { hideHero?: boolean }) {
                     </label>
                   ) : null}
                 </div>
+                <SwitchToggle
+                  checked={spreadEvenly}
+                  onChange={(next) => {
+                    setSpreadEvenly(next);
+                    clearPlanOutput();
+                  }}
+                  label="Равномерно по периоду"
+                  hint="Старты раскладываются от начала периода до крайнего старта, без пика в первые дни."
+                />
+                {spreadEvenly ? (
+                  <p className="massAdvancedNote">Пока включена равномерность, режим, пауза и шаг на плановый старт не влияют.</p>
+                ) : null}
               </div>
 
               <div className="massFieldGroup">
@@ -1472,7 +1489,7 @@ export function MassPlanView(props: { hideHero?: boolean }) {
                       <li>Порядок в списке задаёт приоритет: сначала ангар выше.</li>
                       <li>«Только выбранные ангары» ищет места только в этом списке.</li>
                       <li>Без этого переключателя, если в списке места нет, событие можно поставить в другой активный ангар той же станции.</li>
-                      <li>Неактивные ангары в список не попадают. Приоритеты размещения из справочника влияют на оценку в предпросмотре.</li>
+                      <li>Неактивные ангары и виртуальные площадки в список не попадают. Приоритеты размещения из справочника влияют на оценку в предпросмотре.</li>
                     </ul>
                   </BlockHelp>
                 </div>
@@ -1537,6 +1554,7 @@ export function MassPlanView(props: { hideHero?: boolean }) {
               {inputMode === "batch" ? ` · ${batchRows.length} строк` : null}
               {" · "}
               {scheduleLabel(scheduleMode)}
+              {spreadEvenly ? " · равномерно" : null}
               {hangarPriority.length > 0
                 ? strictHangars
                   ? " · только выбранные ангары"

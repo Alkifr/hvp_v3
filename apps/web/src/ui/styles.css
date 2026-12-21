@@ -6645,6 +6645,14 @@ main.content:has(.ganttPage) {
   white-space: nowrap;
 }
 
+.ganttDndBar .btn {
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
 .ganttDndInlineNotice {
   flex: 1 1 0;
   min-width: 0;
@@ -9048,6 +9056,16 @@ input[type="number"]::-webkit-inner-spin-button {
   background-color: #f8fafc;
 }
 
+.ganttLabel.ganttStandFitsType,
+.ganttCanvas.ganttStandFitsType {
+  background-color: #f7fbf4;
+}
+
+.ganttLabel.ganttRowAlt.ganttStandFitsType,
+.ganttCanvas.ganttRowAlt.ganttStandFitsType {
+  background-color: #eef6e8;
+}
+
 .ganttHeaderRow .ganttLabel {
   box-shadow: none;
 }
@@ -9069,6 +9087,21 @@ input[type="number"]::-webkit-inner-spin-button {
 
 .ganttLabel.ganttHangarBoundary {
   background-image: linear-gradient(180deg, rgba(30, 41, 59, 0.06), rgba(30, 41, 59, 0) 16px);
+}
+
+.ganttLabel.ganttRowMark,
+.ganttCanvas.ganttRowMark {
+  position: relative;
+}
+
+.ganttLabel.ganttRowMark::after,
+.ganttCanvas.ganttRowMark::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 153, 51, 0.16);
+  pointer-events: none;
+  z-index: 1;
 }
 
 .ganttHeaderRow .ganttCanvas {
@@ -9844,6 +9877,10 @@ input[type="number"]::-webkit-inner-spin-button {
   border: 1px solid rgba(148, 163, 184, 0.45);
   background: #fff;
   font-size: 13px;
+}
+
+.refStandTypeFilter select {
+  width: 220px;
 }
 
 .refFeedback {
@@ -14857,6 +14894,20 @@ button.evCardHelpBtn {
   border: 1px solid rgba(249, 115, 22, 0.4);
 }
 
+.sandboxPromoteSelectAll {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.sandboxPromotePager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .sandboxPromoteTableWrap {
   max-height: 46vh;
   overflow: auto;
@@ -17682,5 +17733,79 @@ textarea.refInput.refMemo {
   .lostScoreDelta {
     animation: none;
   }
+}
+
+.spaceHoldDialog {
+  width: min(560px, 96vw);
+}
+
+.spaceHoldDialog .modalBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+}
+
+.spaceHoldScope,
+.spaceHoldDates,
+.spaceHoldFooterActions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.spaceHoldDates .refLabel,
+.spaceHoldFooterActions {
+  flex: 1;
+}
+
+.spaceHoldFooterActions {
+  justify-content: flex-end;
+}
+
+.spaceHoldList ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.spaceHoldList button {
+  width: 100%;
+  text-align: left;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: #fff;
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.spaceHoldListActive {
+  border-color: #b45309 !important;
+  background: #fff7ed !important;
+}
+
+.barHold {
+  position: absolute;
+  top: 10px;
+  height: 24px;
+  border-radius: 0;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
+  z-index: 3;
+  background: repeating-linear-gradient(-45deg, #57534e, #57534e 8px, #44403c 8px, #44403c 16px);
+  cursor: pointer;
 }
 

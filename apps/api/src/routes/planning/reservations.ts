@@ -22,14 +22,30 @@ import {
   resolveAllowOverlap,
   standOccupancyWindow
 } from "../../lib/placementOverlap.js";
+import { closureBlockMessage } from "../../lib/spaceHold.js";
 import { assertStandAllowsAircraft, standAllowsAircraftType } from "../../lib/standAdmission.js";
 import { resolveStandLocation } from "../../lib/standLocation.js";
+import { hangarAllowsStandPlacement } from "../../lib/hangarPlacement.js";
 
 function assertCanWrite(req: any) {
   if (!canWriteInContext(req)) {
     const err: any = new Error("SANDBOX_READ_ONLY");
     err.statusCode = 403;
     throw err;
+  }
+}
+
+async function assertHangarAllowsStandPlacement(
+  prisma: { hangar: { findUnique: (args: any) => Promise<{ isPhysical: boolean } | null> } },
+  hangarId: string,
+  httpErrors: { badRequest: (message: string) => Error }
+) {
+  const hangar = await prisma.hangar.findUnique({
+    where: { id: hangarId },
+    select: { isPhysical: true }
+  });
+  if (!hangarAllowsStandPlacement(hangar)) {
+    throw httpErrors.badRequest(UserMsg.VIRTUAL_HANGAR_NO_PLACEMENT);
   }
 }
 
@@ -58,6 +74,21 @@ function getActor(req: any) {
   if (auth?.email) return String(auth.email).slice(0, 80);
   const h = req.headers ?? {};
   return String(h["x-actor"] ?? h["x-user"] ?? "browser").slice(0, 80);
+}
+
+async function assertSpaceHoldFree(
+  tx: any,
+  params: {
+    sandboxId: string | null;
+    hangarId: string;
+    layoutId: string;
+    standId: string;
+    startAt: Date;
+    endAt: Date;
+  }
+) {
+  const message = await closureBlockMessage(tx, params);
+  if (message) throw Object.assign(new Error(message), { statusCode: 409 });
 }
 
 function eventAircraftTypeId(event: any): string | null {
@@ -271,6 +302,7 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
       where: { id: body.layoutId },
       select: { id: true, hangarId: true, name: true }
     });
+    await assertHangarAllowsStandPlacement(app.prisma, layout.hangarId, app.httpErrors);
     const stand = await app.prisma.hangarStand.findFirst({
       where: { id: body.standId, layoutId: body.layoutId },
       select: { id: true }
@@ -295,6 +327,14 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
     const reservation = await app.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       await lockOccupancy(tx, [standLockKey(sbId, body.standId), hangarLockKey(sbId, layout.hangarId)]);
       await assertStandAllowsAircraft(tx, body.standId, eventAircraftTypeId(event));
+      await assertSpaceHoldFree(tx, {
+        sandboxId: sbId,
+        hangarId: layout.hangarId,
+        layoutId: layout.id,
+        standId: body.standId,
+        startAt: occupied.startAt,
+        endAt: occupied.endAt
+      });
       if (!overlap.skipChecks) {
         const conflict = await tx.standReservation.findFirst({
           where: {
@@ -425,6 +465,7 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         where: { id: body.layoutId },
         select: { id: true, hangarId: true, name: true }
       });
+      await assertHangarAllowsStandPlacement(tx, layout.hangarId, app.httpErrors);
       const stand = await tx.hangarStand.findFirst({
         where: { id: body.standId, layoutId: body.layoutId },
         select: { id: true }
@@ -440,6 +481,14 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         endAt,
         actualStartAt: (event as { actualStartAt?: Date | null }).actualStartAt ?? null,
         actualEndAt: (event as { actualEndAt?: Date | null }).actualEndAt ?? null
+      });
+      await assertSpaceHoldFree(tx, {
+        sandboxId: sbId,
+        hangarId: layout.hangarId,
+        layoutId: layout.id,
+        standId: body.standId,
+        startAt: occupied.startAt,
+        endAt: occupied.endAt
       });
 
       const layoutConflict = await findLayoutConflict(tx, {
@@ -645,6 +694,7 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         where: { id: body.layoutId },
         select: { id: true, hangarId: true, name: true }
       });
+      await assertHangarAllowsStandPlacement(tx, layout.hangarId, app.httpErrors);
       const stand = await tx.hangarStand.findFirst({
         where: { id: body.standId, layoutId: body.layoutId },
         select: { id: true }
@@ -658,6 +708,14 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         endAt: body.endAt,
         actualStartAt: (event as { actualStartAt?: Date | null }).actualStartAt ?? null,
         actualEndAt: (event as { actualEndAt?: Date | null }).actualEndAt ?? null
+      });
+      await assertSpaceHoldFree(tx, {
+        sandboxId: sbId,
+        hangarId: layout.hangarId,
+        layoutId: layout.id,
+        standId: body.standId,
+        startAt: occupied.startAt,
+        endAt: occupied.endAt
       });
 
       const layoutConflict = await findLayoutConflict(tx, {
@@ -856,6 +914,7 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         throw app.httpErrors.badRequest(DONE_SCHEDULE_LOCK_MESSAGE);
       }
       await lockOccupancy(tx, [hangarLockKey(sbId, body.hangarId)]);
+      await assertHangarAllowsStandPlacement(tx, body.hangarId, app.httpErrors);
 
       const storedReason = await readMoveChangeReason(
         app.prisma,
@@ -1087,6 +1146,7 @@ export const reservationsRoutes: FastifyPluginAsync = async (app) => {
         });
         const storedReason = await readMoveChangeReason(app.prisma, req, needsMoveReason, body);
         await lockOccupancy(tx, [hangarLockKey(sbId, body.hangarId)]);
+        await assertHangarAllowsStandPlacement(tx, body.hangarId, app.httpErrors);
 
         const placements: Array<{
           eventId: string;

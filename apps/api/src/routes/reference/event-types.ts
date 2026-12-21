@@ -4,6 +4,8 @@ import { z } from "zod";
 import { zUuid } from "../../lib/zod.js";
 import { assertModelPermission } from "../../lib/rbac.js";
 
+const eventTypeKind = z.enum(["EVENT", "OCCUPANCY"]);
+
 export const eventTypesRoutes: FastifyPluginAsync = async (app) => {
   app.get("/", async (req) => {
     assertModelPermission(req as any, "EventType", "view");
@@ -19,6 +21,7 @@ export const eventTypesRoutes: FastifyPluginAsync = async (app) => {
         code: z.string().trim().min(1).max(32),
         name: z.string().trim().min(1).max(200),
         color: z.string().trim().min(4).max(16).optional(),
+        kind: eventTypeKind.optional(),
         isActive: z.boolean().optional()
       })
       .parse(req.body);
@@ -34,6 +37,7 @@ export const eventTypesRoutes: FastifyPluginAsync = async (app) => {
         code: z.string().trim().min(1).max(32).optional(),
         name: z.string().trim().min(1).max(200).optional(),
         color: z.string().trim().min(4).max(16).nullable().optional(),
+        kind: eventTypeKind.optional(),
         isActive: z.boolean().optional()
       })
       .parse(req.body);

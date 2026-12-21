@@ -16,8 +16,12 @@ export function ToolbarPopover(props: {
     if (!open) return;
     const onDoc = (e: MouseEvent) => {
       const el = rootRef.current;
-      if (!el) return;
-      if (e.target instanceof Node && !el.contains(e.target)) setOpen(false);
+      const target = e.target;
+      if (!el || !(target instanceof Node)) return;
+      if (el.contains(target)) return;
+      // Список выбора рисуется отдельно от кнопки. Щелчок по нему не должен закрывать панель раньше выбора.
+      if (target instanceof Element && target.closest(".ssdPanelPortal, .msdPanel")) return;
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);

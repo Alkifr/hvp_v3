@@ -8,6 +8,7 @@ import { zDateTime, zUuid } from "../../lib/zod.js";
 import { assertPermission } from "../../lib/rbac.js";
 import { UserMsg } from "../../lib/userErrors.js";
 import { EventStatus } from "../../lib/eventStatusCatalog.js";
+import { applyOccupancyClosuresToBusy, applySpaceHoldsToBusy, closureBlockMessage } from "../../lib/spaceHold.js";
 import { VIRTUAL_AIRCRAFT_LABEL, virtualAircraftDisplayLabel } from "../../lib/virtualAircraft.js";
 import { noteBulk } from "../../lib/liveBus.js";
 import { canWriteInContext, sandboxFilter, sandboxIdFor } from "../../plugins/sandbox.js";
@@ -27,11 +28,17 @@ import {
   listMassOptimizationProfiles,
   loadMassOptimization,
   relocateExistingEvents,
-  type AdjustJob,
   type AdjustReservation,
   type ExistingAdjustment,
   type FixedOccupancy
 } from "../../lib/massOptimization.js";
+import { evenSpreadStartMs, evenSpreadStartsForWindows } from "../../lib/massEvenSpread.js";
+import {
+  findFirstEventStart,
+  findMassPlacementStart,
+  isEventStartFree
+} from "../../lib/massPlacementSearch.js";
+import { runMassBatchComputeInSolverProcess } from "../../lib/massSolverProcess.js";
 
 function assertCanWrite(req: any) {
   if (!canWriteInContext(req)) {
@@ -192,13 +199,13 @@ async function resolveMassWorkshopFieldsMany(
   });
 }
 
-type StandEntry = { hangarId: string; layoutId: string; standId: string; priorityScore?: number; priorityRuleIds?: string[]; scoreDetails?: string[] };
-type ScheduleMode = "compact" | "sequential" | "fixedCadence";
-type PlacementMode = "auto" | "preferredHangars" | "draftOnConflict";
-type BatchSolverMode = "ortools" | "hybrid" | "heuristic";
-type BatchPlacementPreview = PlacementPreview & { rowIndex: number; itemIndex: number; operatorId: string; aircraftTypeId: string; eventTypeId: string };
-type BatchUnplacedPreview = UnplacedPreview & { rowIndex: number; itemIndex: number; operatorId: string; aircraftTypeId: string; eventTypeId: string };
-type BatchPlanningJob = {
+export type StandEntry = { hangarId: string; layoutId: string; standId: string; priorityScore?: number; priorityRuleIds?: string[]; scoreDetails?: string[] };
+export type ScheduleMode = "compact" | "sequential" | "fixedCadence";
+export type PlacementMode = "auto" | "preferredHangars" | "draftOnConflict";
+export type BatchSolverMode = "ortools" | "hybrid" | "heuristic";
+export type BatchPlacementPreview = PlacementPreview & { rowIndex: number; itemIndex: number; operatorId: string; aircraftTypeId: string; eventTypeId: string };
+export type BatchUnplacedPreview = UnplacedPreview & { rowIndex: number; itemIndex: number; operatorId: string; aircraftTypeId: string; eventTypeId: string };
+export type BatchPlanningJob = {
   flatIndex: number;
   rowIndex: number;
   itemIndex: number;
@@ -213,6 +220,7 @@ type BatchPlanningJob = {
   spacingMs: number;
   cadenceMs: number | null;
   scheduleMode: ScheduleMode;
+  spreadEvenly: boolean;
   nominalStartAt: number;
   bodyType: unknown;
   compatibleEntries: StandEntry[];
@@ -221,13 +229,18 @@ type BatchPlanningJob = {
   maxPriorityScore: number;
   windowSlackMs: number;
 };
-function batchJobIntendedStartMs(job: BatchPlanningJob, nextSequentialStart?: number | null): number {
-  if (job.scheduleMode === "fixedCadence") return job.nominalStartAt;
+export function batchJobIntendedStartMs(job: BatchPlanningJob, nextSequentialStart?: number | null): number {
+  if (job.spreadEvenly || job.scheduleMode === "fixedCadence") return job.nominalStartAt;
   if (job.scheduleMode === "compact") return job.startFromMs;
   return Math.max(job.startFromMs, job.nominalStartAt, nextSequentialStart ?? job.startFromMs);
 }
 
-function batchJobDraftStartMs(job: BatchPlanningJob, preferredStartMs = batchJobIntendedStartMs(job)): number {
+export function batchJobEarliestStartMs(job: BatchPlanningJob, intendedStartAt: number): number {
+  if (job.spreadEvenly || job.scheduleMode !== "compact") return intendedStartAt;
+  return job.startFromMs;
+}
+
+export function batchJobDraftStartMs(job: BatchPlanningJob, preferredStartMs = batchJobIntendedStartMs(job)): number {
   return draftStartWithinWindow({
     preferredStartMs,
     startFromMs: job.startFromMs,
@@ -236,11 +249,12 @@ function batchJobDraftStartMs(job: BatchPlanningJob, preferredStartMs = batchJob
     spacingMs: job.spacingMs,
     cadenceMs: job.cadenceMs,
     scheduleMode: job.scheduleMode,
-    itemIndex: job.itemIndex
+    itemIndex: job.itemIndex,
+    spreadEvenly: job.spreadEvenly
   });
 }
 
-function draftStartWithinWindow(params: {
+export function draftStartWithinWindow(params: {
   preferredStartMs: number;
   startFromMs: number;
   endToMs: number;
@@ -249,33 +263,37 @@ function draftStartWithinWindow(params: {
   cadenceMs: number | null;
   scheduleMode: ScheduleMode;
   itemIndex: number;
+  spreadEvenly?: boolean;
 }): number {
-  const { preferredStartMs, startFromMs, endToMs, tatMs, spacingMs, cadenceMs, scheduleMode, itemIndex } = params;
+  const { preferredStartMs, startFromMs, endToMs, tatMs, spacingMs, cadenceMs, scheduleMode, itemIndex, spreadEvenly } = params;
   if (!Number.isFinite(startFromMs) || !Number.isFinite(endToMs) || endToMs <= startFromMs) return preferredStartMs;
 
   const latestStartMs = tatMs < endToMs - startFromMs ? Math.max(startFromMs, endToMs - tatMs) : startFromMs;
   const preferredInsideWindow = Number.isFinite(preferredStartMs) && preferredStartMs >= startFromMs && preferredStartMs <= latestStartMs;
-  if (scheduleMode !== "compact" && preferredInsideWindow) return preferredStartMs;
+  if ((spreadEvenly || scheduleMode !== "compact") && preferredInsideWindow) return preferredStartMs;
+  if (spreadEvenly && Number.isFinite(preferredStartMs) && preferredStartMs >= startFromMs && preferredStartMs <= endToMs) {
+    return preferredStartMs;
+  }
 
   const stepMs = Math.max(1, scheduleMode === "fixedCadence" ? (cadenceMs ?? tatMs + spacingMs) : tatMs + spacingMs);
   const slotCount = Math.max(1, Math.floor((latestStartMs - startFromMs) / stepMs) + 1);
   return startFromMs + (itemIndex % slotCount) * stepMs;
 }
 
-type StandBusyContext = {
+export type StandBusyContext = {
   busyByStand: Map<string, Array<{ start: number; end: number }>>;
   layoutLocksByHangar: Map<string, Array<{ layoutId: string; start: number; end: number }>>;
   blockBefore: number;
   blockAfter: number;
 };
 
-function standBusyIntervals(entry: StandEntry, ctx: StandBusyContext): Array<{ start: number; end: number }> {
+export function standBusyIntervals(entry: StandEntry, ctx: StandBusyContext): Array<{ start: number; end: number }> {
   const standBusy = ctx.busyByStand.get(entry.standId) ?? [];
   const incompatibleLayoutLocks = (ctx.layoutLocksByHangar.get(entry.hangarId) ?? []).filter((lock) => lock.layoutId !== entry.layoutId);
   return [...standBusy, ...incompatibleLayoutLocks].sort((a, b) => a.start - b.start);
 }
 
-function analyzeStandFeasibility(job: BatchPlanningJob, entry: StandEntry, ctx: StandBusyContext) {
+export function analyzeStandFeasibility(job: BatchPlanningJob, entry: StandEntry, ctx: StandBusyContext) {
   const busy = standBusyIntervals(entry, ctx);
   const firstFreeAt = findFirstEventStart(busy, job.startFromMs, job.tatMs, job.endToMs, ctx.blockBefore, ctx.blockAfter);
   const slotInWindow = firstFreeAt != null && firstFreeAt <= job.endToMs;
@@ -296,7 +314,7 @@ function analyzeStandFeasibility(job: BatchPlanningJob, entry: StandEntry, ctx: 
   return { busy, firstFreeAt, slotInWindow, layoutLockBlocks, standBusyInWindow, blockedReason };
 }
 
-function selectOrToolsCandidateEntries(job: BatchPlanningJob, ctx: StandBusyContext, maxEntries: number) {
+export function selectOrToolsCandidateEntries(job: BatchPlanningJob, ctx: StandBusyContext, maxEntries: number) {
   const ranked = job.compatibleEntries.map((entry) => ({ entry, ...analyzeStandFeasibility(job, entry, ctx) }));
   const feasible = ranked.filter((item) => item.slotInWindow);
   const selected: typeof ranked = [];
@@ -339,7 +357,7 @@ function selectOrToolsCandidateEntries(job: BatchPlanningJob, ctx: StandBusyCont
   };
 }
 
-type SolverStandDiagnosticRow = {
+export type SolverStandDiagnosticRow = {
   flatIndex: number;
   label: string;
   hangarId: string;
@@ -358,7 +376,7 @@ type SolverStandDiagnosticRow = {
   standBusyBlocksInWindow: number;
 };
 
-type SolverJobDiagnosticRow = {
+export type SolverJobDiagnosticRow = {
   flatIndex: number;
   label: string;
   title: string;
@@ -387,7 +405,7 @@ type SolverJobDiagnosticRow = {
   unplacedReason: string | null;
 };
 
-type LayoutSwitchSuggestionRow = {
+export type LayoutSwitchSuggestionRow = {
   eventId: string;
   eventTitle: string;
   aircraftLabel: string;
@@ -402,7 +420,7 @@ type LayoutSwitchSuggestionRow = {
   note: string;
 };
 
-type AlternativeScenarioRow = {
+export type AlternativeScenarioRow = {
   scenarioId: string;
   scenarioType: "layout_switch";
   hangarName: string;
@@ -417,7 +435,7 @@ type AlternativeScenarioRow = {
   moves: string;
 };
 
-type MassReservationSnapshot = {
+export type MassReservationSnapshot = {
   id: string;
   eventId: string;
   standId: string;
@@ -432,7 +450,7 @@ type MassReservationSnapshot = {
   aircraftTypeId: string | null;
 };
 
-type SolverDiagnosticsPayload = {
+export type SolverDiagnosticsPayload = {
   solverMode: BatchSolverMode;
   solverEngine: "heuristic" | "ortools";
   solverStatus: string | null;
@@ -447,7 +465,7 @@ type SolverDiagnosticsPayload = {
   alternativeScenarios: AlternativeScenarioRow[];
 };
 
-type BatchSolverResult = {
+export type BatchSolverResult = {
   placements: BatchPlacementPreview[];
   unplaced: BatchUnplacedPreview[];
   solver: "heuristic" | "ortools";
@@ -461,28 +479,28 @@ const BODY_TYPE_SCORE_FALLBACK: Record<"NARROW_BODY" | "WIDE_BODY", number> = {
   WIDE_BODY: 150
 };
 const NARROW_BODY_ON_WIDE_CAPABLE_STAND_PENALTY = -75;
-const OR_TOOLS_SOLVER_TIME_LIMIT_SECONDS = 5;
-const OR_TOOLS_FULL_SOLVER_TIME_LIMIT_SECONDS = 45;
-const OR_TOOLS_MAX_OPTIMIZED_JOBS = 420;
-const OR_TOOLS_SCHEDULING_MAX_STANDS_PER_JOB = 24;
-const OR_TOOLS_SCHEDULING_LARGE_BATCH_MAX_STANDS_PER_JOB = 8;
-const OR_TOOLS_SCHEDULING_MIN_STANDS_PER_JOB = 4;
-const OR_TOOLS_SCHEDULING_MAX_SLOTS_PER_STAND = 6;
-const OR_TOOLS_SCHEDULING_LARGE_BATCH_MAX_SLOTS_PER_STAND = 16;
-const OR_TOOLS_SCHEDULING_MAX_ASSIGNMENTS = 24_000;
-const OR_TOOLS_SCHEDULING_MAX_LAYOUT_PAIR_CHECKS = 600_000;
-const OR_TOOLS_SCARCE_CANDIDATE_THRESHOLD = 4;
-const OR_TOOLS_LONG_EVENT_HOURS = 24;
-const OR_TOOLS_PLACED_OBJECTIVE_WEIGHT = 1_000_000_000_000;
+export const OR_TOOLS_SOLVER_TIME_LIMIT_SECONDS = 5;
+export const OR_TOOLS_FULL_SOLVER_TIME_LIMIT_SECONDS = 45;
+export const OR_TOOLS_MAX_OPTIMIZED_JOBS = 420;
+export const OR_TOOLS_SCHEDULING_MAX_STANDS_PER_JOB = 24;
+export const OR_TOOLS_SCHEDULING_LARGE_BATCH_MAX_STANDS_PER_JOB = 8;
+export const OR_TOOLS_SCHEDULING_MIN_STANDS_PER_JOB = 4;
+export const OR_TOOLS_SCHEDULING_MAX_SLOTS_PER_STAND = 6;
+export const OR_TOOLS_SCHEDULING_LARGE_BATCH_MAX_SLOTS_PER_STAND = 16;
+export const OR_TOOLS_SCHEDULING_MAX_ASSIGNMENTS = 24_000;
+export const OR_TOOLS_SCHEDULING_MAX_LAYOUT_PAIR_CHECKS = 600_000;
+export const OR_TOOLS_SCARCE_CANDIDATE_THRESHOLD = 4;
+export const OR_TOOLS_LONG_EVENT_HOURS = 24;
+export const OR_TOOLS_PLACED_OBJECTIVE_WEIGHT = 1_000_000_000_000;
 /** Меньше веса «разместить событие», больше любого score места: предпочтительный ангар выигрывает, пока в нём есть слот. */
-const PREFERRED_HANGAR_OBJECTIVE_BONUS = 1_000_000_000;
+export const PREFERRED_HANGAR_OBJECTIVE_BONUS = 1_000_000_000;
 
 /**
  * Расчёт расстановки не должен занимать главный поток: иначе API не отвечает,
  * и другая вкладка не открывает сервис, пока solver не закончит.
  * OR-Tools считается в worker thread; длинные JS-циклы периодически отдают цикл событий.
  */
-function yieldToEventLoop(): Promise<void> {
+export function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => {
     setImmediate(resolve);
   });
@@ -490,7 +508,7 @@ function yieldToEventLoop(): Promise<void> {
 
 let orToolsSolveChain: Promise<void> = Promise.resolve();
 
-function withOrToolsSolveSlot<T>(task: () => Promise<T>): Promise<T> {
+export function withOrToolsSolveSlot<T>(task: () => Promise<T>): Promise<T> {
   const run = orToolsSolveChain.then(task, task);
   orToolsSolveChain = run.then(
     () => undefined,
@@ -498,7 +516,7 @@ function withOrToolsSolveSlot<T>(task: () => Promise<T>): Promise<T> {
   );
   return run;
 }
-type PlacementPreview = {
+export type PlacementPreview = {
   index: number;
   title: string;
   label: string;
@@ -518,7 +536,7 @@ type PlacementPreview = {
   towAfterEndAt?: number;
 };
 
-type UnplacedPreview = {
+export type UnplacedPreview = {
   index: number;
   title: string;
   label: string;
@@ -542,6 +560,7 @@ type BuildPlacementsParams = {
   spacingMs: number;
   cadenceMs: number | null;
   scheduleMode: ScheduleMode;
+  spreadEvenly: boolean;
   placementMode: PlacementMode;
   preferredHangarIds?: ReadonlySet<string>;
   strictHangars?: boolean;
@@ -550,41 +569,11 @@ type BuildPlacementsParams = {
   towBlocksStand: boolean;
 };
 
-function overlapsMs(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {
-  return aStart < bEnd && aEnd > bStart;
-}
-
-function findFirstEventStart(
-  busy: Array<{ start: number; end: number }>,
-  minEventStart: number,
-  eventDurationMs: number,
-  maxEventStartMs: number,
-  towBeforeMs: number,
-  towAfterMs: number
-): number | null {
-  if (minEventStart > maxEventStartMs) return null;
-  let cursor = minEventStart;
-  for (const b of busy) {
-    const blockStart = cursor - towBeforeMs;
-    const blockEnd = cursor + eventDurationMs + towAfterMs;
-    if (b.end <= blockStart) continue;
-    if (blockEnd <= b.start) return cursor;
-    cursor = Math.max(cursor, b.end + towBeforeMs);
-    if (cursor > maxEventStartMs) return null;
-  }
-  return cursor <= maxEventStartMs ? cursor : null;
-}
-
-function isEventStartFree(
-  busy: Array<{ start: number; end: number }>,
-  eventStart: number,
-  eventDurationMs: number,
-  towBeforeMs: number,
-  towAfterMs: number
-): boolean {
-  const blockStart = eventStart - towBeforeMs;
-  const blockEnd = eventStart + eventDurationMs + towAfterMs;
-  return !busy.some((b) => overlapsMs(blockStart, blockEnd, b.start, b.end));
+export function evenSpreadShiftWarning(startAt: number, targetStartAt: number, spreadEvenly: boolean): string | null {
+  if (!spreadEvenly) return null;
+  if (startAt > targetStartAt) return "Сдвинуто относительно равномерного старта из-за занятости";
+  if (startAt < targetStartAt) return "Поставлено раньше равномерного старта: после целевой даты свободного места не нашлось";
+  return null;
 }
 
 async function loadMassHangars(
@@ -592,7 +581,7 @@ async function loadMassHangars(
   params: { strictHangars?: boolean; hangarIds?: string[] }
 ) {
   const activeHangars = await prisma.hangar.findMany({
-    where: { isActive: true },
+    where: { isActive: true, isPhysical: true },
     orderBy: [{ name: "asc" }]
   });
   const search = resolveMassHangarSearch({
@@ -611,15 +600,15 @@ async function loadMassHangars(
   };
 }
 
-function pickBestPlacementCandidate(
+export function pickBestPlacementCandidate(
   entries: StandEntry[],
   slotFor: (entry: StandEntry) => number | null,
-  options?: { preferredHangarIds?: ReadonlySet<string>; strict?: boolean }
+  options?: { preferredHangarIds?: ReadonlySet<string>; strict?: boolean; intendedStartMs?: number }
 ): { entry: StandEntry; slot: number } | null {
   return pickScopedPlacement(entries, slotFor, options);
 }
 
-function bestScoreSummary(entries: StandEntry[], freeEntryIds?: Set<string>) {
+export function bestScoreSummary(entries: StandEntry[], freeEntryIds?: Set<string>) {
   const compatible = entries.reduce<StandEntry | null>((best, entry) => {
     if (!best || (entry.priorityScore ?? 0) > (best.priorityScore ?? 0)) return entry;
     return best;
@@ -636,7 +625,7 @@ function bestScoreSummary(entries: StandEntry[], freeEntryIds?: Set<string>) {
   };
 }
 
-function unplacedScoreSummary(job: BatchPlanningJob, ctx: StandBusyContext) {
+export function unplacedScoreSummary(job: BatchPlanningJob, ctx: StandBusyContext) {
   const freeEntryIds = new Set<string>();
   for (const entry of job.compatibleEntries) {
     if (analyzeStandFeasibility(job, entry, ctx).slotInWindow) freeEntryIds.add(entry.standId);
@@ -793,7 +782,7 @@ function addBusyInterval(busyByStand: Map<string, Array<{ start: number; end: nu
   busyByStand.set(standId, busy);
 }
 
-function buildAlternativeScenarios(params: {
+export function buildAlternativeScenarios(params: {
   jobs: BatchPlanningJob[];
   placements: BatchPlacementPreview[];
   reservations: MassReservationSnapshot[];
@@ -880,12 +869,22 @@ function buildAlternativeScenarios(params: {
             job.compatibleEntries.some((candidate) => candidate.standId === entry.standId && candidate.layoutId === entry.layoutId)
           );
           if (compatibleEntries.length === 0) continue;
+          const intendedStart = batchJobIntendedStartMs(job);
           const picked = pickBestPlacementCandidate(compatibleEntries, (entry) => {
             const busy = hypotheticalBusy.get(entry.standId) ?? [];
-            const start = findFirstEventStart(busy, batchJobIntendedStartMs(job), job.tatMs, job.endToMs, params.blockBefore, params.blockAfter);
+            const start = findMassPlacementStart(
+              busy,
+              intendedStart,
+              job.startFromMs,
+              job.tatMs,
+              job.endToMs,
+              params.blockBefore,
+              params.blockAfter,
+              job.spreadEvenly
+            );
             if (start == null || start > job.endToMs) return null;
             return start;
-          });
+          }, job.spreadEvenly ? { intendedStartMs: intendedStart } : undefined);
           if (!picked) continue;
           const end = picked.slot + job.tatMs;
           addBusyInterval(hypotheticalBusy, picked.entry.standId, picked.slot, end);
@@ -945,7 +944,7 @@ function bodyTypeScore(bodyType: unknown, scoreByCode: Map<string, number>): { s
   return { score: 0, label: null };
 }
 
-function bodyTypeRank(bodyType: unknown): number {
+export function bodyTypeRank(bodyType: unknown): number {
   if (bodyType === "WIDE_BODY") return 2;
   if (bodyType === "NARROW_BODY") return 1;
   return 0;
@@ -955,7 +954,7 @@ function standAcceptsWideBody(aircraftTypeIds: string[], wideAircraftTypeIds: Se
   return aircraftTypeIds.length === 0 || aircraftTypeIds.some((aircraftTypeId) => wideAircraftTypeIds.has(aircraftTypeId));
 }
 
-function compareBatchPlanningJobs(a: BatchPlanningJob, b: BatchPlanningJob): number {
+export function compareBatchPlanningJobs(a: BatchPlanningJob, b: BatchPlanningJob): number {
   const bodyRankDiff = bodyTypeRank(b.bodyType) - bodyTypeRank(a.bodyType);
   if (bodyRankDiff !== 0) return bodyRankDiff;
   const candidateDiff = a.candidateCount - b.candidateCount;
@@ -969,7 +968,7 @@ function compareBatchPlanningJobs(a: BatchPlanningJob, b: BatchPlanningJob): num
   return a.flatIndex - b.flatIndex;
 }
 
-function shouldOptimizeWithOrTools(job: BatchPlanningJob): boolean {
+export function shouldOptimizeWithOrTools(job: BatchPlanningJob): boolean {
   return (
     job.bodyType === "WIDE_BODY" ||
     job.candidateCount <= OR_TOOLS_SCARCE_CANDIDATE_THRESHOLD ||
@@ -977,7 +976,7 @@ function shouldOptimizeWithOrTools(job: BatchPlanningJob): boolean {
   );
 }
 
-function buildBatchPlacement(
+export function buildBatchPlacement(
   job: BatchPlanningJob,
   entry: StandEntry,
   startAt: number,
@@ -987,7 +986,11 @@ function buildBatchPlacement(
 ): BatchPlacementPreview {
   const endAt = startAt + job.tatMs;
   const warnings: string[] = [];
-  if (startAt > job.nominalStartAt && job.scheduleMode === "fixedCadence") warnings.push("Сдвинуто относительно фиксированного шага из-за занятости");
+  if (startAt > job.nominalStartAt && job.scheduleMode === "fixedCadence" && !job.spreadEvenly) {
+    warnings.push("Сдвинуто относительно фиксированного шага из-за занятости");
+  }
+  const spreadWarning = evenSpreadShiftWarning(startAt, job.nominalStartAt, job.spreadEvenly);
+  if (spreadWarning) warnings.push(spreadWarning);
   if (preferredHangarIds && preferredHangarIds.size > 0 && !preferredHangarIds.has(entry.hangarId)) {
     warnings.push(MASS_OUTSIDE_PREFERRED_HANGAR_WARNING);
   }
@@ -1035,6 +1038,7 @@ async function buildMassPlanPlacements(params: BuildPlacementsParams): Promise<{
     spacingMs,
     cadenceMs,
     scheduleMode,
+    spreadEvenly,
     placementMode,
     preferredHangarIds,
     strictHangars,
@@ -1082,14 +1086,19 @@ async function buildMassPlanPlacements(params: BuildPlacementsParams): Promise<{
     if (i > 0 && i % 8 === 0) await yieldToEventLoop();
     const title = titleBase.includes("%") ? titleBase.replace("%", String(i + 1)) : `${titleBase} #${i + 1}`;
     const label = virtualLabel(i);
-    const intendedStart =
-      scheduleMode === "fixedCadence"
+    const intendedStart = spreadEvenly
+      ? evenSpreadStartMs({ startFromMs, endToMs, itemIndex: i, count })
+      : scheduleMode === "fixedCadence"
         ? startFromMs + i * (cadenceMs ?? tatMs + spacingMs)
         : scheduleMode === "sequential"
           ? nextSequentialStart
           : Math.max(startFromMs, nextSequentialStart);
 
-    const placementOptions = { preferredHangarIds, strict: Boolean(strictHangars) };
+    const placementOptions = {
+      preferredHangarIds,
+      strict: Boolean(strictHangars),
+      intendedStartMs: spreadEvenly ? intendedStart : undefined
+    };
     const picked = pickBestPlacementCandidate(
       standOrder,
       (entry) => {
@@ -1101,7 +1110,7 @@ async function buildMassPlanPlacements(params: BuildPlacementsParams): Promise<{
             ? isEventStartFree(busy, intendedStart, tatMs, blockBefore, blockAfter)
               ? intendedStart
               : null
-            : findFirstEventStart(busy, intendedStart, tatMs, endToMs, blockBefore, blockAfter);
+            : findMassPlacementStart(busy, intendedStart, startFromMs, tatMs, endToMs, blockBefore, blockAfter, spreadEvenly);
         if (slot == null || slot > endToMs) return null;
         return slot;
       },
@@ -1118,7 +1127,8 @@ async function buildMassPlanPlacements(params: BuildPlacementsParams): Promise<{
         spacingMs,
         cadenceMs,
         scheduleMode,
-        itemIndex: i
+        itemIndex: i,
+        spreadEvenly
       });
       const warnings = [
         placementMode === "draftOnConflict"
@@ -1136,7 +1146,7 @@ async function buildMassPlanPlacements(params: BuildPlacementsParams): Promise<{
         warnings,
         ...scoreSummary
       });
-      if (scheduleMode !== "fixedCadence") nextSequentialStart = intendedStart + tatMs + spacingMs;
+      if (!spreadEvenly && scheduleMode !== "fixedCadence") nextSequentialStart = intendedStart + tatMs + spacingMs;
       continue;
     }
 
@@ -1144,9 +1154,11 @@ async function buildMassPlanPlacements(params: BuildPlacementsParams): Promise<{
     const bestStart = picked.slot;
     const endAt = bestStart + tatMs;
     const warnings: string[] = [];
-    if (bestStart > intendedStart && scheduleMode === "fixedCadence") {
+    if (bestStart > intendedStart && scheduleMode === "fixedCadence" && !spreadEvenly) {
       warnings.push("Сдвинуто относительно фиксированного шага из-за занятости");
     }
+    const spreadWarning = evenSpreadShiftWarning(bestStart, intendedStart, spreadEvenly);
+    if (spreadWarning) warnings.push(spreadWarning);
     if (preferredHangarIds && preferredHangarIds.size > 0 && !preferredHangarIds.has(bestEntry.hangarId)) {
       warnings.push(MASS_OUTSIDE_PREFERRED_HANGAR_WARNING);
     }
@@ -1175,7 +1187,7 @@ async function buildMassPlanPlacements(params: BuildPlacementsParams): Promise<{
     placements.push(placement);
     addBusy(bestEntry.standId, bestStart, endAt);
     addLayoutLock(bestEntry, bestStart, endAt);
-    if (scheduleMode !== "fixedCadence") nextSequentialStart = endAt + spacingMs;
+    if (!spreadEvenly && scheduleMode !== "fixedCadence") nextSequentialStart = endAt + spacingMs;
   }
 
   return { placements, unplaced };
@@ -1447,6 +1459,7 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
         spacingHours: z.number().min(0).max(8760).optional().default(0),
         scheduleMode: z.enum(["compact", "sequential", "fixedCadence"]).optional().default("compact"),
         cadenceHours: z.number().positive().max(8760).optional(),
+        spreadEvenly: z.boolean().optional().default(false),
         placementMode: z.enum(["auto", "preferredHangars", "draftOnConflict"]).optional().default("auto"),
         budgetStartAt: zDateTime.nullable().optional(),
         budgetEndAt: zDateTime.nullable().optional(),
@@ -1636,6 +1649,33 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
     for (const arr of layoutLocksByHangar.values()) {
       arr.sort((a, b) => a.start - b.start);
     }
+    const singleSpaceHolds = await app.prisma.spaceHold.findMany({
+      where: {
+        ...sandboxFilter(req),
+        hangarId: { in: hangarsOrdered.map((hangar) => hangar.id) },
+        startAt: { lt: windowEnd },
+        endAt: { gt: body.startFrom }
+      },
+      select: { hangarId: true, layoutId: true, standId: true, title: true, startAt: true, endAt: true }
+    });
+    const singleStands = layoutsWithStands.flatMap((lay) =>
+      lay.stands.map((stand) => ({ hangarId: lay.hangarId, layoutId: lay.id, standId: stand.id }))
+    );
+    applySpaceHoldsToBusy({
+      holds: singleSpaceHolds,
+      stands: singleStands,
+      busyByStand,
+      layoutLocksByHangar
+    });
+    await applyOccupancyClosuresToBusy(app.prisma, {
+      sandboxId: sandboxIdFor(req),
+      hangarIds: hangarsOrdered.map((hangar) => hangar.id),
+      startAt: body.startFrom,
+      endAt: windowEnd,
+      stands: singleStands,
+      busyByStand,
+      layoutLocksByHangar
+    });
 
     const hangarOrder = hangarsOrdered.map((h) => h.id);
     standOrder.sort((a, b) => {
@@ -1665,6 +1705,7 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
       spacingMs,
       cadenceMs,
       scheduleMode: body.scheduleMode,
+      spreadEvenly: body.spreadEvenly,
       placementMode: body.placementMode,
       preferredHangarIds,
       strictHangars: strictHangarSearch,
@@ -1693,9 +1734,9 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
             jobs: unplacedPreview.map((item) => ({
               id: String(item.index),
               index: item.index,
-              earliestMs: body.scheduleMode === "compact" ? startFromMs : item.intendedStartAt,
+              earliestMs: body.spreadEvenly || body.scheduleMode !== "compact" ? item.intendedStartAt : startFromMs,
               latestStartMs: endToMs,
-              fixedStart: body.scheduleMode === "fixedCadence",
+              fixedStart: body.scheduleMode === "fixedCadence" && !body.spreadEvenly,
               tatMs,
               towBeforeMs,
               towAfterMs,
@@ -1870,6 +1911,17 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
               standLockKey(sbId, location.standId),
               location.hangarId ? hangarLockKey(sbId, location.hangarId) : ""
             ]);
+            if (location.hangarId) {
+              const holdMessage = await closureBlockMessage(tx, {
+                sandboxId: sbId,
+                hangarId: location.hangarId,
+                layoutId: location.layoutId,
+                standId: location.standId,
+                startAt,
+                endAt
+              });
+              if (holdMessage) throw new Error(holdMessage);
+            }
             await tx.standReservation.create({
               data: {
                 eventId: ev.id,
@@ -2116,6 +2168,7 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
         towBlocksStand: z.boolean().optional().default(false),
         fillBudgetFromSlot: z.boolean().optional().default(false),
         solverMode: z.enum(["ortools", "hybrid", "heuristic"]).optional().default("ortools"),
+        spreadEvenly: z.boolean().optional().default(false),
         optimizationProfileId: zUuid.nullable().optional(),
         dryRun: z.boolean().optional()
       })
@@ -2249,6 +2302,37 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
     }
     for (const arr of busyByStand.values()) arr.sort((a, b) => a.start - b.start);
     for (const arr of layoutLocksByHangar.values()) arr.sort((a, b) => a.start - b.start);
+    let batchHoldFrom = body.items[0]!.startFrom;
+    let batchHoldTo = body.items[0]!.endTo;
+    for (const item of body.items) {
+      if (item.startFrom < batchHoldFrom) batchHoldFrom = item.startFrom;
+      const itemEnd = new Date(item.endTo.getTime() + item.tatHours * 60 * 60 * 1000);
+      if (itemEnd > batchHoldTo) batchHoldTo = itemEnd;
+    }
+    const batchSpaceHolds = await app.prisma.spaceHold.findMany({
+      where: {
+        ...sandboxFilter(req),
+        hangarId: { in: hangarsOrdered.map((hangar) => hangar.id) },
+        startAt: { lt: batchHoldTo },
+        endAt: { gt: batchHoldFrom }
+      },
+      select: { hangarId: true, layoutId: true, standId: true, title: true, startAt: true, endAt: true }
+    });
+    applySpaceHoldsToBusy({
+      holds: batchSpaceHolds,
+      stands: allStands,
+      busyByStand,
+      layoutLocksByHangar
+    });
+    await applyOccupancyClosuresToBusy(app.prisma, {
+      sandboxId: sandboxIdFor(req),
+      hangarIds: hangarsOrdered.map((hangar) => hangar.id),
+      startAt: batchHoldFrom,
+      endAt: batchHoldTo,
+      stands: allStands,
+      busyByStand,
+      layoutLocksByHangar
+    });
 
     const standMeta = new Map<string, { aircraftTypeIds: string[] }>();
     for (const layout of layoutsWithStands) {
@@ -2262,7 +2346,6 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
     for (const layout of layoutsWithStands) {
       for (const stand of layout.stands) standCodeById.set(stand.id, stand.code);
     }
-    const busyCtx: StandBusyContext = { busyByStand, layoutLocksByHangar, blockBefore, blockAfter };
     const reservationSnapshots: MassReservationSnapshot[] = reservations.map((reservation) => {
       const towStarts = body.towBlocksStand ? reservation.event.towSegments.map((segment) => segment.startAt.getTime()) : [];
       const towEnds = body.towBlocksStand ? reservation.event.towSegments.map((segment) => segment.endAt.getTime()) : [];
@@ -2378,6 +2461,7 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
           spacingMs,
           cadenceMs,
           scheduleMode: item.scheduleMode,
+          spreadEvenly: body.spreadEvenly,
           nominalStartAt,
           bodyType: aircraftType.bodyType,
           compatibleEntries,
@@ -2390,863 +2474,62 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
       }
     }
 
-    const assembleDiagnostics = async (params: {
-      solverMode: BatchSolverMode;
-      solverEngine: "heuristic" | "ortools";
-      solverStatus: string | null;
-      fallbackReason: string | null;
-      optimizedJobIds: Set<number>;
-      assignmentCount: number;
-      layoutPairChecks: number;
-      heuristicOnlyJobs: number;
-      placements: BatchPlacementPreview[];
-      unplaced: BatchUnplacedPreview[];
-      candidateMetaByJob: Map<number, ReturnType<typeof selectOrToolsCandidateEntries>>;
-      orToolsSelection?: Map<string, boolean>;
-    }): Promise<SolverDiagnosticsPayload> => {
-      const placementByJob = new Map(params.placements.map((placement) => [placement.index, placement]));
-      const unplacedByJob = new Map(params.unplaced.map((item) => [item.index, item]));
-      const jobRows: SolverJobDiagnosticRow[] = [];
-      const standRows: SolverStandDiagnosticRow[] = [];
-
-      for (const job of jobs) {
-        if (jobRows.length > 0 && jobRows.length % 12 === 0) await yieldToEventLoop();
-        const meta =
-          params.candidateMetaByJob.get(job.flatIndex) ??
-          selectOrToolsCandidateEntries(job, busyCtx, OR_TOOLS_SCHEDULING_MAX_STANDS_PER_JOB);
-        const placement = placementByJob.get(job.flatIndex);
-        const unplacedItem = unplacedByJob.get(job.flatIndex);
-        const aircraftType = aircraftTypeById.get(job.aircraftTypeId)?.name ?? job.aircraftTypeId;
-        const eventType = eventTypeById.get(job.eventTypeId)?.name ?? job.eventTypeId;
-        const sentToOrTools = params.solverEngine === "ortools" && params.optimizedJobIds.has(job.flatIndex);
-        const feasibleCount = meta.ranked.filter((row) => row.slotInWindow).length;
-        const freeEntryIds = new Set(meta.ranked.filter((row) => row.slotInWindow).map((row) => row.entry.standId));
-        const scoreSummary = bestScoreSummary(job.compatibleEntries, freeEntryIds);
-        const freeCandidates = meta.ranked
-          .filter((row) => row.slotInWindow)
-          .sort(
-            (a, b) =>
-              (b.entry.priorityScore ?? 0) - (a.entry.priorityScore ?? 0) ||
-              (a.firstFreeAt ?? Number.MAX_SAFE_INTEGER) - (b.firstFreeAt ?? Number.MAX_SAFE_INTEGER)
-          );
-        const selectedCandidate =
-          placement == null
-            ? null
-            : freeCandidates.find((row) => row.entry.standId === placement.standId && row.entry.layoutId === placement.layoutId) ?? null;
-        const selectedCandidateRank =
-          selectedCandidate == null ? null : freeCandidates.findIndex((row) => row.entry.standId === selectedCandidate.entry.standId) + 1;
-        const betterFreeCandidates =
-          selectedCandidate == null ? 0 : freeCandidates.filter((row) => (row.entry.priorityScore ?? 0) > (selectedCandidate.entry.priorityScore ?? 0)).length;
-        const topAlternatives = freeCandidates
-          .filter((row) => placement == null || row.entry.standId !== placement.standId || row.entry.layoutId !== placement.layoutId)
-          .slice(0, 3)
-          .map((row) => {
-            const firstFreeAt = row.firstFreeAt == null ? "—" : new Date(row.firstFreeAt).toISOString();
-            return `${hangarNameById.get(row.entry.hangarId) ?? row.entry.hangarId}/${layoutNameById.get(row.entry.layoutId) ?? row.entry.layoutId}/${standCodeById.get(row.entry.standId) ?? row.entry.standId}: score ${row.entry.priorityScore ?? 0}, старт ${firstFreeAt}`;
-          })
-          .join("; ");
-        const decisionReason = placement
-          ? selectedCandidateRank === 1
-            ? `Выбран лучший свободный кандидат по score (${placement.score ?? "—"}), при равенстве учитывался более ранний старт`
-            : `Выбран кандидат ранга ${selectedCandidateRank ?? "?"} из ${freeCandidates.length}; ${betterFreeCandidates} свободных кандидатов имеют более высокий score, но итоговое решение учитывает глобальные ограничения solver`
-          : freeCandidates.length > 0
-            ? `Не размещено, хотя есть ${freeCandidates.length} свободных кандидатов; решение solver оставило событие черновиком`
-            : "Не размещено: нет свободного кандидата в выбранном окне с учётом схем и занятости";
-        jobRows.push({
-          flatIndex: job.flatIndex,
-          label: job.label,
-          title: job.title,
-          aircraftType,
-          eventType,
-          scheduleMode: job.scheduleMode,
-          periodFrom: new Date(job.startFromMs).toISOString(),
-          periodTo: new Date(job.endToMs).toISOString(),
-          tatHours: job.tatMs / (60 * 60 * 1000),
-          intendedStartAt: new Date(batchJobIntendedStartMs(job)).toISOString(),
-          compatibleStandsTotal: job.compatibleEntries.length,
-          feasibleStandsTotal: feasibleCount,
-          orToolsCandidates: meta.entries.length,
-          sentToOrTools,
-          placed: Boolean(placement),
-          placementHangar: placement ? hangarNameById.get(placement.hangarId) ?? placement.hangarId : null,
-          placementStand: placement ? standCodeById.get(placement.standId) ?? placement.standId : null,
-          placementScore: placement?.score ?? null,
-          bestCandidateScore: scoreSummary.bestCandidateScore ?? null,
-          bestFreeCandidateScore: scoreSummary.bestFreeCandidateScore ?? null,
-          selectedCandidateRank,
-          betterFreeCandidates,
-          decisionReason,
-          topAlternatives,
-          solverOutcome: placement ? "размещено" : sentToOrTools ? "OR-Tools не выбрал" : "эвристика / вне OR-Tools",
-          unplacedReason: unplacedItem?.warnings?.join("; ") ?? null
-        });
-
-        for (const row of meta.ranked) {
-          const selectionKey = `${job.flatIndex}:${row.entry.standId}`;
-          standRows.push({
-            flatIndex: job.flatIndex,
-            label: job.label,
-            hangarId: row.entry.hangarId,
-            hangarName: hangarNameById.get(row.entry.hangarId) ?? row.entry.hangarId,
-            layoutId: row.entry.layoutId,
-            layoutName: layoutNameById.get(row.entry.layoutId) ?? row.entry.layoutId,
-            standId: row.entry.standId,
-            standCode: standCodeById.get(row.entry.standId) ?? row.entry.standId,
-            priorityScore: row.entry.priorityScore ?? 0,
-            slotInWindow: row.slotInWindow,
-            firstFreeAt: row.firstFreeAt == null ? null : new Date(row.firstFreeAt).toISOString(),
-            inOrToolsModel: row.inModel && sentToOrTools,
-            excludedReason: row.excludedReason,
-            orToolsSelected:
-              params.orToolsSelection && sentToOrTools && row.inModel ? params.orToolsSelection.get(selectionKey) ?? false : null,
-            layoutLockBlocks: row.layoutLockBlocks,
-            standBusyBlocksInWindow: row.standBusyInWindow
-          });
-        }
-      }
-
-      return {
-        solverMode: params.solverMode,
-        solverEngine: params.solverEngine,
-        solverStatus: params.solverStatus,
-        fallbackReason: params.fallbackReason,
-        optimizedJobs: params.optimizedJobIds.size,
-        heuristicOnlyJobs: params.heuristicOnlyJobs,
-        assignmentCount: params.assignmentCount,
-        layoutPairChecks: params.layoutPairChecks,
-        jobs: jobRows,
-        standCandidates: standRows,
-        layoutSwitchSuggestions,
-        alternativeScenarios: buildAlternativeScenarios({
-          jobs,
-          placements: params.placements,
-          reservations: reservationSnapshots,
-          layoutsWithStands,
-          hangarNameById,
-          busyByStand,
-          blockBefore,
-          blockAfter
-        })
-      };
-    };
-
-    const runHeuristicSolver = async (): Promise<BatchSolverResult> => {
-      const placements: BatchPlacementPreview[] = [];
-      const unplaced: BatchUnplacedPreview[] = [];
-      const localBusyWork = new Map<string, Array<{ start: number; end: number }>>();
-      for (const [standId, busy] of busyByStand.entries()) localBusyWork.set(standId, [...busy]);
-      const localLayoutLocksWork = new Map<string, Array<{ layoutId: string; start: number; end: number }>>();
-      for (const [hangarId, locks] of layoutLocksByHangar.entries()) localLayoutLocksWork.set(hangarId, [...locks]);
-      let nextSequentialStart: number | null = null;
-
-      const addLocalBusy = (standId: string, start: number, end: number) => {
-        const arr = localBusyWork.get(standId) ?? [];
-        arr.push({ start: body.towBlocksStand ? start - towBeforeMs : start, end: body.towBlocksStand ? end + towAfterMs : end });
-        arr.sort((a, b) => a.start - b.start);
-        localBusyWork.set(standId, arr);
-      };
-      const addLocalLayoutLock = (entry: StandEntry, start: number, end: number) => {
-        const arr = localLayoutLocksWork.get(entry.hangarId) ?? [];
-        arr.push({ layoutId: entry.layoutId, start: body.towBlocksStand ? start - towBeforeMs : start, end: body.towBlocksStand ? end + towAfterMs : end });
-        arr.sort((a, b) => a.start - b.start);
-        localLayoutLocksWork.set(entry.hangarId, arr);
-      };
-
-      const candidateMetaByJob = new Map<number, ReturnType<typeof selectOrToolsCandidateEntries>>();
-
-      for (const job of [...jobs].sort((a, b) => a.flatIndex - b.flatIndex)) {
-        if (placements.length + unplaced.length > 0 && (placements.length + unplaced.length) % 8 === 0) await yieldToEventLoop();
-        const decisionCtx = { busyByStand: localBusyWork, layoutLocksByHangar: localLayoutLocksWork, blockBefore, blockAfter };
-        candidateMetaByJob.set(job.flatIndex, selectOrToolsCandidateEntries(job, decisionCtx, OR_TOOLS_SCHEDULING_MAX_STANDS_PER_JOB));
-        const intendedStart = batchJobIntendedStartMs(job, nextSequentialStart);
-        const picked = pickBestPlacementCandidate(
-          job.compatibleEntries,
-          (entry) => {
-            const standBusy = localBusyWork.get(entry.standId) ?? [];
-            const incompatibleLayoutLocks = (localLayoutLocksWork.get(entry.hangarId) ?? []).filter((lock) => lock.layoutId !== entry.layoutId);
-            const busy = [...standBusy, ...incompatibleLayoutLocks].sort((a, b) => a.start - b.start);
-            const slot =
-              body.placementMode === "draftOnConflict"
-                ? isEventStartFree(busy, intendedStart, job.tatMs, blockBefore, blockAfter)
-                  ? intendedStart
-                  : null
-                : findFirstEventStart(busy, intendedStart, job.tatMs, job.endToMs, blockBefore, blockAfter);
-            if (slot == null || slot > job.endToMs) return null;
-            return slot;
-          },
-          { preferredHangarIds, strict: strictHangarSearch }
-        );
-
-        if (picked == null) {
-          const scoreSummary = unplacedScoreSummary(job, { busyByStand: localBusyWork, layoutLocksByHangar: localLayoutLocksWork, blockBefore, blockAfter });
-        const draftStartAt = batchJobDraftStartMs(job, intendedStart);
-        const warnings = [
-          job.placementBlockReason ??
-            (body.placementMode === "draftOnConflict"
-              ? "Целевой слот занят, событие будет создано черновиком"
-              : strictHangarSearch
-                ? "Не найден свободный слот в выбранных ангарах"
-                : "Не найден свободный слот в выбранном периоде")
-        ];
-        if (draftStartAt !== intendedStart) warnings.push("Время черновика назначено внутри выбранного периода");
-          unplaced.push({
-            index: job.flatIndex,
-            rowIndex: job.rowIndex,
-            itemIndex: job.itemIndex,
-            operatorId: job.operatorId,
-            aircraftTypeId: job.aircraftTypeId,
-            eventTypeId: job.eventTypeId,
-            title: job.title,
-            label: job.label,
-          intendedStartAt: draftStartAt,
-          warnings,
-            ...scoreSummary
-          });
-          if (job.scheduleMode === "sequential") nextSequentialStart = intendedStart + job.tatMs + job.spacingMs;
-          continue;
-        }
-
-        const bestEntry = picked.entry;
-        const bestStart = picked.slot;
-        const endAt = bestStart + job.tatMs;
-        placements.push(buildBatchPlacement(job, bestEntry, bestStart, towBeforeMs, towAfterMs, preferredHangarIds));
-        addLocalBusy(bestEntry.standId, bestStart, endAt);
-        addLocalLayoutLock(bestEntry, bestStart, endAt);
-        if (job.scheduleMode === "sequential") nextSequentialStart = endAt + job.spacingMs;
-      }
-
-      placements.sort((a, b) => a.index - b.index);
-      unplaced.sort((a, b) => a.index - b.index);
-      return {
-        placements,
-        unplaced,
-        solver: "heuristic",
-        diagnostics: await assembleDiagnostics({
-          solverMode: body.solverMode,
-          solverEngine: "heuristic",
-          solverStatus: null,
-          fallbackReason: null,
-          optimizedJobIds: new Set(),
-          assignmentCount: 0,
-          layoutPairChecks: 0,
-          heuristicOnlyJobs: jobs.length,
-          placements,
-          unplaced,
-          candidateMetaByJob
-        })
-      };
-    };
-
-    const runOrToolsSolver = async (solverMode: BatchSolverMode): Promise<BatchSolverResult | null> => {
-      if (body.placementMode === "draftOnConflict") throw new Error("OR-Tools пропущен: режим draftOnConflict требует фиксированного целевого старта");
-      const { CpModel, CpSolver, CpSat, LinearExpr, isWorkerBridgeAvailable } = (await import("or-tools-wasm/cp-sat")) as any;
-      if (typeof isWorkerBridgeAvailable === "function" && !isWorkerBridgeAvailable()) {
-        throw new Error("OR-Tools worker недоступен, расчёт на главном потоке заблокировал бы сервис");
-      }
-      CpSat.setWorkerBridgeEnabled(true);
-
-      const placements: BatchPlacementPreview[] = [];
-      const unplaced: BatchUnplacedPreview[] = [];
-      const useHeuristicFallback = solverMode === "hybrid";
-      const heuristicSeed = await runHeuristicSolver();
-      const heuristicPlacementByJob = new Map(heuristicSeed.placements.map((placement) => [placement.index, placement]));
-      const sortedJobs = [...jobs].sort(compareBatchPlanningJobs);
-      const optimizedJobIds = new Set(
-        sortedJobs
-          .filter(shouldOptimizeWithOrTools)
-          .slice(0, OR_TOOLS_MAX_OPTIMIZED_JOBS)
-          .map((job) => job.flatIndex)
-      );
-      const optimizedJobs = solverMode === "ortools" ? sortedJobs : sortedJobs.filter((job) => optimizedJobIds.has(job.flatIndex));
-      const heuristicOnlyJobs = solverMode === "ortools" ? [] : sortedJobs.filter((job) => !optimizedJobIds.has(job.flatIndex));
-      if (optimizedJobs.length === 0) throw new Error("OR-Tools пропущен: нет дефицитных или широкофюзеляжных событий для оптимизации");
-      const optimizedModelJobIds = new Set(optimizedJobs.map((job) => job.flatIndex));
-      const dynamicMaxSlotsPerStand =
-        optimizedJobs.length > 100 ? OR_TOOLS_SCHEDULING_LARGE_BATCH_MAX_SLOTS_PER_STAND : OR_TOOLS_SCHEDULING_MAX_SLOTS_PER_STAND;
-      const dynamicMaxStandsPerJob = Math.max(
-        optimizedJobs.length > 100 ? 1 : OR_TOOLS_SCHEDULING_MIN_STANDS_PER_JOB,
-        Math.min(
-          OR_TOOLS_SCHEDULING_MAX_STANDS_PER_JOB,
-          optimizedJobs.length > 100 ? OR_TOOLS_SCHEDULING_LARGE_BATCH_MAX_STANDS_PER_JOB : OR_TOOLS_SCHEDULING_MAX_STANDS_PER_JOB,
-          Math.floor(OR_TOOLS_SCHEDULING_MAX_ASSIGNMENTS / Math.max(1, optimizedJobs.length * dynamicMaxSlotsPerStand))
-        )
-      );
-
-      const localBusyWork = new Map<string, Array<{ start: number; end: number }>>();
-      for (const [standId, busy] of busyByStand.entries()) localBusyWork.set(standId, [...busy]);
-      const localLayoutLocksWork = new Map<string, Array<{ layoutId: string; start: number; end: number }>>();
-      for (const [hangarId, locks] of layoutLocksByHangar.entries()) localLayoutLocksWork.set(hangarId, [...locks]);
-
-      const addLocalBusy = (standId: string, start: number, end: number) => {
-        const arr = localBusyWork.get(standId) ?? [];
-        arr.push({ start: body.towBlocksStand ? start - towBeforeMs : start, end: body.towBlocksStand ? end + towAfterMs : end });
-        arr.sort((a, b) => a.start - b.start);
-        localBusyWork.set(standId, arr);
-      };
-      const addLocalLayoutLock = (entry: StandEntry, start: number, end: number) => {
-        const arr = localLayoutLocksWork.get(entry.hangarId) ?? [];
-        arr.push({ layoutId: entry.layoutId, start: body.towBlocksStand ? start - towBeforeMs : start, end: body.towBlocksStand ? end + towAfterMs : end });
-        arr.sort((a, b) => a.start - b.start);
-        localLayoutLocksWork.set(entry.hangarId, arr);
-      };
-      const markUnplaced = (job: BatchPlanningJob, warning: string) => {
-        const text = job.placementBlockReason ?? warning;
-        const scoreSummary = unplacedScoreSummary(job, { busyByStand: localBusyWork, layoutLocksByHangar: localLayoutLocksWork, blockBefore, blockAfter });
-        const intendedStartAt = batchJobIntendedStartMs(job);
-        const draftStartAt = batchJobDraftStartMs(job, intendedStartAt);
-        unplaced.push({
-          index: job.flatIndex,
-          rowIndex: job.rowIndex,
-          itemIndex: job.itemIndex,
-          operatorId: job.operatorId,
-          aircraftTypeId: job.aircraftTypeId,
-          eventTypeId: job.eventTypeId,
-          title: job.title,
-          label: job.label,
-          intendedStartAt: draftStartAt,
-          warnings: draftStartAt === intendedStartAt ? [text] : [text, "Время черновика назначено внутри выбранного периода"],
-          ...scoreSummary
-        });
-      };
-      const placeHeuristically = (job: BatchPlanningJob) => {
-        const intendedStart = batchJobIntendedStartMs(job);
-        const decisionCtx = { busyByStand: localBusyWork, layoutLocksByHangar: localLayoutLocksWork, blockBefore, blockAfter };
-        candidateMetaByJob.set(job.flatIndex, selectOrToolsCandidateEntries(job, decisionCtx, OR_TOOLS_SCHEDULING_MAX_STANDS_PER_JOB));
-        const picked = pickBestPlacementCandidate(
-          job.compatibleEntries,
-          (entry) => {
-            const standBusy = localBusyWork.get(entry.standId) ?? [];
-            const incompatibleLayoutLocks = (localLayoutLocksWork.get(entry.hangarId) ?? []).filter((lock) => lock.layoutId !== entry.layoutId);
-            const busy = [...standBusy, ...incompatibleLayoutLocks].sort((a, b) => a.start - b.start);
-            const slot = findFirstEventStart(busy, intendedStart, job.tatMs, job.endToMs, blockBefore, blockAfter);
-            if (slot == null || slot > job.endToMs) return null;
-            return slot;
-          },
-          { preferredHangarIds, strict: strictHangarSearch }
-        );
-        if (picked != null) {
-          const endAt = picked.slot + job.tatMs;
-          placements.push(buildBatchPlacement(job, picked.entry, picked.slot, towBeforeMs, towAfterMs, preferredHangarIds));
-          addLocalBusy(picked.entry.standId, picked.slot, endAt);
-          addLocalLayoutLock(picked.entry, picked.slot, endAt);
-          return;
-        }
-        markUnplaced(
-          job,
-          job.placementBlockReason ??
-            (strictHangarSearch ? "Не найден свободный слот в выбранных ангарах" : "Не найден свободный слот в выбранном периоде")
-        );
-      };
-
-      type SchedulingAssignment = {
-        job: BatchPlanningJob;
-        entry: StandEntry;
-        presence: any;
-        interval: any;
-        jobVars: {
-          placed: any;
-        };
-        startH: number;
-        score: number;
-      };
-      type SchedulingJob = {
-        job: BatchPlanningJob;
-        placed: any;
-      };
-
-      const hourMs = 60 * 60 * 1000;
-      const originMs = minStart.getTime() - (body.towBlocksStand ? towBeforeMs : 0);
-      const toHourFloor = (value: number) => Math.floor((value - originMs) / hourMs);
-      const toHourCeil = (value: number) => Math.ceil((value - originMs) / hourMs);
-      const fromHour = (value: number) => originMs + value * hourMs;
-      const towBeforeH = body.towBlocksStand ? Math.ceil(towBeforeMs / hourMs) : 0;
-      const towAfterH = body.towBlocksStand ? Math.ceil(towAfterMs / hourMs) : 0;
-      const candidateStartHours = (job: BatchPlanningJob, entry: StandEntry, startMinH: number, startMaxH: number, durationH: number): number[] => {
-        const busy = standBusyIntervals(entry, busyCtx);
-        const starts: number[] = [];
-        const heuristicPlacement = heuristicPlacementByJob.get(job.flatIndex);
-        if (heuristicPlacement?.standId === entry.standId) {
-          const heuristicStartH = toHourCeil(heuristicPlacement.startAt);
-          if (heuristicStartH >= startMinH && heuristicStartH <= startMaxH) starts.push(heuristicStartH);
-        }
-        let cursorMs = fromHour(startMinH);
-        while (starts.length < dynamicMaxSlotsPerStand) {
-          const slotMs = findFirstEventStart(busy, cursorMs, job.tatMs, job.endToMs, blockBefore, blockAfter);
-          if (slotMs == null || slotMs > job.endToMs) break;
-          const slotH = Math.max(startMinH, toHourCeil(slotMs));
-          if (slotH > startMaxH) break;
-          if (!starts.includes(slotH)) starts.push(slotH);
-          cursorMs = fromHour(slotH + durationH) + job.spacingMs;
-        }
-        return starts;
-      };
-
-      const model = new CpModel();
-      const assignments: SchedulingAssignment[] = [];
-      const scheduledJobs: SchedulingJob[] = [];
-      const standIntervals = new Map<string, any[]>();
-      const standExistingIntervals = new Map<string, any[]>();
-      const layoutIntervals = new Map<string, Map<string, any[]>>();
-      const layoutExistingIntervals = new Map<string, Map<string, any[]>>();
-
-      const addStandInterval = (target: Map<string, any[]>, standId: string, interval: any) => {
-        const arr = target.get(standId) ?? [];
-        arr.push(interval);
-        target.set(standId, arr);
-      };
-      const addLayoutInterval = (target: Map<string, Map<string, any[]>>, hangarId: string, layoutId: string, interval: any) => {
-        const byLayout = target.get(hangarId) ?? new Map<string, any[]>();
-        const arr = byLayout.get(layoutId) ?? [];
-        arr.push(interval);
-        byLayout.set(layoutId, arr);
-        target.set(hangarId, byLayout);
-      };
-      const estimateLayoutPairChecks = () => {
-        let checks = 0;
-        const hangarIds = new Set([...layoutIntervals.keys(), ...layoutExistingIntervals.keys()]);
-        for (const hangarId of hangarIds) {
-          const newByLayout = layoutIntervals.get(hangarId) ?? new Map<string, any[]>();
-          const existingByLayout = layoutExistingIntervals.get(hangarId) ?? new Map<string, any[]>();
-          const layoutIds = Array.from(new Set([...newByLayout.keys(), ...existingByLayout.keys()]));
-          for (let i = 0; i < layoutIds.length; i++) {
-            for (let j = i + 1; j < layoutIds.length; j++) {
-              const a = layoutIds[i]!;
-              const b = layoutIds[j]!;
-              checks += (newByLayout.get(a)?.length ?? 0) * (newByLayout.get(b)?.length ?? 0);
-              checks += (newByLayout.get(a)?.length ?? 0) * (existingByLayout.get(b)?.length ?? 0);
-              checks += (newByLayout.get(b)?.length ?? 0) * (existingByLayout.get(a)?.length ?? 0);
-              if (checks > OR_TOOLS_SCHEDULING_MAX_LAYOUT_PAIR_CHECKS) return checks;
-            }
-          }
-        }
-        return checks;
-      };
-
-      let occupancySteps = 0;
-      for (const [standId, busy] of busyByStand.entries()) {
-        for (const [idx, block] of busy.entries()) {
-          const blockStartH = toHourFloor(block.start);
-          const blockEndH = toHourCeil(block.end);
-          const sizeH = Math.max(1, blockEndH - blockStartH);
-          addStandInterval(standExistingIntervals, standId, model.newFixedSizeIntervalVar(blockStartH, sizeH, `busy_${standId}_${idx}`));
-          if (++occupancySteps % 100 === 0) await yieldToEventLoop();
-        }
-      }
-      for (const [hangarId, locks] of layoutLocksByHangar.entries()) {
-        for (const [idx, lock] of locks.entries()) {
-          const blockStartH = toHourFloor(lock.start);
-          const blockEndH = toHourCeil(lock.end);
-          const sizeH = Math.max(1, blockEndH - blockStartH);
-          addLayoutInterval(layoutExistingIntervals, hangarId, lock.layoutId, model.newFixedSizeIntervalVar(blockStartH, sizeH, `layout_busy_${hangarId}_${idx}`));
-          if (++occupancySteps % 100 === 0) await yieldToEventLoop();
-        }
-      }
-
-      const candidateMetaByJob = new Map<number, ReturnType<typeof selectOrToolsCandidateEntries>>();
-      for (const job of jobs) {
-        if (candidateMetaByJob.size > 0 && candidateMetaByJob.size % 8 === 0) await yieldToEventLoop();
-        const maxEntries = optimizedModelJobIds.has(job.flatIndex)
-          ? dynamicMaxStandsPerJob
-          : OR_TOOLS_SCHEDULING_MAX_STANDS_PER_JOB;
-        candidateMetaByJob.set(job.flatIndex, selectOrToolsCandidateEntries(job, busyCtx, maxEntries));
-      }
-
-      for (const job of optimizedJobs) {
-        if (job.flatIndex > 0 && job.flatIndex % 4 === 0) await yieldToEventLoop();
-        const durationH = Math.max(1, Math.ceil(job.tatMs / hourMs));
-        const startMinH = Math.max(toHourCeil(job.startFromMs), toHourCeil(job.nominalStartAt));
-        const startMaxH = toHourFloor(job.endToMs);
-        if (startMaxH < startMinH) {
-          markUnplaced(job, "Начало периода позже крайнего допустимого старта");
-          continue;
-        }
-        const jobAssignments: SchedulingAssignment[] = [];
-        const nominalStartH = toHourCeil(job.nominalStartAt);
-        const placed = model.newBoolVar(`placed_${job.flatIndex}`);
-        const jobVars = { placed };
-        const allowHangar = (hangarId: string) => !strictHangarSearch || preferredHangarIds.has(hangarId);
-        const candidateEntries = [...(candidateMetaByJob.get(job.flatIndex)?.entries ?? [])].filter((entry) =>
-          allowHangar(entry.hangarId)
-        );
-        const heuristicPlacement = heuristicPlacementByJob.get(job.flatIndex);
-        const heuristicEntry =
-          heuristicPlacement != null && !candidateEntries.some((entry) => entry.standId === heuristicPlacement.standId)
-            ? job.compatibleEntries.find((entry) => entry.standId === heuristicPlacement.standId && allowHangar(entry.hangarId))
-            : undefined;
-        if (heuristicEntry) candidateEntries.push(heuristicEntry);
-        const entriesByLayout = new Map<string, { hangarId: string; layoutId: string; entries: StandEntry[] }>();
-        for (const entry of candidateEntries) {
-          const key = `${entry.hangarId}:${entry.layoutId}`;
-          const group = entriesByLayout.get(key) ?? { hangarId: entry.hangarId, layoutId: entry.layoutId, entries: [] };
-          group.entries.push(entry);
-          entriesByLayout.set(key, group);
-        }
-        for (const layoutGroup of entriesByLayout.values()) {
-          const layoutPresence = model.newBoolVar(`lp_${job.flatIndex}_${layoutGroup.layoutId}`);
-          const layoutAssignments: SchedulingAssignment[] = [];
-          for (const entry of layoutGroup.entries) {
-            const startHours = candidateStartHours(job, entry, startMinH, startMaxH, durationH);
-            for (const startH of startHours) {
-              const endH = startH + durationH;
-              const presence = model.newBoolVar(`p_${job.flatIndex}_${entry.standId}_${startH}`);
-              const interval = model.newOptionalIntervalVar(
-                startH - towBeforeH,
-                durationH + towBeforeH + towAfterH,
-                endH + towAfterH,
-                presence,
-                `i_${job.flatIndex}_${entry.standId}_${startH}`
-              );
-              const layoutInterval = model.newOptionalIntervalVar(
-                startH - towBeforeH,
-                durationH + towBeforeH + towAfterH,
-                endH + towAfterH,
-                presence,
-                `li_${job.flatIndex}_${entry.standId}_${startH}`
-              );
-              model.add(presence.le(layoutPresence));
-              model.add(presence.le(placed));
-              const delayH = Math.max(0, startH - nominalStartH);
-              const preferredBonus = preferredHangarIds.has(entry.hangarId) ? PREFERRED_HANGAR_OBJECTIVE_BONUS : 0;
-              const score =
-                preferredBonus +
-                bodyTypeRank(job.bodyType) * 1_000_000 +
-                (entry.priorityScore ?? 0) * 1_000 -
-                delayH * 100 -
-                job.flatIndex;
-              const assignment = { job, entry, presence, interval, jobVars, startH, score };
-              assignments.push(assignment);
-              jobAssignments.push(assignment);
-              layoutAssignments.push(assignment);
-              addStandInterval(standIntervals, entry.standId, interval);
-              addLayoutInterval(layoutIntervals, layoutGroup.hangarId, layoutGroup.layoutId, layoutInterval);
-              if (assignments.length % 64 === 0) await yieldToEventLoop();
-              if (assignments.length > OR_TOOLS_SCHEDULING_MAX_ASSIGNMENTS) {
-                throw new Error(`OR-Tools scheduling-модель слишком большая: больше ${OR_TOOLS_SCHEDULING_MAX_ASSIGNMENTS} event-stand интервалов`);
-              }
-            }
-          }
-          const layoutPresenceSum = layoutAssignments.reduce((expr: any, assignment) => expr.plus(assignment.presence), LinearExpr.constant(0));
-          model.add(layoutPresence.eq(layoutPresenceSum));
-        }
-        if (jobAssignments.length > 0) {
-          model.addAtMostOne(jobAssignments.map((assignment) => assignment.presence));
-          const jobPresenceSum = jobAssignments.reduce((expr: any, assignment) => expr.plus(assignment.presence), LinearExpr.constant(0));
-          model.add(placed.eq(jobPresenceSum));
-          scheduledJobs.push({ job, placed });
-        } else {
-          markUnplaced(job, "Нет совместимых мест для OR-Tools");
-        }
-      }
-
-      const standIds = new Set([...standIntervals.keys(), ...standExistingIntervals.keys()]);
-      let standConstraintSteps = 0;
-      for (const standId of standIds) {
-        const newIntervals = standIntervals.get(standId) ?? [];
-        const existingIntervals = standExistingIntervals.get(standId) ?? [];
-        if (newIntervals.length > 1) model.addNoOverlap(newIntervals);
-        for (const newInterval of newIntervals) {
-          for (const existingInterval of existingIntervals) {
-            model.addNoOverlap([newInterval, existingInterval]);
-            if (++standConstraintSteps % 2_000 === 0) await yieldToEventLoop();
-          }
-        }
-      }
-
-      const layoutPairChecks = estimateLayoutPairChecks();
-      if (layoutPairChecks > OR_TOOLS_SCHEDULING_MAX_LAYOUT_PAIR_CHECKS) {
-        throw new Error(`OR-Tools scheduling-модель слишком большая: ${layoutPairChecks} layout-конфликтов`);
-      }
-
-      const hangarIds = new Set([...layoutIntervals.keys(), ...layoutExistingIntervals.keys()]);
-      let layoutConstraintSteps = 0;
-      for (const hangarId of hangarIds) {
-        const newByLayout = layoutIntervals.get(hangarId) ?? new Map<string, any[]>();
-        const existingByLayout = layoutExistingIntervals.get(hangarId) ?? new Map<string, any[]>();
-        const layoutIds = Array.from(new Set([...newByLayout.keys(), ...existingByLayout.keys()]));
-        for (let i = 0; i < layoutIds.length; i++) {
-          for (let j = i + 1; j < layoutIds.length; j++) {
-            const a = layoutIds[i]!;
-            const b = layoutIds[j]!;
-            const newA = newByLayout.get(a) ?? [];
-            const newB = newByLayout.get(b) ?? [];
-            const existingA = existingByLayout.get(a) ?? [];
-            const existingB = existingByLayout.get(b) ?? [];
-            for (const intervalA of newA) {
-              for (const intervalB of newB) {
-                model.addNoOverlap([intervalA, intervalB]);
-                if (++layoutConstraintSteps % 2_000 === 0) await yieldToEventLoop();
-              }
-              for (const fixedB of existingB) {
-                model.addNoOverlap([intervalA, fixedB]);
-                if (++layoutConstraintSteps % 2_000 === 0) await yieldToEventLoop();
-              }
-            }
-            for (const intervalB of newB) {
-              for (const fixedA of existingA) {
-                model.addNoOverlap([intervalB, fixedA]);
-                if (++layoutConstraintSteps % 2_000 === 0) await yieldToEventLoop();
-              }
-            }
-          }
-        }
-      }
-
-      if (assignments.length === 0) throw new Error("OR-Tools пропущен: нет допустимых event-stand интервалов");
-      const placementObjective = assignments.reduce(
-        (expr: any, assignment) => expr.plus(assignment.presence.times(OR_TOOLS_PLACED_OBJECTIVE_WEIGHT + assignment.score)),
-        LinearExpr.constant(0)
-      );
-      model.maximize(placementObjective);
-
-      const solverTimeLimitSeconds = solverMode === "ortools" ? OR_TOOLS_FULL_SOLVER_TIME_LIMIT_SECONDS : OR_TOOLS_SOLVER_TIME_LIMIT_SECONDS;
-      const solver = new CpSolver();
-      solver.parameters.maxTimeInSeconds = solverTimeLimitSeconds;
-      solver.parameters.numSearchWorkers = 1;
-      const status = await withOrToolsSolveSlot(() => solver.solve(model));
-      const statusName = solver.statusName(status);
-      let solverHasValues = statusName === "OPTIMAL" || statusName === "FEASIBLE";
-      if (!solverHasValues && statusName === "UNKNOWN") {
-        try {
-          solverHasValues = assignments.some((assignment) => solver.value(assignment.presence) === 1);
-        } catch {
-          solverHasValues = false;
-        }
-      }
-      const placedCount = solverHasValues ? scheduledJobs.reduce((sum, scheduledJob) => sum + Number(solver.value(scheduledJob.placed)), 0) : 0;
-      const orToolsSelection = new Map<string, boolean>();
-      if (solverHasValues) {
-        let readSteps = 0;
-        for (const assignment of assignments) {
-          if (++readSteps % 400 === 0) await yieldToEventLoop();
-          const key = `${assignment.job.flatIndex}:${assignment.entry.standId}`;
-          orToolsSelection.set(key, (orToolsSelection.get(key) ?? false) || solver.value(assignment.presence) === 1);
-        }
-      }
-
-      const extractPlacementsFromSolver = async () => {
-        const selectedByJob = new Map<number, SchedulingAssignment>();
-        let readSteps = 0;
-        for (const assignment of assignments) {
-          if (++readSteps % 400 === 0) await yieldToEventLoop();
-          if (solver.value(assignment.presence) === 1) selectedByJob.set(assignment.job.flatIndex, assignment);
-        }
-        for (const job of optimizedJobs) {
-          const selected = selectedByJob.get(job.flatIndex);
-          if (!selected) {
-            if (!unplaced.some((item) => item.index === job.flatIndex)) markUnplaced(job, "OR-Tools не выбрал размещение в допустимом периоде");
-            continue;
-          }
-          const startAt = fromHour(selected.startH);
-          const endAt = startAt + job.tatMs;
-          placements.push(buildBatchPlacement(job, selected.entry, startAt, towBeforeMs, towAfterMs, preferredHangarIds));
-          addLocalBusy(selected.entry.standId, startAt, endAt);
-          addLocalLayoutLock(selected.entry, startAt, endAt);
-        }
-      };
-
-      const returnHeuristicFallback = async (reason: string): Promise<BatchSolverResult> => ({
-        placements: heuristicSeed.placements,
-        unplaced: heuristicSeed.unplaced,
-        solver: "ortools",
-        fallbackReason: reason,
-        diagnostics: await assembleDiagnostics({
-          solverMode,
-          solverEngine: "ortools",
-          solverStatus: statusName,
-          fallbackReason: reason,
-          optimizedJobIds: new Set(optimizedJobs.map((job) => job.flatIndex)),
-          assignmentCount: assignments.length,
-          layoutPairChecks,
-          heuristicOnlyJobs: heuristicOnlyJobs.length,
-          placements: heuristicSeed.placements,
-          unplaced: heuristicSeed.unplaced,
-          candidateMetaByJob,
-          orToolsSelection
-        })
-      });
-
-      let solverFallbackReason: string | undefined;
-      if (statusName === "OPTIMAL" || statusName === "FEASIBLE") {
-        await extractPlacementsFromSolver();
-      } else if (statusName === "UNKNOWN") {
-        if (solverHasValues) {
-          await extractPlacementsFromSolver();
-          solverFallbackReason = `OR-Tools job-shop: частичное решение за ${solverTimeLimitSeconds}с (${statusName}), размещено ${placedCount}`;
-        } else {
-          if (!useHeuristicFallback) {
-            for (const job of optimizedJobs) {
-              if (!unplaced.some((item) => item.index === job.flatIndex)) markUnplaced(job, `OR-Tools не нашёл допустимое решение за ${solverTimeLimitSeconds}с (${statusName})`);
-            }
-            for (const job of heuristicOnlyJobs) markUnplaced(job, "Событие не передавалось в OR-Tools");
-            placements.sort((a, b) => a.index - b.index);
-            unplaced.sort((a, b) => a.index - b.index);
-            const reason = `OR-Tools не нашёл допустимое решение за ${solverTimeLimitSeconds}с (${statusName}); эвристический результат не подставлялся`;
-            return {
-              placements,
-              unplaced,
-              solver: "ortools",
-              fallbackReason: reason,
-              diagnostics: await assembleDiagnostics({
-                solverMode,
-                solverEngine: "ortools",
-                solverStatus: statusName,
-                fallbackReason: reason,
-                optimizedJobIds: new Set(optimizedJobs.map((job) => job.flatIndex)),
-                assignmentCount: assignments.length,
-                layoutPairChecks,
-                heuristicOnlyJobs: heuristicOnlyJobs.length,
-                placements,
-                unplaced,
-                candidateMetaByJob,
-                orToolsSelection
-              })
-            };
-          }
-          return await returnHeuristicFallback(
-            `OR-Tools не успел за ${solverTimeLimitSeconds}с (${statusName}); показан эвристический результат (${heuristicSeed.placements.length} размещено)`
-          );
-        }
-      } else {
-        throw new Error(`статус ${statusName}`);
-      }
-
-      for (const job of heuristicOnlyJobs) {
-        if (useHeuristicFallback) placeHeuristically(job);
-        else markUnplaced(job, "Событие не передавалось в OR-Tools");
-      }
-
-      placements.sort((a, b) => a.index - b.index);
-      unplaced.sort((a, b) => a.index - b.index);
-      const fallbackReason =
-        solverFallbackReason ??
-        (heuristicOnlyJobs.length > 0
-          ? `OR-Tools рассчитал ${optimizedJobs.length} событий scheduling-моделью; ${heuristicOnlyJobs.length} типовых событий дозаполнены эвристикой`
-          : undefined);
-      return {
-        placements,
-        unplaced,
-        solver: solverMode === "hybrid" && placements.length === 0 ? "heuristic" : "ortools",
-        fallbackReason,
-        diagnostics: await assembleDiagnostics({
-          solverMode,
-          solverEngine: "ortools",
-          solverStatus: statusName,
-          fallbackReason: fallbackReason ?? null,
-          optimizedJobIds: new Set(optimizedJobs.map((job) => job.flatIndex)),
-          assignmentCount: assignments.length,
-          layoutPairChecks,
-          heuristicOnlyJobs: heuristicOnlyJobs.length,
-          placements,
-          unplaced,
-          candidateMetaByJob,
-          orToolsSelection
-        })
-      };
-    };
-
-    let solverResult: BatchSolverResult;
-    if (body.solverMode === "heuristic") {
-      solverResult = await runHeuristicSolver();
-    } else if (body.solverMode === "hybrid") {
-      try {
-        solverResult = (await runOrToolsSolver("hybrid")) ?? {
-          ...(await runHeuristicSolver()),
-          fallbackReason: "OR-Tools не вернул допустимое решение"
-        };
-      } catch (error) {
-        solverResult = {
-          ...(await runHeuristicSolver()),
-          fallbackReason: error instanceof Error ? error.message : "OR-Tools недоступен"
-        };
-      }
-    } else {
-      try {
-        solverResult = (await runOrToolsSolver("ortools")) ?? {
-          placements: [],
-          unplaced: jobs.map((job) => ({
-            index: job.flatIndex,
-            rowIndex: job.rowIndex,
-            itemIndex: job.itemIndex,
-            operatorId: job.operatorId,
-            aircraftTypeId: job.aircraftTypeId,
-            eventTypeId: job.eventTypeId,
-            title: job.title,
-            label: job.label,
-            intendedStartAt: batchJobDraftStartMs(job),
-            warnings: ["OR-Tools не вернул допустимое решение"]
-          })),
-          solver: "ortools",
-          fallbackReason: "OR-Tools не вернул допустимое решение"
-        };
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : "OR-Tools недоступен";
-        const heuristic = await runHeuristicSolver();
-        solverResult = {
-          ...heuristic,
-          solver: "ortools",
-          fallbackReason: `${reason}; показан эвристический результат (${heuristic.placements.length} размещено)`
-        };
+    if (body.spreadEvenly) {
+      const evenStarts = evenSpreadStartsForWindows(jobs);
+      for (const [index, job] of jobs.entries()) {
+        job.nominalStartAt = evenStarts[index] ?? job.startFromMs;
+        job.windowSlackMs = job.endToMs - job.nominalStartAt;
       }
     }
 
-    let placementsPreview = solverResult.placements.slice();
-    let unplacedPreview = solverResult.unplaced.slice();
     const batchStandCatalog = standCatalogFromLayouts(layoutsWithStands);
     const batchPlaceNames = {
       hangar: new Map(hangarsOrdered.map((hangar) => [hangar.id, hangar.name])),
       layout: new Map(batchStandCatalog.map((stand) => [stand.layoutId, stand.layoutName])),
       stand: new Map(batchStandCatalog.map((stand) => [stand.standId, stand.standCode]))
     };
-    const jobByIndex = new Map(jobs.map((job) => [job.flatIndex, job]));
-    const batchAdjustJobs: AdjustJob[] = unplacedPreview.flatMap((item) => {
-      const job = jobByIndex.get(item.index);
-      if (!job || job.compatibleEntries.length === 0) return [];
-      return [{
-        id: String(item.index),
-        index: item.index,
-        earliestMs: job.scheduleMode === "compact" ? job.startFromMs : item.intendedStartAt,
-        latestStartMs: job.endToMs,
-        fixedStart: job.scheduleMode === "fixedCadence",
-        tatMs: job.tatMs,
-        towBeforeMs,
-        towAfterMs,
-        stands: job.compatibleEntries.map((entry) => ({ hangarId: entry.hangarId, layoutId: entry.layoutId, standId: entry.standId }))
-      }];
-    });
-    const batchAdjust =
-      body.placementMode === "draftOnConflict"
-        ? { adjustments: [] as ExistingAdjustment[], placed: [] }
-        : relocateExistingEvents({
-            policy: optimization.policy,
-            reservations: reservations.map((row) =>
-              toAdjustReservation(row, batchStandCatalog, hangarsOrdered, statusOrder, body.towBlocksStand)
-            ),
-            fixed: fixedFromPlacements(placementsPreview, body.towBlocksStand),
-            jobs: batchAdjustJobs
-          });
-    const batchPlacedIds = new Set(batchAdjust.placed.map((item) => item.jobId));
-    for (const placed of batchAdjust.placed) {
-      const job = jobByIndex.get(Number(placed.jobId));
-      if (!job) continue;
-      const placement = buildBatchPlacement(
-        job,
-        {
-          hangarId: placed.hangarId,
-          layoutId: placed.layoutId,
-          standId: placed.standId,
-          priorityScore: 0,
-          scoreDetails: placed.viaAdjustment ? ["Корректировка существующих событий"] : [],
-          priorityRuleIds: []
-        },
-        placed.startMs,
-        towBeforeMs,
-        towAfterMs,
-        preferredHangarIds
-      );
-      if (placed.viaAdjustment) placement.warnings.push("Размещено после корректировки уже стоящих событий");
-      placementsPreview.push(placement);
+    const computeInput = {
+      solverMode: body.solverMode,
+      placementMode: body.placementMode,
+      spreadEvenly: body.spreadEvenly,
+      towBlocksStand: body.towBlocksStand,
+      jobs,
+      busyByStand,
+      layoutLocksByHangar,
+      blockBefore,
+      blockAfter,
+      towBeforeMs,
+      towAfterMs,
+      minStartMs: minStart.getTime(),
+      preferredHangarIds,
+      strictHangarSearch,
+      hangarNameById,
+      layoutNameById,
+      standCodeById,
+      aircraftTypeNameById: new Map(Array.from(aircraftTypeById.entries()).map(([id, row]) => [id, row.name])),
+      eventTypeNameById: new Map(Array.from(eventTypeById.entries()).map(([id, row]) => [id, row.name])),
+      reservationSnapshots,
+      layoutsWithStands,
+      layoutSwitchSuggestions,
+      policy: optimization.policy,
+      adjustReservations: reservations.map((row) =>
+        toAdjustReservation(row, batchStandCatalog, hangarsOrdered, statusOrder, body.towBlocksStand)
+      )
+    };
+    let computeResult;
+    try {
+      computeResult = await runMassBatchComputeInSolverProcess(computeInput);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes("превысил")) throw error;
+      app.log.warn({ err: error }, "mass solver process failed, retrying in a fresh solver process");
+      computeResult = await runMassBatchComputeInSolverProcess(computeInput);
     }
-    unplacedPreview = unplacedPreview.filter((item) => !batchPlacedIds.has(String(item.index)));
+    const solverResult = computeResult.solverResult;
+    const placementsPreview = computeResult.placementsPreview;
+    const unplacedPreview = computeResult.unplacedPreview;
+    const batchAdjust = { adjustments: computeResult.adjustments };
+
     const adjustmentDtos = serializeAdjustments(batchAdjust.adjustments, batchPlaceNames);
 
     const serializePlacement = (p: typeof placementsPreview[number]) => {
@@ -3382,6 +2665,17 @@ export const massPlanningRoutes: FastifyPluginAsync = async (app) => {
           sortOrder: 0
         });
         if (location.occupiesStand && location.layoutId && location.standId) {
+          if (location.hangarId) {
+            const holdMessage = await closureBlockMessage(tx, {
+              sandboxId: sbId,
+              hangarId: location.hangarId,
+              layoutId: location.layoutId,
+              standId: location.standId,
+              startAt,
+              endAt
+            });
+            if (holdMessage) throw new Error(holdMessage);
+          }
           reservationRows.push({
             eventId,
             placementId,

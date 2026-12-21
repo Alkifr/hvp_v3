@@ -1076,6 +1076,10 @@ export const ER_TABLES: ErTable[] = [
         "type": "String?"
       },
       {
+        "name": "kind",
+        "type": "EventTypeKind"
+      },
+      {
         "name": "isActive",
         "type": "Boolean"
       },
@@ -1344,6 +1348,62 @@ export const ER_TABLES: ErTable[] = [
       },
       {
         "name": "createdAt",
+        "type": "DateTime"
+      }
+    ]
+  },
+  {
+    "id": "SpaceHold",
+    "label": "Занятие ангара или места",
+    "group": "hangar",
+    "columns": [
+      {
+        "name": "id",
+        "type": "String",
+        "pk": true
+      },
+      {
+        "name": "sandboxId",
+        "type": "String?",
+        "fk": true
+      },
+      {
+        "name": "hangarId",
+        "type": "String",
+        "fk": true
+      },
+      {
+        "name": "layoutId",
+        "type": "String?",
+        "fk": true
+      },
+      {
+        "name": "standId",
+        "type": "String?",
+        "fk": true
+      },
+      {
+        "name": "startAt",
+        "type": "DateTime"
+      },
+      {
+        "name": "endAt",
+        "type": "DateTime"
+      },
+      {
+        "name": "title",
+        "type": "String"
+      },
+      {
+        "name": "notes",
+        "type": "String?"
+      },
+      {
+        "name": "createdAt",
+        "type": "DateTime"
+      },
+      {
+        "name": "updatedAt",
         "type": "DateTime"
       }
     ]
@@ -3816,6 +3876,34 @@ export const ER_EDGES: ErEdge[] = [
     "from": "SavedTableView",
     "fromCol": "userId",
     "to": "User",
+    "toCol": "id",
+    "rel": "N:1"
+  },
+  {
+    "from": "SpaceHold",
+    "fromCol": "sandboxId",
+    "to": "Sandbox",
+    "toCol": "id",
+    "rel": "N:1"
+  },
+  {
+    "from": "SpaceHold",
+    "fromCol": "hangarId",
+    "to": "Hangar",
+    "toCol": "id",
+    "rel": "N:1"
+  },
+  {
+    "from": "SpaceHold",
+    "fromCol": "layoutId",
+    "to": "HangarLayout",
+    "toCol": "id",
+    "rel": "N:1"
+  },
+  {
+    "from": "SpaceHold",
+    "fromCol": "standId",
+    "to": "HangarStand",
     "toCol": "id",
     "rel": "N:1"
   }

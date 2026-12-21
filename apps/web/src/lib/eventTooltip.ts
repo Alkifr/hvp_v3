@@ -39,8 +39,12 @@ export type EventTooltipModel = {
   inHangar?: boolean;
   /** Нахлёст уже разрешён или слот реально пересекается с другим. */
   allowOverlap?: boolean;
-  /** Начало оперативного слота позже DeadLine. */
+  /** Начало оперативного слота позже DeadLine. Предупреждение только у C-check. */
   slotAfterDeadline?: boolean;
+  /** Тип события — C-check. Пустой дедлайн остаётся у всех, слот позже DeadLine — только здесь. */
+  cCheck?: boolean;
+  /** Занятость ангара: борт, цех, дедлайн и буксировки не требуются. */
+  occupancy?: boolean;
 };
 
 function absent(name: string) {
@@ -49,11 +53,13 @@ function absent(name: string) {
 
 const QUIET_STATUSES = new Set(["CANCELLED", "DELETED"]);
 
-/** Знак «!» на баре: то, что планировщик разбирает на диаграмме. Пустой дедлайн и бюджет остаются в карточке. */
+/**
+ * Знак «!» на баре: то, что планировщик разбирает на диаграмме.
+ * Пустой дедлайн, бюджет и буксировка при стоянке в ангаре остаются жёлтым замечанием в карточке.
+ */
 const BAR_WARNING_IDS = new Set([
   "slot-deadline",
   "tows-missing",
-  "tow-in-hangar",
   "overlap",
   "actual-time",
   "labor-mps",
@@ -70,7 +76,11 @@ export type EventWarningInput = Omit<EventTooltipModel, "tat" | "aircraftType" |
 export function eventWarningLines(model: EventWarningInput): EventWarning[] {
   const quiet = QUIET_STATUSES.has(model.status);
   const gaps: EventWarning[] = [];
-  if (!quiet && model.slotAfterDeadline) {
+  if (model.occupancy) {
+    if (!quiet && model.allowOverlap) gaps.push({ id: "overlap", text: "Нахлёст места.", section: "place" });
+    return gaps;
+  }
+  if (!quiet && model.cCheck && model.slotAfterDeadline) {
     gaps.push({ id: "slot-deadline", text: "Дата начала слота позже DeadLine.", section: "periods" });
   }
 
