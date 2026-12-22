@@ -244,6 +244,8 @@ export type PresenceHeatmap = {
     detail: string | null;
     email?: string;
     displayName?: string | null;
+    lastName?: string | null;
+    firstName?: string | null;
   }>;
 };
 
@@ -251,6 +253,8 @@ export type PresencePerson = {
   id: string;
   email: string;
   displayName: string | null;
+  lastName?: string | null;
+  firstName?: string | null;
   isActive: boolean;
   count: number;
   logins: number;
@@ -348,15 +352,17 @@ export async function queryPresenceHeatmap(
   };
 }
 
-export async function queryAllPresenceHeatmap(prisma: PrismaClient, now = new Date()) {
+export async function queryAllPresenceHeatmap(prisma: PrismaClient, now = new Date(), userIds?: string[] | null) {
   const { from, keys } = heatmapDayRange(now);
   const onlineSince = new Date(now.getTime() - PRESENCE_ONLINE_MS);
+  const idFilter = userIds && userIds.length > 0 ? { id: { in: userIds } } : undefined;
   const [users, presence, audits] = await Promise.all([
     prisma.user.findMany({
-      select: { id: true, email: true, displayName: true, isActive: true, lastLoginAt: true, lastSeenAt: true }
+      where: idFilter,
+      select: { id: true, email: true, displayName: true, lastName: true, firstName: true, isActive: true, lastLoginAt: true, lastSeenAt: true }
     }),
     prisma.userPresenceEvent.findMany({
-      where: { createdAt: { gte: from } },
+      where: { createdAt: { gte: from }, ...(userIds && userIds.length > 0 ? { userId: { in: userIds } } : {}) },
       select: { userId: true, createdAt: true, kind: true, page: true, detail: true },
       orderBy: { createdAt: "desc" }
     }),
@@ -380,10 +386,10 @@ export async function queryAllPresenceHeatmap(prisma: PrismaClient, now = new Da
   }
 
   for (const row of audits) {
-    addEditHit(heat, row.createdAt);
     const user = byEmail.get(row.actor.trim().toLowerCase());
     const bucket = user ? totals.get(user.id) : undefined;
     if (!bucket) continue;
+    addEditHit(heat, row.createdAt);
     bucket.edits += 1;
     bucket.count += 1;
   }
@@ -396,6 +402,8 @@ export async function queryAllPresenceHeatmap(prisma: PrismaClient, now = new Da
         id: user.id,
         email: user.email,
         displayName: user.displayName,
+        lastName: user.lastName,
+        firstName: user.firstName,
         isActive: user.isActive,
         count: bucket.count,
         logins: bucket.logins,
@@ -433,7 +441,9 @@ export async function queryAllPresenceHeatmap(prisma: PrismaClient, now = new Da
         page: row.page,
         detail: row.detail,
         email: user?.email,
-        displayName: user?.displayName ?? null
+        displayName: user?.displayName ?? null,
+        lastName: user?.lastName ?? null,
+        firstName: user?.firstName ?? null
       };
     })
   };

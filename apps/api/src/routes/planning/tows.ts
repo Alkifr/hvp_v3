@@ -391,13 +391,7 @@ function hangarLabelOf(hangar: { name?: string | null; code?: string | null } | 
 }
 
 function hangarNumberOf(hangar: { name?: string | null; code?: string | null } | null | undefined): string {
-  const name = String(hangar?.name ?? "").trim();
-  const code = String(hangar?.code ?? "").trim();
-  const fromName = name.match(/(\d+)/);
-  if (/ангар/i.test(name) && fromName) return fromName[1]!;
-  const fromCode = code.match(/(\d+)/);
-  if (fromCode) return fromCode[1]!;
-  return name || code;
+  return hangarLabelOf(hangar);
 }
 
 async function loadTowPlan(prisma: any, req: any, from: Date, to: Date) {
@@ -877,8 +871,7 @@ export const towsRoutes: FastifyPluginAsync = async (app) => {
       rows: marked.rows,
       periodLabel: periodLabel(body.from, body.to),
       contour,
-      subjectTemplate: template.subjectTemplate,
-      diffLines: marked.lines
+      subjectTemplate: template.subjectTemplate
     });
     const saved = await app.prisma.towRegistrySend.create({
       data: {

@@ -28,8 +28,14 @@ function isApron(stand: string | undefined): boolean {
   return APRON.has(norm(stand));
 }
 
-function hangarDigits(label: string): string {
-  return label.match(/(\d+)/)?.[1] ?? "";
+function hangarPlacePhrase(label: string): string {
+  const trimmed = label.trim();
+  if (!trimmed || /^без ангара$/i.test(trimmed) || trimmed === "0") return "";
+  const numbered = trimmed.match(/^(?:ангар\s*№?\s*)?(\d+)$/i);
+  if (numbered) return `Ангаре №${numbered[1]}`;
+  const namedNumber = trimmed.match(/^ангар\s*№?\s*(\d+)\b/i);
+  if (namedNumber) return `Ангаре №${namedNumber[1]}`;
+  return `ангаре ${trimmed}`;
 }
 
 function hasAssignedTow(row: RegistryNoteInput): boolean {
@@ -57,10 +63,10 @@ function isStorage(row: RegistryNoteInput): boolean {
 /** Текст правила. Пустая строка — правило не сработало, остаётся ручной ввод. */
 export function registryAutoNote(row: RegistryNoteInput): string {
   if (hasAssignedTow(row) && isHangarMove(row)) return "Требуется буксировочная бригада";
-  const number = hangarDigits(row.hangarNumber);
+  const place = hangarPlacePhrase(row.hangarNumber);
   const stand = (row.parkedStand ?? "").trim();
-  const standingInHangar = Boolean(number) && Boolean(stand) && !isApron(stand);
-  if (!hasAssignedTow(row) && standingInHangar) return `ВС в Ангаре №${number} на ${stand}`;
+  const standingInHangar = Boolean(place) && Boolean(stand) && !isApron(stand);
+  if (!hasAssignedTow(row) && standingInHangar) return `ВС в ${place} на ${stand}`;
   if (!hasAssignedTow(row) && isStorage(row) && !standingInHangar) return "ВС на МС";
   return "";
 }

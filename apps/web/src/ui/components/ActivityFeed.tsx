@@ -11,6 +11,7 @@ import {
   type HistoryRefMaps
 } from "../../lib/eventHistoryFormat";
 import { adminActivity, authMyActivity, MyActivityItem, MyActivityResponse } from "../auth/authApi";
+import { EmployeeActivityToolbar, type EmployeePickerUser } from "./EmployeePicker";
 
 export { ACTIVITY_ACTION_LABEL };
 
@@ -208,8 +209,10 @@ export type ActivityFeedProps = {
   mode: "self" | "admin";
   title?: string;
   hint?: string;
-  /** Список email для фильтра (админка). Пустой actor = все. */
-  actors?: Array<{ email: string; label: string }>;
+  /** Список сотрудников для фильтра (админка). Пустой выбор = все. */
+  actors?: Array<EmployeePickerUser & { label?: string }>;
+  selectedUserIds?: string[];
+  onSelectUsers?: (ids: string[]) => void;
   /** Журнал одного пользователя: фильтр зафиксирован. */
   lockedActor?: string;
   compact?: boolean;
@@ -219,21 +222,29 @@ export function ActivityFeed(props: ActivityFeedProps) {
   const { mode, actors } = props;
   const [actionFilter, setActionFilter] = useState<ActionFilter>("");
   const [search, setSearch] = useState("");
-  const [actor, setActor] = useState(props.lockedActor ?? "");
-  const actorFilter = props.lockedActor ?? actor;
+  const [internalSelectedIds, setInternalSelectedIds] = useState<string[]>([]);
+  const selectedIds = props.selectedUserIds ?? internalSelectedIds;
+  const setSelectedIds = props.onSelectUsers ?? setInternalSelectedIds;
+  const selectedActors = useMemo(() => {
+    if (props.lockedActor) return [props.lockedActor];
+    if (!actors || selectedIds.length === 0) return [];
+    const byId = new Map(actors.map((row) => [row.id, row.email]));
+    return selectedIds.map((id) => byId.get(id)).filter((email): email is string => Boolean(email));
+  }, [actors, props.lockedActor, selectedIds]);
   const [limit, setLimit] = useState(25);
   const [offset, setOffset] = useState(0);
   const maps = useRefMaps();
 
   const activityQ = useQuery({
-    queryKey: [mode === "admin" ? "admin" : "me", "activity", actionFilter, search, actorFilter, limit, offset],
+    queryKey: [mode === "admin" ? "admin" : "me", "activity", actionFilter, search, selectedActors.join(","), limit, offset],
     queryFn: (): Promise<MyActivityResponse> => {
       const params = {
         action: actionFilter || undefined,
         q: search.trim() || undefined,
         limit,
         offset,
-        ...(mode === "admin" && actorFilter ? { actor: actorFilter } : {})
+        ...(mode === "admin" && selectedActors.length === 1 ? { actor: selectedActors[0] } : {}),
+        ...(mode === "admin" && selectedActors.length > 1 ? { actors: selectedActors } : {})
       };
       return mode === "admin" ? adminActivity(params) : authMyActivity(params);
     },
@@ -265,12 +276,26 @@ export function ActivityFeed(props: ActivityFeedProps) {
 
   return (
     <section className={`card profileCard${props.compact ? " profileCardCompact" : ""}`}>
+      {mode === "admin" && !props.lockedActor && actors && actors.length > 0 ? (
+        <EmployeeActivityToolbar
+          title={title}
+          users={actors}
+          value={selectedIds}
+          onChange={(ids) => {
+            setSelectedIds(ids);
+            setOffset(0);
+          }}
+        />
+      ) : null}
+
       <header className="profileCardHeader profileActivityHeader">
-        <div>
-          <div className="profileCardTitle">{title}</div>
-          <div className="profileCardHint">{hint}</div>
-        </div>
-        <div className="profileActivityStats">
+        {mode === "admin" && !props.lockedActor ? null : (
+          <div>
+            <div className="profileCardTitle">{title}</div>
+            <div className="profileCardHint">{hint}</div>
+          </div>
+        )}
+        <div className={`profileActivityStats${mode === "admin" && !props.lockedActor ? " profileActivityStatsSolo" : ""}`}>
           <ActivityStat label="всего" value={total} />
           <ActivityStat label="создано" value={byAction.CREATE} />
           <ActivityStat label="изменено" value={byAction.UPDATE} />
@@ -280,26 +305,6 @@ export function ActivityFeed(props: ActivityFeedProps) {
       </header>
 
       <div className="profileActivityToolbar">
-        {mode === "admin" && !props.lockedActor && actors && actors.length > 0 ? (
-          <label className="profileActivityActor">
-            <span className="muted">Пользователь</span>
-            <select
-              className="profileInput profileInputCompact"
-              value={actor}
-              onChange={(e) => {
-                setActor(e.target.value);
-                setOffset(0);
-              }}
-            >
-              <option value="">Все</option>
-              {actors.map((a) => (
-                <option key={a.email} value={a.email}>
-                  {a.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
         <div className="profileActivityTabs" role="tablist">
           {ACTION_FILTERS.map((a) => (
             <button
@@ -342,7 +347,7 @@ export function ActivityFeed(props: ActivityFeedProps) {
           <div className="profileEmpty">
             <div className="profileEmptyTitle">Пока ничего нет</div>
             <div className="muted">
-              {actionFilter || search.trim() || (actor && !props.lockedActor)
+              {actionFilter || search.trim() || (selectedIds.length > 0 && !props.lockedActor)
                 ? "По заданному фильтру записей нет — попробуйте сбросить."
                 : mode === "admin"
                   ? "Как только пользователи изменят события, здесь появятся записи."

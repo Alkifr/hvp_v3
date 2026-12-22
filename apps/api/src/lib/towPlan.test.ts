@@ -136,6 +136,41 @@ test("stand list is МС plus parking stands that overlap the period", () => {
   assert.equal(rows[0]?.parkedStand, "B2");
 });
 
+test("event hangar name is kept when the placement has no hangar number", () => {
+  const rows = buildTowPlanRows(
+    [
+      event({
+        id: "named",
+        hangarId: "h6",
+        hangars: [{ id: "h6", label: "Оренбург" }],
+        placements: [
+          {
+            id: "p6",
+            origin: "MANUAL",
+            startAt: new Date("2026-11-17T06:00:00.000Z"),
+            endAt: new Date("2026-11-17T16:00:00.000Z"),
+            hangarId: "h6",
+            hangarLabel: "Оренбург",
+            hangarNumber: "",
+            layoutName: "Базовая",
+            standCode: "MC-2"
+          }
+        ]
+      }),
+      event({
+        id: "apron",
+        hangarId: "h0",
+        hangars: [{ id: "h0", label: "SVO-Перрон" }],
+        placements: []
+      })
+    ],
+    from,
+    to
+  );
+  assert.equal(rows.find((row) => row.eventId === "named")?.hangarNumber, "Оренбург");
+  assert.equal(rows.find((row) => row.eventId === "apron")?.hangarNumber, "SVO-Перрон");
+});
+
 test("two tows inside the window become two rows", () => {
   const rows = buildTowPlanRows(
     [

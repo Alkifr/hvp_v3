@@ -176,6 +176,8 @@ function withRegistryPosition(base: TowReportRow, plan: TowPlanRow): TowReportRo
   const registryPosition = plan.registryPosition ?? "";
   return {
     ...base,
+    hangarId: plan.hangarId || base.hangarId,
+    hangarNumber: plan.hangarNumber || base.hangarNumber,
     parkedStand: plan.parkedStand,
     eventType: base.eventType || plan.eventType,
     registryPosition,

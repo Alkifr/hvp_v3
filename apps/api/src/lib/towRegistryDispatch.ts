@@ -4,7 +4,7 @@ import { isSmtpReady, parseRecipients, sendMail, smtpConfigFromSettings } from "
 import { readMailSources } from "./mailVariantSource.js";
 import { registryPeriodLabel, readSendRows } from "./towRegistry.js";
 import { buildTowRegistryLetter } from "./towRegistryMail.js";
-import { markRegistryChanges, REGISTRY_REMOVED, registryChangeLines, removedMailRows, type RegistryMailRow } from "./towRegistrySheet.js";
+import { markRegistryChanges, REGISTRY_REMOVED, removedMailRows, type RegistryMailRow } from "./towRegistrySheet.js";
 import { buildTowRegistryXlsx } from "./towReportXlsx.js";
 import { formatMskDateTime, type TowReportRow } from "./towReport.js";
 import { readTowMailTemplate } from "./towMailTemplate.js";
@@ -144,18 +144,14 @@ export async function deliverTowRegistrySend(
   const storedStatus = items.every((row) => Object.prototype.hasOwnProperty.call(row, "changeStatus"));
   const marked = storedStatus ? null : markRegistryChanges(previousRows, items, outsideTowIds);
   const current = storedStatus ? (items as RegistryMailRow[]) : marked!.rows.filter((row) => row.changeStatus !== REGISTRY_REMOVED);
-  const view = {
-    rows: [...current, ...removedMailRows(previousRows, current, outsideTowIds)],
-    lines: storedStatus ? registryChangeLines(previousRows, current, outsideTowIds) : marked!.lines
-  };
+  const letterRows = [...current, ...removedMailRows(previousRows, current, outsideTowIds)];
   const template = await readTowMailTemplate(prisma).catch(() => ({ subjectTemplate: "", bodyTemplate: "" }));
   const letter = buildTowRegistryLetter({
-    rows: view.rows,
+    rows: letterRows,
     periodLabel: registryPeriodLabel(existing.fromAt, existing.toAt),
     contour: "Рабочий контур",
     subjectTemplate: params.subjectTemplate || template.subjectTemplate,
-    bodyTemplate: params.bodyTemplate ?? template.bodyTemplate,
-    diffLines: view.lines
+    bodyTemplate: params.bodyTemplate ?? template.bodyTemplate
   });
   const fileStamp = formatMskDateTime(existing.fromAt).slice(0, 10).split(".").reverse().join("") || "registry";
   try {

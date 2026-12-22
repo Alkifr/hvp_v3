@@ -2,8 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from "react-dom";
 
 import { fitDropdownWidth } from "../../lib/fitDropdownWidth";
+import { matchesSmartSearch } from "../../lib/smartSearch";
 
-export type MultiSelectOption = { id: string; label: string; description?: string };
+export type MultiSelectOption = { id: string; label: string; description?: string; searchText?: string };
 
 export function MultiSelectDropdown(props: {
   options: MultiSelectOption[];
@@ -16,6 +17,8 @@ export function MultiSelectDropdown(props: {
   maxHeight?: number;
   searchable?: boolean;
   searchPlaceholder?: string;
+  /** Искать по словам, ё/е и неверной раскладке клавиатуры. */
+  smartSearch?: boolean;
   compact?: boolean;
   selectedLabelMode?: "count" | "labels";
   /** Короткая подпись, когда отмечены все пункты списка. */
@@ -101,10 +104,14 @@ export function MultiSelectDropdown(props: {
   const selectedSet = useMemo(() => new Set(props.value), [props.value]);
   const showSearch = props.searchable ?? props.options.length > 8;
   const filteredOptions = useMemo(() => {
-    const q = search.trim().toLocaleLowerCase("ru-RU");
+    const q = search.trim();
     if (!q) return props.options;
-    return props.options.filter((o) => `${o.label} ${o.description ?? ""}`.toLocaleLowerCase("ru-RU").includes(q));
-  }, [props.options, search]);
+    return props.options.filter((o) => {
+      const hay = `${o.label} ${o.description ?? ""} ${o.searchText ?? ""}`;
+      if (props.smartSearch) return matchesSmartSearch(hay, q);
+      return hay.toLocaleLowerCase("ru-RU").includes(q.toLocaleLowerCase("ru-RU"));
+    });
+  }, [props.options, props.smartSearch, search]);
   const selectedLabel = useMemo(() => {
     if (props.value.length === 0) return props.placeholder ?? "не выбрано";
     if (props.collapseAllLabel && props.options.length > 1 && props.value.length === props.options.length) return props.collapseAllLabel;

@@ -24,6 +24,7 @@ export const ADMIN_HASH_TABS = [
   "roles",
   "activity",
   "presence",
+  "charts",
   "announce",
   "cleanup",
   "mail",

@@ -21,6 +21,7 @@ import { SingleSelectDropdown } from "../components/SingleSelectDropdown";
 import { SwitchToggle } from "../components/SwitchToggle";
 import { formatPresenceWhen } from "../components/UserPresencePanel";
 import { sandboxIsArchived, useActiveSandbox } from "../components/SandboxSwitcher";
+import { composeDisplayName, namesFromUser, userInitialsFromNames, userVisibleName } from "../../lib/userName";
 
 type AuthedUser = Extract<MeResponse, { ok: true }>["user"];
 type ProfileTab = "profile" | "access" | "prefs" | "subs" | "security" | "activity";
@@ -39,13 +40,7 @@ const SANDBOX_ROLE: Record<string, string> = {
 };
 
 function initialsFromUser(u: AuthedUser): string {
-  const base = (u.displayName ?? u.email).trim();
-  if (!base) return "?";
-  const parts = base.split(/[\s._-]+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return (parts[0]![0] + parts[1]![0]).toUpperCase();
-  }
-  return base.slice(0, 2).toUpperCase();
+  return userInitialsFromNames(u);
 }
 
 function RoleBadges(props: { roles: string[] }) {
@@ -115,14 +110,17 @@ export function ProfileView(props: { me: AuthedUser; onNavigate: (page: NavPage)
   const { list: sandboxes, loading: sandboxesLoading } = useActiveSandbox();
   const [tab, setTab] = useState<ProfileTab>(props.me.mustChangePassword ? "security" : "profile");
   const [activityPane, setActivityPane] = useState<ActivityPane>("edits");
-  const [displayName, setDisplayName] = useState(props.me.displayName ?? "");
+  const initialNames = namesFromUser(props.me);
+  const [lastName, setLastName] = useState(initialNames.lastName);
+  const [firstName, setFirstName] = useState(initialNames.firstName);
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [showNew, setShowNew] = useState(false);
   const moduleCount = useMemo(() => grantedGroupCount(props.me.permissions), [props.me.permissions]);
-  const currentName = (props.me.displayName ?? "").trim();
-  const nextName = displayName.trim();
-  const nameDirty = nextName.length > 0 && nextName !== currentName;
+  const currentNames = namesFromUser(props.me);
+  const nextName = composeDisplayName(lastName, firstName);
+  const nameDirty =
+    nextName.length > 0 && (lastName.trim() !== currentNames.lastName || firstName.trim() !== currentNames.firstName);
   const muted = parseMutedNotificationKinds(props.me.mutedNotificationKinds);
   const isAdmin = props.me.roles.includes("ADMIN") || props.me.roles.includes("SUPER_ADMIN");
   const canAdminUsers = props.me.permissions.includes("admin:users");
@@ -143,8 +141,10 @@ export function ProfileView(props: { me: AuthedUser; onNavigate: (page: NavPage)
   );
 
   useEffect(() => {
-    setDisplayName(props.me.displayName ?? "");
-  }, [props.me.displayName]);
+    const next = namesFromUser(props.me);
+    setLastName(next.lastName);
+    setFirstName(next.firstName);
+  }, [props.me.displayName, props.me.lastName, props.me.firstName]);
 
   const logoutM = useMutation({
     mutationFn: () => authLogout(),
@@ -154,8 +154,13 @@ export function ProfileView(props: { me: AuthedUser; onNavigate: (page: NavPage)
   });
 
   const patchM = useMutation({
-    mutationFn: (body: { displayName?: string; homePage?: string | null; mutedNotificationKinds?: string[] }) =>
-      authUpdateProfile(body),
+    mutationFn: (body: {
+      displayName?: string;
+      lastName?: string;
+      firstName?: string;
+      homePage?: string | null;
+      mutedNotificationKinds?: string[];
+    }) => authUpdateProfile(body),
     onSuccess: async (r) => {
       if (r.ok) {
         await Promise.all([
@@ -191,7 +196,7 @@ export function ProfileView(props: { me: AuthedUser; onNavigate: (page: NavPage)
   }, [newPassword]);
 
   const initials = initialsFromUser(props.me);
-  const titleName = props.me.displayName?.trim() || props.me.email;
+  const titleName = userVisibleName(props.me) || props.me.email;
 
   const openAdminUsers = () => {
     try {
@@ -291,37 +296,48 @@ export function ProfileView(props: { me: AuthedUser; onNavigate: (page: NavPage)
           <header className="profileSectionHeader">
             <div>
               <h2>Учётная запись</h2>
-              <p>Имя можно изменить самостоятельно, email задаёт администратор</p>
+              <p>Фамилию и имя можно изменить самостоятельно, email задаёт администратор</p>
             </div>
           </header>
           <div className="profileCardBody profileInfoList">
             <div className="profileKv">
-              <div className="profileKvKey">Имя</div>
+              <div className="profileKvKey">Фамилия и имя</div>
               <div className="profileKvVal">
-                <div className="profileNameEdit">
+                <div className="profileNameEdit profileNameEditSplit">
                   <input
                     className="profileInput"
-                    value={displayName}
+                    value={lastName}
                     onChange={(e) => {
-                      setDisplayName(e.target.value);
+                      setLastName(e.target.value);
                       patchM.reset();
                     }}
-                    maxLength={200}
-                    autoComplete="name"
-                    placeholder="Как к вам обращаться"
+                    maxLength={100}
+                    autoComplete="family-name"
+                    placeholder="Фамилия"
+                  />
+                  <input
+                    className="profileInput"
+                    value={firstName}
+                    onChange={(e) => {
+                      setFirstName(e.target.value);
+                      patchM.reset();
+                    }}
+                    maxLength={100}
+                    autoComplete="given-name"
+                    placeholder="Имя"
                   />
                   <button
                     type="button"
                     className="btn btnPrimary"
                     disabled={!nameDirty || patchM.isPending}
-                    onClick={() => patchM.mutate({ displayName: nextName })}
+                    onClick={() => patchM.mutate({ lastName: lastName.trim(), firstName: firstName.trim() })}
                   >
                     {patchM.isPending ? "Сохраняем…" : "Сохранить"}
                   </button>
                 </div>
-                {patchM.data?.ok && patchM.variables?.displayName ? (
-                  <span className="profileInlineSuccess">Имя обновлено</span>
-                ) : patchM.data && !patchM.data.ok && patchM.variables?.displayName ? (
+                {patchM.data?.ok && (patchM.variables?.lastName !== undefined || patchM.variables?.firstName !== undefined) ? (
+                  <span className="profileInlineSuccess">Фамилия и имя обновлены</span>
+                ) : patchM.data && !patchM.data.ok && (patchM.variables?.lastName !== undefined || patchM.variables?.firstName !== undefined) ? (
                   <span className="error">{patchM.data.message || patchM.data.error}</span>
                 ) : null}
               </div>

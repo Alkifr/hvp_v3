@@ -112,6 +112,12 @@ function uniqueJoin(values: Array<string | null | undefined>): string {
   return items.join(", ");
 }
 
+function eventHangarLabel(event: TowPlanEvent): string {
+  const own = event.hangars.find((hangar) => hangar.id === event.hangarId)?.label;
+  if (text(own)) return text(own);
+  return uniqueJoin(event.hangars.map((hangar) => hangar.label));
+}
+
 function standChoices(event: TowPlanEvent, from: Date, to: Date): string[] {
   const manuals = event.placements.filter((placement) => placement.origin !== "AUTO_GAP");
   const source = manuals.length ? manuals : event.placements;
@@ -149,7 +155,7 @@ export function buildTowPlanRows(events: TowPlanEvent[], from: Date, to: Date): 
     const inPeriod = periodPlacements(event, from, to);
     const standOptions = standChoices(event, from, to);
     const place = {
-      hangarNumber: uniqueJoin(inPeriod.map((placement) => placement.hangarNumber)),
+      hangarNumber: uniqueJoin(inPeriod.map((placement) => placement.hangarNumber)) || eventHangarLabel(event),
       layoutName: uniqueJoin(inPeriod.map((placement) => placement.layoutName)),
       parkedStand: uniqueJoin(inPeriod.map((placement) => placement.standCode))
     };

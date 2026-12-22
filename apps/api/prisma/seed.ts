@@ -4,6 +4,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 
 import { PERMISSION_SEED, plannerModelCodes, viewerModelCodes } from "../src/lib/permissionCatalog.js";
+import { resolveUserNames } from "../src/lib/userName.js";
 import { EventStatus } from "../src/lib/eventStatusCatalog.js";
 import { checkEventCountPresets, checkEventCountReportConfig } from "../src/lib/reportPresets.js";
 
@@ -167,15 +168,18 @@ async function main() {
   }
 
   const existingAdmin = await prisma.user.findUnique({ where: { email: adminEmail.toLowerCase() } });
+  const adminNames = resolveUserNames({ displayName: adminName });
   const admin = existingAdmin
     ? await prisma.user.update({
         where: { id: existingAdmin.id },
-        data: { displayName: adminName, isActive: true }
+        data: { displayName: adminNames.displayName, lastName: adminNames.lastName, firstName: adminNames.firstName, isActive: true }
       })
     : await prisma.user.create({
         data: {
           email: adminEmail.toLowerCase(),
-          displayName: adminName,
+          displayName: adminNames.displayName,
+          lastName: adminNames.lastName,
+          firstName: adminNames.firstName,
           passwordHash: await argon2.hash(adminPassword),
           isActive: true,
           mustChangePassword: true
@@ -288,15 +292,18 @@ async function main() {
     }) => {
       const email = params.email.toLowerCase();
       const existing = await prisma.user.findUnique({ where: { email } });
+      const names = resolveUserNames({ displayName: params.displayName });
       const user = existing
         ? await prisma.user.update({
             where: { id: existing.id },
-            data: { displayName: params.displayName, isActive: true }
+            data: { displayName: names.displayName, lastName: names.lastName, firstName: names.firstName, isActive: true }
           })
         : await prisma.user.create({
             data: {
               email,
-              displayName: params.displayName,
+              displayName: names.displayName,
+              lastName: names.lastName,
+              firstName: names.firstName,
               passwordHash: await argon2.hash(params.password),
               isActive: true,
               mustChangePassword: true

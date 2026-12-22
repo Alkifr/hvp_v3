@@ -1,5 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
+import { heatmapDayRange, mskDayKey } from "./userPresence.js";
+
 export const ACTIVITY_ACTIONS = [
   "CREATE",
   "UPDATE",
@@ -15,6 +17,8 @@ export type ActivityAction = (typeof ACTIVITY_ACTIONS)[number];
 export type ActivityFeedQuery = {
   /** Email актёра. Если не задан — все пользователи. */
   actor?: string | null;
+  /** Несколько email. Пустой список и отсутствие поля — все пользователи. */
+  actors?: string[] | null;
   limit?: number;
   offset?: number;
   action?: ActivityAction;
@@ -23,9 +27,23 @@ export type ActivityFeedQuery = {
 
 type PersonnelGroup = { actorId: string | null; workshopId: string; createdAt: Date };
 
-function personnelFilter(actor: string | null, q?: string) {
+export function resolveActivityActors(query: { actor?: string | null; actors?: string[] | null }): string[] | null {
+  const fromList = (query.actors ?? []).map((value) => value.trim()).filter(Boolean);
+  if (fromList.length > 0) return [...new Set(fromList)];
+  const single = query.actor?.trim();
+  return single ? [single] : null;
+}
+
+function actorWhere(actors: string[] | null) {
+  if (!actors || actors.length === 0) return {};
+  if (actors.length === 1) return { actor: actors[0] };
+  return { actor: { in: actors } };
+}
+
+function personnelFilter(actors: string[] | null, q?: string) {
   const parts = [Prisma.sql`TRUE`];
-  if (actor) parts.push(Prisma.sql`u.email = ${actor}`);
+  if (actors && actors.length === 1) parts.push(Prisma.sql`u.email = ${actors[0]}`);
+  else if (actors && actors.length > 1) parts.push(Prisma.sql`u.email IN (${Prisma.join(actors)})`);
   const term = q?.trim();
   if (term) {
     const like = `%${term}%`;
@@ -33,6 +51,7 @@ function personnelFilter(actor: string | null, q?: string) {
       w.code ILIKE ${like} OR w.name ILIKE ${like}
       OR c."categoryCode" ILIKE ${like}
       OR COALESCE(u.email, '') ILIKE ${like} OR COALESCE(u."displayName", '') ILIKE ${like}
+      OR COALESCE(u."lastName", '') ILIKE ${like} OR COALESCE(u."firstName", '') ILIKE ${like}
       OR COALESCE(t."icaoType", '') ILIKE ${like} OR COALESCE(t.name, '') ILIKE ${like}
       OR COALESCE(s.name, '') ILIKE ${like}
     )`);
@@ -48,23 +67,23 @@ const personnelFrom = Prisma.sql`
   LEFT JOIN public."Shift" s ON s.id = c."shiftId"
 `;
 
-async function countPersonnelGroups(prisma: PrismaClient, actor: string | null, q?: string) {
+async function countPersonnelGroups(prisma: PrismaClient, actors: string[] | null, q?: string) {
   const rows = await prisma.$queryRaw<Array<{ n: number }>>(Prisma.sql`
     SELECT count(*)::int AS n FROM (
       SELECT 1
       ${personnelFrom}
-      WHERE ${personnelFilter(actor, q)}
+      WHERE ${personnelFilter(actors, q)}
       GROUP BY c."actorId", c."workshopId", c."createdAt"
     ) g
   `);
   return Number(rows[0]?.n ?? 0);
 }
 
-async function loadPersonnelGroups(prisma: PrismaClient, actor: string | null, q: string | undefined, take: number) {
+async function loadPersonnelGroups(prisma: PrismaClient, actors: string[] | null, q: string | undefined, take: number) {
   const groups = await prisma.$queryRaw<PersonnelGroup[]>(Prisma.sql`
     SELECT c."actorId", c."workshopId", c."createdAt"
     ${personnelFrom}
-    WHERE ${personnelFilter(actor, q)}
+    WHERE ${personnelFilter(actors, q)}
     GROUP BY c."actorId", c."workshopId", c."createdAt"
     ORDER BY c."createdAt" DESC
     LIMIT ${take}
@@ -79,7 +98,7 @@ async function loadPersonnelGroups(prisma: PrismaClient, actor: string | null, q
       }))
     },
     include: {
-      actor: { select: { email: true, displayName: true } },
+      actor: { select: { email: true, displayName: true, lastName: true, firstName: true } },
       workshop: { select: { code: true, name: true } }
     },
     orderBy: [{ date: "asc" }, { categoryCode: "asc" }]
@@ -138,7 +157,7 @@ async function loadPersonnelGroups(prisma: PrismaClient, actor: string | null, q
 export async function queryActivityFeed(prisma: PrismaClient, query: ActivityFeedQuery) {
   const limit = query.limit ?? 50;
   const offset = query.offset ?? 0;
-  const actor = query.actor?.trim() || null;
+  const actors = resolveActivityActors(query);
 
   const eventActions = new Set(["CREATE", "UPDATE", "RESERVE", "UNRESERVE"]);
   const userActions = new Set(["SANDBOX_CREATE", "SANDBOX_DELETE", "CLEANUP"]);
@@ -146,8 +165,7 @@ export async function queryActivityFeed(prisma: PrismaClient, query: ActivityFee
   const wantUserLogs = !query.action || userActions.has(query.action);
   const wantPersonnel = !query.action || query.action === "UPDATE";
 
-  const eventWhere: any = {};
-  if (actor) eventWhere.actor = actor;
+  const eventWhere: any = { ...actorWhere(actors) };
   if (query.action && eventActions.has(query.action)) eventWhere.action = query.action;
   if (query.q) {
     eventWhere.OR = [
@@ -158,8 +176,7 @@ export async function queryActivityFeed(prisma: PrismaClient, query: ActivityFee
     ];
   }
 
-  const userLogWhere: any = {};
-  if (actor) userLogWhere.actor = actor;
+  const userLogWhere: any = { ...actorWhere(actors) };
   if (query.action && userActions.has(query.action)) userLogWhere.action = query.action;
   if (query.q) {
     userLogWhere.OR = [
@@ -171,14 +188,14 @@ export async function queryActivityFeed(prisma: PrismaClient, query: ActivityFee
   }
 
   const takeWindow = limit + offset;
-  const totalsWhereEvent = actor ? { actor } : {};
-  const totalsWhereUser = actor ? { actor } : {};
+  const totalsWhereEvent = actorWhere(actors);
+  const totalsWhereUser = actorWhere(actors);
 
   const [eventTotal, userLogTotal, personnelTotal, personnelActionTotal, eventItems, userLogItems, personnelItems, eventTotals, userLogTotals] = await Promise.all([
     wantEvents ? prisma.maintenanceEventAudit.count({ where: eventWhere }) : Promise.resolve(0),
     wantUserLogs ? prisma.userActivityLog.count({ where: userLogWhere }) : Promise.resolve(0),
-    wantPersonnel ? countPersonnelGroups(prisma, actor, query.q) : Promise.resolve(0),
-    countPersonnelGroups(prisma, actor),
+    wantPersonnel ? countPersonnelGroups(prisma, actors, query.q) : Promise.resolve(0),
+    countPersonnelGroups(prisma, actors),
     wantEvents
       ? prisma.maintenanceEventAudit.findMany({
           where: eventWhere,
@@ -205,7 +222,7 @@ export async function queryActivityFeed(prisma: PrismaClient, query: ActivityFee
           take: takeWindow
         })
       : Promise.resolve([]),
-    wantPersonnel ? loadPersonnelGroups(prisma, actor, query.q, takeWindow) : Promise.resolve([]),
+    wantPersonnel ? loadPersonnelGroups(prisma, actors, query.q, takeWindow) : Promise.resolve([]),
     wantEvents
       ? prisma.maintenanceEventAudit.groupBy({
           by: ["action"],
@@ -302,5 +319,126 @@ export async function queryActivityFeed(prisma: PrismaClient, query: ActivityFee
       ...a,
       createdAt: a.createdAt
     }))
+  };
+}
+
+type ChartPerson = {
+  email: string;
+  displayName: string | null;
+  lastName: string | null;
+  firstName: string | null;
+  count: number;
+  CREATE: number;
+  UPDATE: number;
+  RESERVE: number;
+  UNRESERVE: number;
+  SANDBOX_CREATE: number;
+  SANDBOX_DELETE: number;
+  CLEANUP: number;
+};
+
+function emptyPerson(email: string): ChartPerson {
+  return {
+    email,
+    displayName: null,
+    lastName: null,
+    firstName: null,
+    count: 0,
+    CREATE: 0,
+    UPDATE: 0,
+    RESERVE: 0,
+    UNRESERVE: 0,
+    SANDBOX_CREATE: 0,
+    SANDBOX_DELETE: 0,
+    CLEANUP: 0
+  };
+}
+
+function bumpPerson(people: Map<string, ChartPerson>, email: string, action: string) {
+  const key = email.trim();
+  if (!key) return;
+  const row = people.get(key) ?? emptyPerson(key);
+  row.count += 1;
+  if (action in row && action !== "email" && action !== "displayName" && action !== "lastName" && action !== "firstName" && action !== "count") {
+    (row as any)[action] += 1;
+  }
+  people.set(key, row);
+}
+
+export async function queryActivityCharts(prisma: PrismaClient, query: { actors?: string[] | null; actor?: string | null }) {
+  const actors = resolveActivityActors(query);
+  const { from, keys } = heatmapDayRange();
+  const actorFilter = actorWhere(actors);
+  const [events, logs, personnel, users] = await Promise.all([
+    prisma.maintenanceEventAudit.findMany({
+      where: { ...actorFilter, createdAt: { gte: from } },
+      select: { actor: true, action: true, createdAt: true }
+    }),
+    prisma.userActivityLog.findMany({
+      where: { ...actorFilter, createdAt: { gte: from } },
+      select: { actor: true, action: true, createdAt: true }
+    }),
+    loadPersonnelGroups(prisma, actors, undefined, 20_000),
+    prisma.user.findMany({
+      where: actors ? { email: { in: actors } } : undefined,
+      select: { email: true, displayName: true, lastName: true, firstName: true }
+    })
+  ]);
+
+  const days = new Map(keys.map((date) => [date, { date, count: 0, CREATE: 0, UPDATE: 0, RESERVE: 0, people: 0 }]));
+  const people = new Map<string, ChartPerson>();
+  const seenByDay = new Map<string, Set<string>>();
+  const byAction: Record<string, number> = {
+    CREATE: 0,
+    UPDATE: 0,
+    RESERVE: 0,
+    UNRESERVE: 0,
+    SANDBOX_CREATE: 0,
+    SANDBOX_DELETE: 0,
+    CLEANUP: 0
+  };
+
+  const hit = (actor: string, action: string, createdAt: Date) => {
+    const date = mskDayKey(createdAt);
+    const bucket = days.get(date);
+    if (bucket) {
+      bucket.count += 1;
+      if (action === "CREATE" || action === "UPDATE" || action === "RESERVE" || action === "UNRESERVE") {
+        if (action === "UNRESERVE") bucket.RESERVE += 1;
+        else bucket[action] += 1;
+      }
+      const seen = seenByDay.get(date) ?? new Set<string>();
+      if (actor) seen.add(actor);
+      seenByDay.set(date, seen);
+      bucket.people = seen.size;
+    }
+    if (action in byAction) byAction[action] += 1;
+    bumpPerson(people, actor, action);
+  };
+
+  for (const row of events) hit(row.actor, row.action, row.createdAt);
+  for (const row of logs) hit(row.actor, row.action, row.createdAt);
+  for (const row of personnel) {
+    if (row.createdAt >= from) hit(row.actor, row.action, row.createdAt);
+  }
+
+  const byEmail = new Map(users.map((user) => [user.email, user]));
+  const ranked = [...people.values()]
+    .map((row) => {
+      const user = byEmail.get(row.email);
+      return {
+        ...row,
+        displayName: user?.displayName ?? row.displayName,
+        lastName: user?.lastName ?? null,
+        firstName: user?.firstName ?? null
+      };
+    })
+    .sort((a, b) => b.count - a.count || a.email.localeCompare(b.email, "ru"));
+
+  return {
+    ok: true as const,
+    days: keys.map((key) => days.get(key)!),
+    byAction,
+    people: ranked
   };
 }

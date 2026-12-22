@@ -105,6 +105,7 @@ function applyPlan(base: TowReportRow, plan: TowPlanRow): TowReportRow {
   });
   return {
     ...base,
+    hangarId: plan.hangarId || base.hangarId,
     hangarNumber: plan.hangarNumber || base.hangarNumber,
     eventType: base.eventType || plan.eventType,
     notes,

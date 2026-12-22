@@ -7,7 +7,8 @@ import { diffPermissionOverrides, expandPermissionCodes } from "../../lib/permis
 import { zDateTime, zId, zUuid } from "../../lib/zod.js";
 import { assertAnyPermission, assertPermission } from "../../lib/rbac.js";
 import { logUserActivity } from "../../lib/userActivity.js";
-import { queryActivityFeed } from "../../lib/activityFeed.js";
+import { queryActivityCharts, queryActivityFeed } from "../../lib/activityFeed.js";
+import { resolveUserNames } from "../../lib/userName.js";
 import { noteBulk } from "../../lib/liveBus.js";
 import { UserMsg } from "../../lib/userErrors.js";
 import { EventStatus } from "../../lib/eventStatusCatalog.js";
@@ -19,8 +20,8 @@ import {
   USER_IMPORT_MAX_ROWS,
   buildUserInviteLetter,
   generateTempPassword,
+  inviteServiceUrl,
   planUserImportRows,
-  publicServiceUrl,
   smtpNotReadyMessage,
   summarizeUserImport,
   type UserImportRequestRow
@@ -106,16 +107,43 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
           .enum(["CREATE", "UPDATE", "RESERVE", "UNRESERVE", "SANDBOX_CREATE", "SANDBOX_DELETE", "CLEANUP"])
           .optional(),
         q: z.string().trim().max(200).optional(),
-        actor: z.string().trim().max(80).optional()
+        actor: z.string().trim().max(80).optional(),
+        actors: z.string().trim().max(4000).optional()
       })
       .parse(req.query);
 
+    const actors = (query.actors ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean)
+      .slice(0, 80);
+
     return await queryActivityFeed(app.prisma, {
       actor: query.actor ?? null,
+      actors: actors.length > 0 ? actors : null,
       limit: query.limit,
       offset: query.offset,
       action: query.action,
       q: query.q
+    });
+  });
+
+  app.get("/activity/charts", async (req) => {
+    assertPermission(req as any, "admin:users");
+    const query = z
+      .object({
+        actor: z.string().trim().max(80).optional(),
+        actors: z.string().trim().max(4000).optional()
+      })
+      .parse(req.query);
+    const actors = (query.actors ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean)
+      .slice(0, 80);
+    return await queryActivityCharts(app.prisma, {
+      actor: query.actor ?? null,
+      actors: actors.length > 0 ? actors : null
     });
   });
 
@@ -303,6 +331,8 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
     id: true,
     email: true,
     displayName: true,
+    lastName: true,
+    firstName: true,
     isActive: true,
     mustChangePassword: true,
     dbAccessEnabled: true,
@@ -325,8 +355,18 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
 
   app.get("/presence", async (req) => {
     assertPermission(req as any, "admin:users");
-    const heatmap = await queryAllPresenceHeatmap(app.prisma);
-    return { ok: true as const, scope: "all" as const, ...heatmap };
+    const query = z
+      .object({
+        userIds: z.string().trim().max(4000).optional()
+      })
+      .parse(req.query);
+    const userIds = (query.userIds ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean)
+      .slice(0, 80);
+    const heatmap = await queryAllPresenceHeatmap(app.prisma, new Date(), userIds.length > 0 ? userIds : null);
+    return { ok: true as const, scope: userIds.length === 1 ? ("user" as const) : ("all" as const), ...heatmap };
   });
 
   app.get("/users/:id/presence", async (req) => {
@@ -334,7 +374,7 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
     const id = zUuid.parse((req.params as any).id);
     const user = await app.prisma.user.findUnique({
       where: { id },
-      select: { id: true, email: true, displayName: true }
+      select: { id: true, email: true, displayName: true, lastName: true, firstName: true }
     });
     if (!user) {
       const err: any = new Error("USER_NOT_FOUND");
@@ -342,7 +382,11 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
       throw err;
     }
     const heatmap = await queryPresenceHeatmap(app.prisma, { userId: user.id, email: user.email });
-    return { ok: true as const, user: { id: user.id, email: user.email, displayName: user.displayName }, ...heatmap };
+    return {
+      ok: true as const,
+      user: { id: user.id, email: user.email, displayName: user.displayName, lastName: user.lastName, firstName: user.firstName },
+      ...heatmap
+    };
   });
 
   async function readySmtp(): Promise<SmtpConfig> {
@@ -361,7 +405,7 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
       email: user.email,
       displayName: user.displayName,
       password,
-      serviceUrl: publicServiceUrl()
+      serviceUrl: inviteServiceUrl()
     });
     return await sendMail(smtp, { to: [user.email], subject: letter.subject, text: letter.text, html: letter.html });
   }
@@ -372,6 +416,8 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
       .object({
         email: z.string().trim().toLowerCase().email(),
         displayName: z.string().trim().min(1).max(200).optional(),
+        lastName: z.string().trim().max(100).optional(),
+        firstName: z.string().trim().max(100).optional(),
         password: z.string().min(8).max(200),
         roleIds: z.array(zUuid).default([]),
         sendInvite: z.boolean().optional()
@@ -380,10 +426,17 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
 
     const smtp = body.sendInvite ? await readySmtp() : null;
     const passwordHash = await argon2.hash(body.password);
+    const names = resolveUserNames({
+      lastName: body.lastName,
+      firstName: body.firstName,
+      displayName: body.displayName
+    });
     const user = await app.prisma.user.create({
       data: {
         email: body.email,
-        displayName: body.displayName,
+        lastName: names.lastName,
+        firstName: names.firstName,
+        displayName: names.displayName,
         passwordHash,
         isActive: true,
         mustChangePassword: true
@@ -471,11 +524,14 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
       const password = row.password ?? generateTempPassword();
       try {
         const passwordHash = await argon2.hash(password);
+        const names = resolveUserNames({ displayName: row.displayName });
         const user = await app.prisma.$transaction(async (tx) => {
           const createdUser = await tx.user.create({
             data: {
               email: row.email,
-              displayName: row.displayName,
+              lastName: names.lastName,
+              firstName: names.firstName,
+              displayName: names.displayName,
               passwordHash,
               isActive: true,
               mustChangePassword: true
@@ -605,6 +661,8 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
     const body = z
       .object({
         displayName: z.string().trim().min(1).max(200).nullable().optional(),
+        lastName: z.string().trim().max(100).nullable().optional(),
+        firstName: z.string().trim().max(100).nullable().optional(),
         isActive: z.boolean().optional(),
         mustChangePassword: z.boolean().optional(),
         dbAccessEnabled: z.boolean().optional(),
@@ -617,6 +675,9 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
       where: { id },
       select: {
         email: true,
+        lastName: true,
+        firstName: true,
+        displayName: true,
         isActive: true,
         dbAccessEnabled: true,
         pgRoleName: true,
@@ -637,10 +698,26 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
         })
       : null;
 
+    const namesTouched = body.lastName !== undefined || body.firstName !== undefined || body.displayName !== undefined;
+    const names = namesTouched
+      ? resolveUserNames({
+          lastName: body.lastName !== undefined ? body.lastName : current.lastName,
+          firstName: body.firstName !== undefined ? body.firstName : current.firstName,
+          displayName:
+            body.lastName !== undefined || body.firstName !== undefined
+              ? undefined
+              : body.displayName === undefined
+                ? current.displayName
+                : body.displayName
+        })
+      : null;
+
     await app.prisma.user.update({
       where: { id },
       data: {
-        displayName: body.displayName === undefined ? undefined : body.displayName,
+        lastName: names ? names.lastName : undefined,
+        firstName: names ? names.firstName : undefined,
+        displayName: names ? names.displayName : undefined,
         isActive: body.isActive,
         mustChangePassword: body.mustChangePassword,
         dbAccessEnabled: dbAccess?.dbAccessEnabled,

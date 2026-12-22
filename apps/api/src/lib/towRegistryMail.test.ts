@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import ExcelJS from "exceljs";
 
-import { buildTowRegistryLetter, describeTowSendDiff } from "./towRegistryMail.js";
+import { buildTowRegistryLetter, describeTowSendDiff, groupTowReportRows } from "./towRegistryMail.js";
 import type { TowReportRow } from "./towReport.js";
 import { buildTowRegistryXlsx } from "./towReportXlsx.js";
 
@@ -51,6 +51,18 @@ function row(partial: Partial<TowReportRow>): TowReportRow {
   };
 }
 
+test("hangar band keeps the catalog name and sorts tows by start", () => {
+  const groups = groupTowReportRows([
+    row({ id: "late", hangarId: "h1", hangarNumber: "Ангар 1", plannedStartAt: "2026-12-22T15:00:00.000Z", seq: 1, tailNumber: "RA-73136" }),
+    row({ id: "plan:parked", hangarId: "h1", hangarNumber: "Ангар 1", plannedStartAt: "", seq: 2, tailNumber: "RA-73275" }),
+    row({ id: "early", hangarId: "h1", hangarNumber: "Ангар 1", plannedStartAt: "2026-12-22T06:30:00.000Z", seq: 3, tailNumber: "RA-73733" }),
+    row({ id: "plan:oren", hangarId: "h6", hangarNumber: "Оренбург", plannedStartAt: "", seq: 4, tailNumber: "RA-73109" }),
+    row({ id: "plan:none", hangarId: "h0", hangarNumber: "Без ангара", plannedStartAt: "", seq: 5, tailNumber: "RA-70000" })
+  ]);
+  assert.deepEqual(groups.map((group) => group.label), ["Ангар 1", "Оренбург", "Без ангара"]);
+  assert.deepEqual(groups[0]?.rows.map((item) => item.tailNumber), ["RA-73275", "RA-73733", "RA-73136"]);
+});
+
 test("registry letter uses the dispatcher columns and the period", () => {
   const letter = buildTowRegistryLetter({
     rows: [row({}), row({ id: "t2", seq: 2, direction: "OUT", tailNumber: "RA-200", fromStand: "A1", toStand: "МС" })],
@@ -60,13 +72,17 @@ test("registry letter uses the dispatcher columns and the period", () => {
   });
   assert.equal(letter.subject, "Реестр буксировок 01.11.2026–30.11.2026");
   assert.match(letter.text, /Смена А/);
-  assert.match(letter.text, /Строк: 2/);
+  assert.match(letter.text, /Реестр буксировок/);
+  assert.match(letter.text, /Период: 01\.11\.2026–30\.11\.2026/);
   assert.match(letter.text, /Тип ВС/);
   assert.match(letter.text, /RA-100/);
   assert.match(letter.html, /Ангар 1/);
   assert.match(letter.html, /ffd966/);
   assert.match(letter.html, /RA-200/);
   assert.match(letter.html, /Бортовой номер/);
+  assert.doesNotMatch(letter.text, /Контур:/);
+  assert.doesNotMatch(letter.text, /Строк:/);
+  assert.doesNotMatch(letter.text, /Первая фиксация/);
   assert.doesNotMatch(letter.text, /Статус/);
   assert.doesNotMatch(letter.html, /<script/);
 });
@@ -78,15 +94,14 @@ test("registry letter highlights added and updated rows", () => {
       row({ id: "t2", seq: 2, tailNumber: "RA-200", changeStatus: "Обновлено" } as TowReportRow & { changeStatus?: string })
     ],
     periodLabel: "01.11.2026–30.11.2026",
-    contour: "Рабочий контур",
-    diffLines: ["Изменения с прошлой фиксации:", "+ RA-100"]
+    contour: "Рабочий контур"
   });
-  assert.match(letter.text, /Изменения с прошлой фиксации/);
-  assert.match(letter.text, /Статус/);
-  assert.match(letter.text, /Добавлено/);
+  assert.doesNotMatch(letter.text, /Изменения с прошлой фиксации/);
+  assert.doesNotMatch(letter.text, /Статус/);
   assert.match(letter.html, /dcfce7/);
   assert.match(letter.html, /fef3c7/);
-  assert.match(letter.html, /Обновлено/);
+  assert.match(letter.text, /RA-100/);
+  assert.match(letter.text, /RA-200/);
 });
 
 test("registry letter keeps only added and updated tows", () => {
@@ -103,7 +118,8 @@ test("registry letter keeps only added and updated tows", () => {
   assert.match(letter.text, /RA-200/);
   assert.doesNotMatch(letter.text, /RA-300/);
   assert.doesNotMatch(letter.html, /RA-300/);
-  assert.match(letter.text, /Строк: 2/);
+  assert.match(letter.text, /RA-100/);
+  assert.match(letter.text, /RA-200/);
 });
 
 test("registry letter shows a deleted tow row with status Удалено", () => {
@@ -124,12 +140,11 @@ test("registry letter shows a deleted tow row with status Удалено", () =>
     contour: "Рабочий контур"
   });
   assert.match(letter.text, /RA-900/);
-  assert.match(letter.text, /Удалено/);
   assert.match(letter.html, /fee2e2/);
-  assert.match(letter.html, /Удалено/);
+  assert.match(letter.html, /RA-900/);
 });
 
-test("attachment hangar band spans every column through status", async () => {
+test("attachment matches the dispatcher sheet without a status column", async () => {
   const buffer = await buildTowRegistryXlsx([
     row({ changeStatus: "Добавлено" } as TowReportRow & { changeStatus?: string }),
     row({ id: "t2", seq: 2, tailNumber: "RA-200", changeStatus: "" } as TowReportRow & { changeStatus?: string })
@@ -138,13 +153,23 @@ test("attachment hangar band spans every column through status", async () => {
   await workbook.xlsx.load(buffer as unknown as ExcelJS.Buffer);
   const sheet = workbook.getWorksheet("Буксировки");
   assert.ok(sheet);
-  assert.equal(sheet.getRow(1).getCell(13).value, "Статус");
+  assert.equal(sheet.getRow(1).getCell(12).value, "Причина изменения времени начала буксировки (<60 мин)");
+  assert.equal(sheet.getRow(1).getCell(13).value, null);
   const merges = sheet.model.merges ?? [];
-  assert.ok(merges.some((range) => range.endsWith(":M2") || range.endsWith(":M3")));
+  assert.ok(merges.some((range) => range.endsWith(":L2") || range.endsWith(":L3")));
   const band = sheet.getRow(2);
-  const fill = band.getCell(13).fill;
+  const fill = band.getCell(12).fill;
   assert.equal(band.getCell(1).value, "Ангар 1");
+  assert.equal(band.getCell(1).alignment?.horizontal, "center");
   assert.equal(fill && "fgColor" in fill ? fill.fgColor?.argb : "", "FFFFD966");
+  const data = sheet.getRow(3);
+  assert.equal(data.getCell(3).value, "RA-100");
+  assert.equal(data.getCell(3).alignment?.horizontal, "center");
+  assert.equal(data.getCell(3).border?.top?.style, "thin");
+  const dataFill = data.getCell(3).fill;
+  const dataPattern = dataFill && "pattern" in dataFill ? dataFill.pattern : "none";
+  assert.notEqual(dataPattern, "solid");
+  assert.equal(sheet.getColumn(8).width, 36);
 });
 
 test("send diff lists added, removed and start time changes", () => {

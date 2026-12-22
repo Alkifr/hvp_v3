@@ -446,6 +446,8 @@ model MaterialIssue {
 model User {
   id                     String    @id @default(uuid())
   email                  String    @unique
+  lastName               String?
+  firstName              String?
   displayName            String?
   passwordHash           String
   isActive               Boolean   @default(true)

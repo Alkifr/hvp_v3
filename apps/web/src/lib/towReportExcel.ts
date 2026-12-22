@@ -1,5 +1,7 @@
 import ExcelJS from "exceljs";
 
+import { groupTowRegistryRows } from "./towRegistryHangar";
+
 export const TOW_EXPORT_COLUMNS: Array<{ key: string; title: string }> = [
   { key: "seq", title: "№" },
   { key: "aircraftType", title: "Тип ВС" },
@@ -37,37 +39,28 @@ export const TOW_REGISTRY_EXPORT_COLUMNS: Array<{ key: string; title: string }> 
   { key: "changeMark", title: "Отличие от отправки" }
 ];
 
-function hangarBandLabel(name: string): string {
-  const trimmed = name.trim();
-  if (!trimmed) return "Без ангара";
-  if (/^ангар\b/i.test(trimmed)) return trimmed.replace(/^ангар/i, "Ангар");
-  const number = trimmed.match(/(\d+)/);
-  if (number) return `Ангар ${number[1]}`;
-  return `Ангар ${trimmed}`;
-}
-
-function hangarSortKey(name: string): number {
-  const number = name.match(/(\d+)/);
-  return number ? Number(number[1]) : Number.MAX_SAFE_INTEGER;
-}
-
 function groupRows(rows: Array<Record<string, string | number | null | undefined>>) {
-  const sorted = rows
-    .map((row, index) => ({ row, index, label: hangarBandLabel(String(row.hangarNumber ?? "")) }))
-    .sort((a, b) => hangarSortKey(a.label) - hangarSortKey(b.label) || a.label.localeCompare(b.label, "ru") || a.index - b.index);
-  const groups: Array<{ label: string; rows: Array<Record<string, string | number | null | undefined>> }> = [];
-  for (const item of sorted) {
-    const last = groups[groups.length - 1];
-    const seq = last?.label === item.label ? last.rows.length + 1 : 1;
-    const next = { ...item.row, seq };
-    if (last?.label === item.label) last.rows.push(next);
-    else groups.push({ label: item.label, rows: [next] });
-  }
-  return groups;
+  return groupTowRegistryRows(
+    rows.map((row, index) => ({
+      ...row,
+      id: String(row.id ?? `row:${index}`),
+      hangarId: String(row.hangarId ?? ""),
+      hangarNumber: String(row.hangarNumber ?? ""),
+      plannedStartAt: String(row.plannedStartAt ?? ""),
+      seq: Number(row.seq) || index + 1,
+      tailNumber: String(row.tailNumber ?? "")
+    }))
+  );
 }
 
-const TOW_EXPORT_WIDTHS = [6, 12, 14, 14, 12, 12, 20, 22, 18, 20, 14, 24];
+const TOW_EXPORT_WIDTHS = [6, 12, 14, 14, 12, 12, 20, 36, 18, 20, 14, 24];
 const HANGAR_FILL: ExcelJS.Fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFD966" } };
+const THIN_BORDER: Partial<ExcelJS.Borders> = {
+  top: { style: "thin" },
+  left: { style: "thin" },
+  bottom: { style: "thin" },
+  right: { style: "thin" }
+};
 
 function excelLines(value: string | number | null | undefined, width: number): number {
   const room = Math.max(4, width - 1);
@@ -96,18 +89,19 @@ function writeTowSheet(
     widths
   );
   header.eachCell((cell) => {
-    cell.font = { bold: true };
+    cell.font = { bold: true, size: 11 };
     cell.alignment = { wrapText: true, vertical: "middle", horizontal: "center" };
   });
-  const labelSpan = Math.min(3, columns.length);
+  const labelSpan = columns.length;
   for (const group of groups) {
     const band = ws.addRow([group.label]);
     if (labelSpan > 1) ws.mergeCells(band.number, 1, band.number, labelSpan);
     for (let col = 1; col <= labelSpan; col += 1) {
       const cell = band.getCell(col);
-      cell.font = { bold: true };
+      cell.font = { bold: true, size: 11 };
       cell.fill = HANGAR_FILL;
-      cell.alignment = { vertical: "middle", wrapText: true };
+      cell.border = THIN_BORDER;
+      cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
     }
     band.height = 20;
     for (const row of group.rows) {
@@ -115,7 +109,9 @@ function writeTowSheet(
       const data = ws.addRow(values);
       data.height = excelRowHeight(values, widths);
       data.eachCell({ includeEmpty: true }, (cell) => {
-        cell.alignment = { wrapText: true, vertical: "middle" };
+        cell.font = { size: 11 };
+        cell.border = THIN_BORDER;
+        cell.alignment = { wrapText: true, vertical: "middle", horizontal: "center" };
       });
     }
   }

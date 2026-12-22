@@ -197,6 +197,8 @@ const FIELD_LABELS: Record<string, string> = {
   changeReason: "Причина изменения",
   email: "Email",
   displayName: "Имя",
+  lastName: "Фамилия",
+  firstName: "Имя",
   homePage: "Стартовая страница",
   mutedNotificationKinds: "Уведомления",
   password: "Пароль",

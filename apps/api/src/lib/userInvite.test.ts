@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  DEFAULT_PUBLIC_SERVICE_URL,
   buildUserInviteLetter,
   generateTempPassword,
+  inviteHelpUrl,
+  inviteServiceUrl,
   planUserImportRows,
   publicServiceUrl,
   splitRoleTokens,
@@ -22,7 +25,7 @@ test("temporary password uses the requested length and alphabet", () => {
   assert.equal(generateTempPassword(4).length, 8);
 });
 
-test("invite letter carries login, password and service address", () => {
+test("invite letter carries login, password, service address and help link", () => {
   const letter = buildUserInviteLetter({
     email: "user@company.com",
     displayName: "Иванов <script>",
@@ -33,13 +36,19 @@ test("invite letter carries login, password and service address", () => {
   assert.match(letter.text, /user@company.com/);
   assert.match(letter.text, /Secret123/);
   assert.match(letter.text, /https:\/\/hvp\.example/);
+  assert.match(letter.text, /https:\/\/hvp\.example\/#help/);
+  assert.match(letter.text, /Интерактивная инструкция/);
   assert.match(letter.html, /Иванов &lt;script&gt;/);
   assert.match(letter.html, /href="https:\/\/hvp\.example"/);
+  assert.match(letter.html, /href="https:\/\/hvp\.example\/#help"/);
+  assert.match(letter.html, /Открыть инструкцию/);
 });
 
 test("public service url trims trailing slash", () => {
   assert.equal(publicServiceUrl({ HVP_PUBLIC_URL: " https://hvp.example/ " } as NodeJS.ProcessEnv), "https://hvp.example");
   assert.equal(publicServiceUrl({} as NodeJS.ProcessEnv), null);
+  assert.equal(inviteServiceUrl({} as NodeJS.ProcessEnv), DEFAULT_PUBLIC_SERVICE_URL);
+  assert.equal(inviteHelpUrl("https://hvp.example/"), "https://hvp.example/#help");
 });
 
 test("role tokens split and dedupe", () => {

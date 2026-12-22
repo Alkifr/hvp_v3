@@ -4,6 +4,7 @@ import argon2 from "argon2";
 
 import type { AuthTokenClaims } from "../lib/authSession.js";
 import { queryActivityFeed } from "../lib/activityFeed.js";
+import { resolveUserNames } from "../lib/userName.js";
 import { errorBody } from "../lib/userErrors.js";
 import { dbAccessPayload } from "../lib/pgAccess.js";
 import { HOME_PAGES, NOTIFICATION_KINDS, parseHomePage, parseMutedNotificationKinds } from "../lib/userPrefs.js";
@@ -44,6 +45,8 @@ function meUserPayload(user: {
   id: string;
   email: string;
   displayName: string | null;
+  lastName: string | null;
+  firstName: string | null;
   mustChangePassword: boolean;
   lastLoginAt: Date | null;
   lastSeenAt: Date | null;
@@ -63,6 +66,8 @@ function meUserPayload(user: {
       id: user.id,
       email: user.email,
       displayName: user.displayName,
+      lastName: user.lastName,
+      firstName: user.firstName,
       roles,
       permissions,
       mustChangePassword: user.mustChangePassword,
@@ -155,19 +160,41 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     const body = z
       .object({
         displayName: z.string().trim().min(1).max(200).optional(),
+        lastName: z.string().trim().max(100).optional(),
+        firstName: z.string().trim().max(100).optional(),
         homePage: z.union([z.enum(HOME_PAGES), z.null()]).optional(),
         mutedNotificationKinds: z.array(z.enum(NOTIFICATION_KINDS)).optional()
       })
       .parse(req.body);
 
-    if (body.displayName === undefined && body.homePage === undefined && body.mutedNotificationKinds === undefined) {
+    if (
+      body.displayName === undefined &&
+      body.lastName === undefined &&
+      body.firstName === undefined &&
+      body.homePage === undefined &&
+      body.mutedNotificationKinds === undefined
+    ) {
+      return reply.code(400).send(errorBody("VALIDATION"));
+    }
+
+    const namesTouched = body.lastName !== undefined || body.firstName !== undefined || body.displayName !== undefined;
+    const names = namesTouched
+      ? resolveUserNames({
+          lastName: body.lastName,
+          firstName: body.firstName,
+          displayName: body.displayName
+        })
+      : null;
+    if (namesTouched && !names?.displayName) {
       return reply.code(400).send(errorBody("VALIDATION"));
     }
 
     await app.prisma.user.update({
       where: { id: user.id },
       data: {
-        displayName: body.displayName,
+        lastName: names ? names.lastName : undefined,
+        firstName: names ? names.firstName : undefined,
+        displayName: names ? names.displayName : undefined,
         homePage: body.homePage === undefined ? undefined : body.homePage,
         mutedNotificationKinds: body.mutedNotificationKinds === undefined ? undefined : body.mutedNotificationKinds
       }

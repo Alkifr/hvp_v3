@@ -48,6 +48,7 @@ TZ="Europe/Moscow"
 NODE_ENV="production"
 JWT_SECRET="случайная_строка_не_короче_24_символов"
 CORS_ORIGINS=
+HVP_PUBLIC_URL="https://hvp.atechnics.ru"
 ADMIN_EMAIL="admin@example.com"
 ADMIN_PASSWORD="свой_пароль_не_admin"
 ```

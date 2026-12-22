@@ -5,6 +5,8 @@ export type MeResponse =
         id: string;
         email: string;
         displayName?: string | null;
+        lastName?: string | null;
+        firstName?: string | null;
         roles: string[];
         permissions: string[];
         mustChangePassword: boolean;
@@ -82,6 +84,8 @@ export async function authChangePassword(oldPassword: string, newPassword: strin
 
 export async function authUpdateProfile(body: {
   displayName?: string;
+  lastName?: string;
+  firstName?: string;
   homePage?: string | null;
   mutedNotificationKinds?: string[];
 }): Promise<MeResponse> {
@@ -151,6 +155,7 @@ async function fetchActivity(
     action?: MyActivityItem["action"];
     q?: string;
     actor?: string;
+    actors?: string[];
   }
 ): Promise<MyActivityResponse> {
   const u = new URLSearchParams();
@@ -159,6 +164,7 @@ async function fetchActivity(
   if (params.action) u.set("action", params.action);
   if (params.q) u.set("q", params.q);
   if (params.actor) u.set("actor", params.actor);
+  if (params.actors && params.actors.length > 0) u.set("actors", params.actors.join(","));
   const res = await fetch(`${url}?${u.toString()}`, { credentials: "include" });
   if (!res.ok) {
     return {
@@ -188,8 +194,45 @@ export async function adminActivity(params: {
   action?: MyActivityItem["action"];
   q?: string;
   actor?: string;
+  actors?: string[];
 } = {}): Promise<MyActivityResponse> {
   return fetchActivity("/api/admin/activity", params);
+}
+
+export type ActivityChartsResponse = {
+  ok: true;
+  days: Array<{ date: string; count: number; CREATE: number; UPDATE: number; RESERVE: number; people: number }>;
+  byAction: MyActivityResponse["byAction"];
+  people: Array<{
+    email: string;
+    displayName: string | null;
+    lastName: string | null;
+    firstName: string | null;
+    count: number;
+    CREATE: number;
+    UPDATE: number;
+    RESERVE: number;
+    UNRESERVE: number;
+    SANDBOX_CREATE: number;
+    SANDBOX_DELETE: number;
+    CLEANUP: number;
+  }>;
+};
+
+export async function adminActivityCharts(params: { actor?: string; actors?: string[] } = {}): Promise<ActivityChartsResponse> {
+  const u = new URLSearchParams();
+  if (params.actor) u.set("actor", params.actor);
+  if (params.actors && params.actors.length > 0) u.set("actors", params.actors.join(","));
+  const res = await fetch(`/api/admin/activity/charts?${u.toString()}`, { credentials: "include" });
+  if (!res.ok) {
+    return {
+      ok: true,
+      days: [],
+      byAction: { ...EMPTY_BY_ACTION },
+      people: []
+    };
+  }
+  return (await res.json()) as ActivityChartsResponse;
 }
 
 export type MyPresenceItem = {

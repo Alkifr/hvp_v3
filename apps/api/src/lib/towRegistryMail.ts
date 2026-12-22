@@ -19,34 +19,55 @@ function escapeHtml(s: string): string {
 
 function hangarBandLabel(name: string): string {
   const trimmed = name.trim();
-  if (!trimmed) return "Без ангара";
+  if (!trimmed || /^без ангара$/i.test(trimmed) || trimmed === "0") return "Без ангара";
   if (/^ангар\b/i.test(trimmed)) return trimmed.replace(/^ангар/i, "Ангар");
-  const number = trimmed.match(/(\d+)/);
-  if (number) return `Ангар ${number[1]}`;
-  return `Ангар ${trimmed}`;
+  if (/^\d+$/.test(trimmed)) return `Ангар ${trimmed}`;
+  return trimmed;
 }
 
 function hangarSortKey(name: string): number {
-  const number = name.match(/(\d+)/);
-  return number ? Number(number[1]) : Number.MAX_SAFE_INTEGER;
+  const label = hangarBandLabel(name);
+  if (label === "Без ангара") return Number.MAX_SAFE_INTEGER;
+  const numbered = label.match(/^Ангар\s+(\d+)$/i);
+  if (numbered) return Number(numbered[1]);
+  return Number.MAX_SAFE_INTEGER - 1;
 }
 
-export function groupTowReportRows<T extends { hangarNumber?: string; seq?: number }>(rows: T[]): Array<{ label: string; rows: T[] }> {
-  const sorted = [...rows].sort(
-    (a, b) =>
-      hangarSortKey(a.hangarNumber ?? "") - hangarSortKey(b.hangarNumber ?? "") ||
-      (a.hangarNumber ?? "").localeCompare(b.hangarNumber ?? "", "ru") ||
-      (a.seq ?? 0) - (b.seq ?? 0)
-  );
-  const groups: Array<{ label: string; rows: T[] }> = [];
-  for (const row of sorted) {
-    const label = hangarBandLabel(row.hangarNumber ?? "");
-    const last = groups[groups.length - 1];
-    const next = { ...row, seq: (last?.label === label ? last.rows.length : 0) + 1 };
-    if (last?.label === label) last.rows.push(next);
-    else groups.push({ label, rows: [next] });
+function rowHasAssignedTow(row: { id?: string; plannedStartAt?: string }): boolean {
+  return Boolean(row.plannedStartAt) && !String(row.id ?? "").startsWith("plan:");
+}
+
+function compareHangarEvents<T extends { id?: string; plannedStartAt?: string; seq?: number; tailNumber?: string }>(a: T, b: T): number {
+  const aTow = rowHasAssignedTow(a);
+  const bTow = rowHasAssignedTow(b);
+  if (aTow !== bTow) return aTow ? 1 : -1;
+  if (aTow && bTow) {
+    const byStart = String(a.plannedStartAt ?? "").localeCompare(String(b.plannedStartAt ?? ""));
+    if (byStart) return byStart;
   }
-  return groups;
+  return (a.seq ?? 0) - (b.seq ?? 0)
+    || String(a.tailNumber ?? "").localeCompare(String(b.tailNumber ?? ""), "ru")
+    || String(a.id ?? "").localeCompare(String(b.id ?? ""));
+}
+
+export function groupTowReportRows<T extends { id?: string; hangarId?: string; hangarNumber?: string; plannedStartAt?: string; seq?: number; tailNumber?: string }>(
+  rows: T[]
+): Array<{ label: string; rows: T[] }> {
+  const buckets = new Map<string, T[]>();
+  for (const row of rows) {
+    const key = row.hangarId || hangarBandLabel(row.hangarNumber ?? "") || "none";
+    const list = buckets.get(key);
+    if (list) list.push(row);
+    else buckets.set(key, [row]);
+  }
+  return [...buckets.values()]
+    .map((items) => {
+      const labels = items.map((row) => hangarBandLabel(row.hangarNumber ?? ""));
+      const label = labels.find((item) => item !== "Без ангара") ?? "Без ангара";
+      const sorted = [...items].sort(compareHangarEvents).map((row, index) => ({ ...row, seq: index + 1 }));
+      return { label, rows: sorted };
+    })
+    .sort((a, b) => hangarSortKey(a.label) - hangarSortKey(b.label) || a.label.localeCompare(b.label, "ru"));
 }
 
 export function fillTowMailTemplate(template: string, vars: { period: string; contour: string; rows: string }): string {
@@ -59,13 +80,11 @@ function cell(row: TowReportRow, key: (typeof TOW_EXPORT_COLUMNS)[number]["key"]
   return String(value);
 }
 
-function mailColumns(rows: RegistryMailRow[]) {
-  const withStatus = rows.some((row) => typeof row.changeStatus === "string");
-  return withStatus ? [...TOW_EXPORT_COLUMNS, { key: "changeStatus" as const, title: "Статус" }] : TOW_EXPORT_COLUMNS;
+function mailColumns() {
+  return TOW_EXPORT_COLUMNS;
 }
 
 function mailCell(row: RegistryMailRow, key: string): string {
-  if (key === "changeStatus") return row.changeStatus ?? "";
   return cell(row, key as (typeof TOW_EXPORT_COLUMNS)[number]["key"]);
 }
 
@@ -133,33 +152,25 @@ export function buildTowRegistryLetter(params: {
   periodLabel: string;
   contour: string;
   note?: string | null;
-  diffLines?: string[];
   subjectTemplate?: string | null;
   bodyTemplate?: string | null;
 }): TowRegistryLetter {
   const source = letterRows(params.rows);
   const groups = groupTowReportRows(source);
   const rows = groups.flatMap((group) => group.rows);
-  const columns = mailColumns(params.rows);
+  const columns = mailColumns();
   const note = String(params.note ?? "").trim();
   const bodyTemplate = fillTowMailTemplate(String(params.bodyTemplate ?? "").trim(), {
     period: params.periodLabel,
     contour: params.contour,
     rows: String(rows.length)
   });
-  const diffLines = params.diffLines ?? [];
   const subject = fillTowMailTemplate(String(params.subjectTemplate ?? "").trim() || "Реестр буксировок {{period}}", {
     period: params.periodLabel,
     contour: params.contour,
     rows: String(rows.length)
   });
-  const intro = [
-    "Реестр буксировок",
-    `Период: ${params.periodLabel}`,
-    `Контур: ${params.contour}`,
-    `Строк: ${rows.length}`,
-    ...diffLines
-  ];
+  const intro = ["Реестр буксировок", `Период: ${params.periodLabel}`];
   const header = columns.map((column) => column.title).join("\t");
   const lines: string[] = [];
   if (rows.length) {
@@ -174,20 +185,20 @@ export function buildTowRegistryLetter(params: {
   const head = columns
     .map(
       (column) =>
-        `<th style="padding:8px 10px;text-align:left;background:#f3f4f6;border:1px solid #e5e7eb;">${escapeHtml(column.title)}</th>`
+        `<th style="padding:8px 10px;text-align:center;background:#f3f4f6;border:1px solid #e5e7eb;">${escapeHtml(column.title)}</th>`
     )
     .join("");
   const span = columns.length;
   const body = groups
     .map((group) => {
-      const band = `<tr><td colspan="${span}" style="padding:8px 10px;background:#ffd966;color:#0f172a;font-weight:600;border:1px solid #e5e7eb;">${escapeHtml(group.label)}</td></tr>`;
+      const band = `<tr><td colspan="${span}" style="padding:8px 10px;background:#ffd966;color:#0f172a;font-weight:600;text-align:center;border:1px solid #e5e7eb;">${escapeHtml(group.label)}</td></tr>`;
       const data = group.rows
         .map((row) => {
           const fill = rowFill(row.changeStatus);
           const cells = columns
             .map((column) => {
               const value = mailCell(row, column.key) || "—";
-              return `<td style="padding:8px 10px;border:1px solid #e5e7eb;${fill}">${escapeHtml(value)}</td>`;
+              return `<td style="padding:8px 10px;text-align:center;border:1px solid #e5e7eb;${fill}">${escapeHtml(value)}</td>`;
             })
             .join("");
           return `<tr>${cells}</tr>`;

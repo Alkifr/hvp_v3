@@ -19,9 +19,20 @@ export function generateTempPassword(size = 12, random: (n: number) => Uint8Arra
   return out;
 }
 
+/** Публичный адрес стенда, если в окружении не задан HVP_PUBLIC_URL. */
+export const DEFAULT_PUBLIC_SERVICE_URL = "https://hvp.atechnics.ru";
+
 export function publicServiceUrl(env: NodeJS.ProcessEnv = process.env): string | null {
   const base = env.HVP_PUBLIC_URL?.trim().replace(/\/$/, "");
   return base || null;
+}
+
+export function inviteServiceUrl(env: NodeJS.ProcessEnv = process.env): string {
+  return publicServiceUrl(env) ?? DEFAULT_PUBLIC_SERVICE_URL;
+}
+
+export function inviteHelpUrl(serviceUrl: string): string {
+  return `${serviceUrl.replace(/\/$/, "")}/#help`;
 }
 
 export function smtpNotReadyMessage(): string {
@@ -36,6 +47,13 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
+const INVITE_HELP_TEXT =
+  "После входа откройте внутреннюю инструкцию: в ней поиск по разделам, пошаговые сценарии и ответы на частые вопросы. Тот же раздел доступен внизу левого меню, пункт «Инструкция».";
+
+function inviteButtonHtml(href: string, label: string, background: string): string {
+  return `<a href="${escapeHtml(href)}" style="display:inline-block;padding:8px 14px;border-radius:8px;background:${background};color:#ffffff;font-size:13px;font-weight:600;text-decoration:none">${escapeHtml(label)}</a>`;
+}
+
 export function buildUserInviteLetter(input: {
   email: string;
   displayName?: string | null;
@@ -44,35 +62,71 @@ export function buildUserInviteLetter(input: {
 }): { subject: string; text: string; html: string } {
   const email = input.email.trim();
   const name = input.displayName?.trim() || email;
-  const url = input.serviceUrl?.trim() || "";
+  const url = input.serviceUrl?.trim().replace(/\/$/, "") || "";
+  const helpUrl = url ? inviteHelpUrl(url) : "";
   const subject = "Доступ в HVP: учётная запись создана";
-  const addressLine = url
-    ? `Адрес сервиса: ${url}`
-    : "Откройте сервис планирования по обычной ссылке.";
+  const intro =
+    "Для вас создана учётная запись в HVP — системе планирования технического обслуживания и расстановки воздушных судов.";
+  const passwordHint =
+    "При первом входе система попросит задать постоянный пароль. До смены пароля остальные разделы недоступны.";
+  const unexpected = "Если вы не ожидали это письмо, сообщите администратору.";
+
   const text = [
     `Здравствуйте, ${name}!`,
     "",
-    "Для вас создана учётная запись в сервисе планирования ангара (HVP).",
+    intro,
     "",
-    addressLine,
+    url ? `Адрес сервиса: ${url}` : "Откройте сервис планирования по адресу, который выдал администратор.",
+    url ? `Открыть HVP: ${url}` : "",
+    "",
     `Логин: ${email}`,
     `Временный пароль: ${input.password}`,
     "",
-    "При первом входе система попросит задать постоянный пароль. До смены пароля остальные разделы недоступны.",
+    passwordHint,
     "",
-    "Если вы не ожидали это письмо, сообщите администратору."
-  ].join("\n");
+    "Интерактивная инструкция",
+    INVITE_HELP_TEXT,
+    helpUrl ? `Открыть инструкцию: ${helpUrl}` : "",
+    "",
+    unexpected
+  ]
+    .filter((line, index, lines) => line !== "" || lines[index - 1] !== "")
+    .join("\n");
 
   const urlHtml = url
-    ? `<p>Адрес сервиса: <a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p>`
-    : "<p>Откройте сервис планирования по обычной ссылке.</p>";
+    ? [
+        `<div style="margin:0 0 12px;padding:12px 14px;border:1px solid #dbe3ee;border-radius:10px;background:#f8fafc">`,
+        `<div style="color:#64748b;font-size:12px">Адрес сервиса</div>`,
+        `<div style="margin:4px 0 10px"><a href="${escapeHtml(url)}" style="color:#1d4ed8;font-weight:600;text-decoration:none">${escapeHtml(url)}</a></div>`,
+        inviteButtonHtml(url, "Открыть HVP", "#2563eb"),
+        `</div>`
+      ].join("")
+    : `<p>Откройте сервис планирования по адресу, который выдал администратор.</p>`;
+
+  const helpHtml = [
+    `<div style="margin:0 0 12px;padding:12px 14px;border:1px solid #dbe3ee;border-radius:10px;background:#f8fafc">`,
+    `<div style="color:#64748b;font-size:12px">Интерактивная инструкция</div>`,
+    `<p style="margin:6px 0 8px">${INVITE_HELP_TEXT}</p>`,
+    helpUrl
+      ? `<div style="margin:4px 0 10px"><a href="${escapeHtml(helpUrl)}" style="color:#1d4ed8;font-weight:600;text-decoration:none">${escapeHtml(helpUrl)}</a></div>${inviteButtonHtml(helpUrl, "Открыть инструкцию", "#0f172a")}`
+      : "",
+    `</div>`
+  ].join("");
+
   const html = [
-    `<p>Здравствуйте, ${escapeHtml(name)}!</p>`,
-    "<p>Для вас создана учётная запись в сервисе планирования ангара (HVP).</p>",
+    `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.5;color:#0f172a">`,
+    `<div style="margin:0 0 14px;color:#1d4ed8;font-size:18px;font-weight:700;letter-spacing:0.04em">HVP</div>`,
+    `<p style="margin:0 0 12px">Здравствуйте, ${escapeHtml(name)}!</p>`,
+    `<p style="margin:0 0 12px">${intro}</p>`,
     urlHtml,
-    `<p>Логин: <strong>${escapeHtml(email)}</strong><br>Временный пароль: <strong>${escapeHtml(input.password)}</strong></p>`,
-    "<p>При первом входе система попросит задать постоянный пароль. До смены пароля остальные разделы недоступны.</p>",
-    "<p>Если вы не ожидали это письмо, сообщите администратору.</p>"
+    `<div style="margin:0 0 12px;padding:12px 14px;border:1px solid #dbe3ee;border-radius:10px;background:#f8fafc">`,
+    `<div style="margin:0 0 8px"><span style="display:block;color:#64748b;font-size:12px">Логин</span><strong>${escapeHtml(email)}</strong></div>`,
+    `<div><span style="display:block;color:#64748b;font-size:12px">Временный пароль</span><strong>${escapeHtml(input.password)}</strong></div>`,
+    `</div>`,
+    `<p style="margin:0 0 12px">${passwordHint}</p>`,
+    helpHtml,
+    `<p style="margin:0;color:#475569;font-size:13px">${unexpected}</p>`,
+    `</div>`
   ].join("");
 
   return { subject, text, html };

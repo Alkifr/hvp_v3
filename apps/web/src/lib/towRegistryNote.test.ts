@@ -57,6 +57,22 @@ test("борт в ангаре без выкатки", () => {
   }), "ВС в Ангаре №4 на MC-1");
 });
 
+test("именной ангар и площадка без ангара", () => {
+  assert.equal(registryAutoNote({
+    ...empty,
+    id: "plan:event-oren",
+    hangarNumber: "Оренбург",
+    parkedStand: "MC-2"
+  }), "ВС в ангаре Оренбург на MC-2");
+  assert.equal(registryAutoNote({
+    ...empty,
+    id: "plan:event-h0",
+    hangarNumber: "Без ангара",
+    parkedStand: "MC-1",
+    eventType: "Хранение"
+  }), "ВС на МС");
+});
+
 test("хранение вне ангара", () => {
   assert.equal(registryAutoNote({
     ...empty,

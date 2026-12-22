@@ -37,6 +37,9 @@ test("adminTabFromHash accepts known tabs and ignores unknown", () => {
   assert.equal(adminTabFromHash("#admin/import-layouts"), "import-layouts");
   assert.equal(adminTabFromHash("#admin/import-priorities"), "import-priorities");
   assert.equal(adminTabFromHash("#admin/cleanup"), "cleanup");
+  assert.equal(adminTabFromHash("#admin/charts"), "charts");
+  assert.equal(adminTabFromHash("#admin/activity"), "activity");
+  assert.equal(adminTabFromHash("#admin/presence"), "presence");
   assert.equal(adminTabFromHash("#admin"), null);
   assert.equal(adminTabFromHash("#admin/unknown"), null);
   assert.equal(adminTabFromHash("#gantt"), null);

@@ -17,6 +17,8 @@ import {
 } from "../../lib/eventDeepLink";
 import { permissionCodesFromIds, permissionIdsFromCodes, summarizeRolePermissions, previewNavLabels, nextCloneRoleCode, applyPermissionOverrides, diffPermissionOverrides, systemRoleGuide } from "../../lib/permissionCatalog";
 import { ActivityFeed } from "../components/ActivityFeed";
+import { EmployeeChartsPanel } from "../components/EmployeeChartsPanel";
+import { namesFromUser, userInitialsFromNames, userVisibleName } from "../../lib/userName";
 import { MultiSelectDropdown } from "../components/MultiSelectDropdown";
 import { DjangoPermissionPicker } from "../components/DjangoPermissionPicker";
 import type { SandboxSummary } from "../components/SandboxSwitcher";
@@ -48,6 +50,8 @@ type User = {
   id: string;
   email: string;
   displayName?: string | null;
+  lastName?: string | null;
+  firstName?: string | null;
   isActive: boolean;
   mustChangePassword: boolean;
   dbAccessEnabled?: boolean;
@@ -250,9 +254,10 @@ type AdminUserFilter = "all" | "active" | "inactive" | "password";
 const TAB_META: Record<AdminTab, { label: string; group: AdminGroup; danger?: boolean }> = {
   overview: { label: "Обзор", group: "overview" },
   server: { label: "Сервер", group: "overview" },
-  users: { label: "Пользователи", group: "people" },
+  users: { label: "Список пользователей", group: "people" },
   activity: { label: "Журнал", group: "people" },
   presence: { label: "Присутствие", group: "people" },
+  charts: { label: "Графики", group: "people" },
   roles: { label: "Группы", group: "access" },
   announce: { label: "Объявления", group: "comms" },
   mail: { label: "SMTP", group: "comms" },
@@ -269,8 +274,8 @@ const TAB_META: Record<AdminTab, { label: string; group: AdminGroup; danger?: bo
 
 const ADMIN_GROUPS: Array<{ id: AdminGroup; label: string; danger?: boolean }> = [
   { id: "overview", label: "Обзор" },
-  { id: "people", label: "Люди" },
-  { id: "access", label: "Доступ" },
+  { id: "people", label: "Пользователи" },
+  { id: "access", label: "Роли" },
   { id: "comms", label: "Коммуникации" },
   { id: "imports", label: "Импорт" },
   { id: "risk", label: "Данные и риск", danger: true }
@@ -304,11 +309,7 @@ type AdminUser = {
 };
 
 function userInitials(u: User): string {
-  const base = (u.displayName ?? u.email).trim();
-  if (!base) return "?";
-  const parts = base.split(/[\s._@-]+/).filter(Boolean);
-  if (parts.length >= 2) return (parts[0]![0] + parts[1]![0]).toUpperCase();
-  return base.slice(0, 2).toUpperCase();
+  return userInitialsFromNames(u);
 }
 
 function IconSave(props: { size?: number }) {
@@ -410,6 +411,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
     if (canUsers) add("users");
     if (canUsers) add("activity");
     if (canUsers) add("presence");
+    if (canUsers) add("charts");
     if (canRoles) add("roles");
     if (canUsers) add("announce");
     if (canMail) add("mail");
@@ -435,7 +437,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
   const [userRoleFilter, setUserRoleFilter] = useState("");
   const [userPage, setUserPage] = useState(0);
   const [userPageSize, setUserPageSize] = useState(10);
-  const [presenceUserId, setPresenceUserId] = useState<string | null>(null);
+  const [presenceUserIds, setPresenceUserIds] = useState<string[]>([]);
 
   const permsQ = useQuery({
     queryKey: ["admin", "permissions"],
@@ -475,7 +477,8 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
 
   const [uEmail, setUEmail] = useState("");
   const [uSendInvite, setUSendInvite] = useState(true);
-  const [uName, setUName] = useState("");
+  const [uLastName, setULastName] = useState("");
+  const [uFirstName, setUFirstName] = useState("");
   const [uPass, setUPass] = useState("");
   const [uRoleIds, setURoleIds] = useState<string[]>([]);
   const [cleanupEventId, setCleanupEventId] = useState("");
@@ -641,7 +644,8 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
     mutationFn: () =>
       apiPost<User & { invite?: { sent: boolean; error?: string } }>("/api/admin/users", {
         email: uEmail,
-        displayName: uName || undefined,
+        lastName: uLastName.trim() || undefined,
+        firstName: uFirstName.trim() || undefined,
         password: uPass,
         roleIds: uRoleIds,
         sendInvite: uSendInvite
@@ -649,7 +653,8 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
     onSuccess: async (created) => {
       const email = created.email;
       setUEmail("");
-      setUName("");
+      setULastName("");
+      setUFirstName("");
       setUPass("");
       setURoleIds([]);
       setInviteOpen(false);
@@ -698,8 +703,12 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
   const activityActors = useMemo(
     () =>
       (usersQ.data ?? []).map((u) => ({
+        id: u.id,
         email: u.email,
-        label: u.displayName ? `${u.displayName} (${u.email})` : u.email
+        displayName: u.displayName,
+        lastName: u.lastName,
+        firstName: u.firstName,
+        label: userVisibleName(u) ? `${userVisibleName(u)} (${u.email})` : u.email
       })),
     [usersQ.data]
   );
@@ -711,6 +720,8 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
       const hay = [
         u.email,
         u.displayName ?? "",
+        u.lastName ?? "",
+        u.firstName ?? "",
         ...u.roles.map((r) => r.role.code),
         ...u.roles.map((r) => r.role.name)
       ]
@@ -749,7 +760,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
   const searchPlaceholder =
     activeTab === "roles"
       ? "Поиск групп…"
-      : activeTab === "users" || activeTab === "presence"
+      : activeTab === "users" || activeTab === "presence" || activeTab === "charts"
         ? "Поиск пользователей…"
         : activeTab === "sandboxes"
           ? "Поиск песочниц…"
@@ -923,7 +934,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
                 <div className="adminInviteTitle">Пригласить пользователя</div>
                 <div className="muted adminHint">
                   Создайте учётную запись с временным паролем. При первом входе потребуется смена пароля. Письмо
-                  уходит через SMTP и содержит логин, пароль и адрес сервиса.
+                  уходит через SMTP и содержит логин, пароль, адрес сервиса и ссылку на инструкцию.
                 </div>
               </div>
               <button
@@ -941,8 +952,12 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
                 <input value={uEmail} onChange={(e) => setUEmail(e.target.value)} placeholder="user@company.com" />
               </label>
               <label className="adminField">
+                <span className="muted">Фамилия</span>
+                <input value={uLastName} onChange={(e) => setULastName(e.target.value)} placeholder="Иванов" />
+              </label>
+              <label className="adminField">
                 <span className="muted">Имя</span>
-                <input value={uName} onChange={(e) => setUName(e.target.value)} placeholder="Имя Фамилия" />
+                <input value={uFirstName} onChange={(e) => setUFirstName(e.target.value)} placeholder="Иван" />
               </label>
               <label className="adminField">
                 <span className="muted">Временный пароль</span>
@@ -981,7 +996,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
           <section className="card adminPanel">
             <div className="adminListToolbar">
               <div className="adminListTitle">
-                <strong>Пользователи</strong>
+                <strong>Список пользователей</strong>
                 <span className="muted adminHint">
                   {filteredUsers.length}
                   {listSearch.trim() || userFilter !== "all" || userRoleFilter ? ` из ${usersQ.data?.length ?? 0}` : ""}
@@ -1193,7 +1208,13 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
       ) : null}
 
       {activeTab === "activity" && canUsers ? (
-        <ActivityFeed mode="admin" compact actors={activityActors} />
+        <ActivityFeed
+          mode="admin"
+          compact
+          actors={activityActors}
+          selectedUserIds={presenceUserIds}
+          onSelectUsers={setPresenceUserIds}
+        />
       ) : null}
 
       {activeTab === "presence" && canUsers ? (
@@ -1201,11 +1222,24 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
           users={(usersQ.data ?? []).filter((u) => {
             const q = listSearch.trim().toLowerCase();
             if (!q) return true;
-            const hay = `${u.email} ${u.displayName ?? ""}`.toLowerCase();
+            const hay = `${u.email} ${u.displayName ?? ""} ${u.lastName ?? ""} ${u.firstName ?? ""}`.toLowerCase();
             return hay.includes(q);
           })}
-          selectedUserId={presenceUserId}
-          onSelectUser={(id) => setPresenceUserId(id || null)}
+          selectedUserIds={presenceUserIds}
+          onSelectUsers={setPresenceUserIds}
+        />
+      ) : null}
+
+      {activeTab === "charts" && canUsers ? (
+        <EmployeeChartsPanel
+          users={(usersQ.data ?? []).filter((u) => {
+            const q = listSearch.trim().toLowerCase();
+            if (!q) return true;
+            const hay = `${u.email} ${u.displayName ?? ""} ${u.lastName ?? ""} ${u.firstName ?? ""}`.toLowerCase();
+            return hay.includes(q);
+          })}
+          selectedUserIds={presenceUserIds}
+          onSelectUsers={setPresenceUserIds}
         />
       ) : null}
 
@@ -1570,7 +1604,9 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
     const [selRoles, setSelRoles] = useState<string[]>(roleIds);
     const [isActive, setIsActive] = useState(props.u.isActive);
     const [dbAccess, setDbAccess] = useState(Boolean(props.u.dbAccessEnabled));
-    const [displayName, setDisplayName] = useState(props.u.displayName ?? "");
+    const initialNames = namesFromUser(props.u);
+    const [lastName, setLastName] = useState(initialNames.lastName);
+    const [firstName, setFirstName] = useState(initialNames.firstName);
     const [tempPassword, setTempPassword] = useState("");
     const [editOpen, setEditOpen] = useState(false);
     const [resetOpen, setResetOpen] = useState(false);
@@ -1589,7 +1625,8 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
     const saveUserM = useMutation({
       mutationFn: () =>
         apiPatch<User>(`/api/admin/users/${props.u.id}`, {
-          displayName: displayName.trim() || null,
+          lastName: lastName.trim() || null,
+          firstName: firstName.trim() || null,
           roleIds: selRoles,
           ...(props.permissions.length ? { permissionIds: selPerms } : {}),
           isActive
@@ -1709,7 +1746,7 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
                 {userInitials(props.u)}
               </div>
               <div className="adminUserMeta">
-                <div className="adminUserName">{props.u.displayName ?? props.u.email}</div>
+                <div className="adminUserName">{userVisibleName(props.u) || props.u.email}</div>
                 <div className="muted adminUserEmail">{props.u.email}</div>
                 <div className="muted adminUserSeen">в системе: {formatPresenceWhen(props.u.lastSeenAt)}</div>
                 {props.u.mustChangePassword ? <div className="adminUserWarn">нужна смена пароля</div> : null}
@@ -1748,11 +1785,11 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
               <button
                 type="button"
                 className="adminIconBtn"
-                title="Тепловая карта присутствия"
-                aria-label="Тепловая карта присутствия"
+                title="Графики сотрудника"
+                aria-label="Графики сотрудника"
                 onClick={() => {
-                  setPresenceUserId(props.u.id);
-                  setTab("presence");
+                  setPresenceUserIds([props.u.id]);
+                  setTab("charts");
                 }}
               >
                 <IconHeat />
@@ -1807,8 +1844,12 @@ export function AdminView(props: { permissions: string[]; me?: AdminUser }) {
                 <div className="adminUserEditorWrap">
                 <div className="adminUserEditor">
                   <label className="adminField">
+                    <span className="muted">Фамилия</span>
+                    <input value={lastName} onChange={(e) => setLastName(e.target.value)} />
+                  </label>
+                  <label className="adminField">
                     <span className="muted">Имя</span>
-                    <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+                    <input value={firstName} onChange={(e) => setFirstName(e.target.value)} />
                   </label>
                   <div className="adminField adminUserEditorRoles">
                     <span className="muted">Роли</span>

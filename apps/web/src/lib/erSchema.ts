@@ -633,6 +633,14 @@ export const ER_TABLES: ErTable[] = [
         "unique": true
       },
       {
+        "name": "lastName",
+        "type": "String?"
+      },
+      {
+        "name": "firstName",
+        "type": "String?"
+      },
+      {
         "name": "displayName",
         "type": "String?"
       },

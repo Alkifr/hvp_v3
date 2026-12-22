@@ -85,7 +85,7 @@ export function AdminOverview(props: {
       <div className="adminOverviewGrid">
         {props.canUsers ? (
           <button type="button" className="adminOverviewCard" onClick={() => props.onGo("users")}>
-            <span className="muted">Люди</span>
+            <span className="muted">Пользователи</span>
             <strong>
               {props.activeUsersCount}
               <small> / {props.usersCount}</small>
@@ -100,7 +100,7 @@ export function AdminOverview(props: {
         ) : null}
         {props.canRoles ? (
           <button type="button" className="adminOverviewCard" onClick={() => props.onGo("roles")}>
-            <span className="muted">Доступ</span>
+            <span className="muted">Роли</span>
             <strong>{props.rolesCount}</strong>
             <span>ролей</span>
           </button>

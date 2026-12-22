@@ -6,6 +6,7 @@ import "react-data-grid/lib/styles.css";
 import { apiPatch } from "../../lib/api";
 import { wrappedBlockSize } from "../../lib/towColumnLayout";
 import { formatMskDateTime } from "../../lib/localDate";
+import { groupTowRegistryRows } from "../../lib/towRegistryHangar";
 import { registryAutoNote, registryNoteText } from "../../lib/towRegistryNote";
 import { layoutColumn, TowColumnMenu, TowText, towHeaderContextPoint, useTowColumnLayout, type TowColumnMenuPoint, type TowColumnSpec } from "./TowColumnMenu";
 
@@ -150,36 +151,11 @@ function withHangarBand(columns: Column<GridRow>[]): Column<GridRow>[] {
   ];
 }
 
-function hangarBandLabel(name: string): string {
-  const trimmed = name.trim();
-  if (!trimmed) return "Без ангара";
-  if (/^ангар\b/i.test(trimmed)) return trimmed.replace(/^ангар/i, "Ангар");
-  const number = trimmed.match(/(\d+)/);
-  if (number) return `Ангар ${number[1]}`;
-  return `Ангар ${trimmed}`;
-}
-
-function hangarSortKey(name: string): number {
-  const number = name.match(/(\d+)/);
-  return number ? Number(number[1]) : Number.MAX_SAFE_INTEGER;
-}
-
 function withHangarBands(items: DataGridRow[]): GridRow[] {
-  const sorted = [...items].sort(
-    (a, b) => hangarSortKey(a.hangarNumber) - hangarSortKey(b.hangarNumber) || a.hangarNumber.localeCompare(b.hangarNumber, "ru") || a.seq - b.seq
-  );
   const rows: GridRow[] = [];
-  let current = "";
-  let number = 0;
-  for (const row of sorted) {
-    const key = row.hangarId || row.hangarNumber || "none";
-    if (key !== current) {
-      current = key;
-      number = 0;
-      rows.push({ kind: "hangar", id: `hangar:${key}`, label: hangarBandLabel(row.hangarNumber) });
-    }
-    number += 1;
-    rows.push(row.seq === number ? row : { ...row, seq: number });
+  for (const group of groupTowRegistryRows(items)) {
+    rows.push({ kind: "hangar", id: `hangar:${group.key}`, label: group.label });
+    for (const row of group.rows) rows.push(row);
   }
   return rows;
 }

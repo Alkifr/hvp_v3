@@ -1,13 +1,17 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import dayjs from "dayjs";
 
 import { apiGet } from "../../lib/api";
+import { userVisibleName } from "../../lib/userName";
+import { EmployeeActivityToolbar } from "./EmployeePicker";
 
 export type PresenceUserOption = {
   id: string;
   email: string;
   displayName?: string | null;
+  lastName?: string | null;
+  firstName?: string | null;
   lastLoginAt?: string | null;
   lastSeenAt?: string | null;
 };
@@ -16,6 +20,8 @@ type PresencePerson = {
   id: string;
   email: string;
   displayName?: string | null;
+  lastName?: string | null;
+  firstName?: string | null;
   isActive: boolean;
   count: number;
   logins: number;
@@ -43,6 +49,8 @@ type PresenceResponse = {
     detail: string | null;
     email?: string;
     displayName?: string | null;
+    lastName?: string | null;
+    firstName?: string | null;
   }>;
 };
 
@@ -61,24 +69,6 @@ const PAGE_LABEL: Record<string, string> = {
   mail: "Рассылка",
   help: "Инструкция"
 };
-
-const WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
-const HOUR_TICKS = [0, 6, 12, 18, 23];
-
-function weekdayMon0(dateStr: string): number {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  const wd = new Date(Date.UTC(y!, (m ?? 1) - 1, d ?? 1, 12)).getUTCDay();
-  return (wd + 6) % 7;
-}
-
-function levelFor(count: number, max: number): number {
-  if (count <= 0 || max <= 0) return 0;
-  const t = count / max;
-  if (t > 0.75) return 4;
-  if (t > 0.45) return 3;
-  if (t > 0.2) return 2;
-  return 1;
-}
 
 function formatWhen(iso: string | null | undefined): string {
   if (!iso) return "ещё не было";
@@ -101,54 +91,24 @@ function kindLabel(kind: string): string {
 
 export function UserPresencePanel(props: {
   users: PresenceUserOption[];
-  selectedUserId: string | null;
-  onSelectUser: (id: string) => void;
+  selectedUserIds: string[];
+  onSelectUsers: (ids: string[]) => void;
 }) {
-  const selected = props.selectedUserId ?? "";
-  const all = !selected;
+  const selectedIds = props.selectedUserIds;
+  const all = selectedIds.length === 0;
+  const one = selectedIds.length === 1;
   const visibleIds = useMemo(() => new Set(props.users.map((user) => user.id)), [props.users]);
   const visibleEmails = useMemo(() => new Set(props.users.map((user) => user.email)), [props.users]);
   const q = useQuery({
-    queryKey: ["admin", "presence", all ? "all" : selected],
+    queryKey: ["admin", "presence", selectedIds.slice().sort().join(",") || "all"],
     queryFn: () =>
-      apiGet<PresenceResponse>(all ? "/api/admin/presence" : `/api/admin/users/${selected}/presence`),
-    enabled: all || Boolean(selected)
+      apiGet<PresenceResponse>(
+        selectedIds.length === 0
+          ? "/api/admin/presence"
+          : `/api/admin/presence?userIds=${encodeURIComponent(selectedIds.join(","))}`
+      ),
+    enabled: true
   });
-
-  const maxDay = useMemo(() => Math.max(1, ...(q.data?.days ?? []).map((d) => d.count)), [q.data?.days]);
-  const maxHour = useMemo(() => Math.max(1, ...(q.data?.hours ?? []).flat()), [q.data?.hours]);
-
-  const calendar = useMemo(() => {
-    const days = q.data?.days ?? [];
-    if (!days.length) return { weeks: [] as Array<Array<(typeof days)[0] | null>>, monthLabels: [] as string[] };
-    const lead = weekdayMon0(days[0]!.date);
-    const cells: Array<(typeof days)[0] | null> = [...Array(lead).fill(null), ...days];
-    while (cells.length % 7 !== 0) cells.push(null);
-    const weekCount = cells.length / 7;
-    const weeks: Array<Array<(typeof days)[0] | null>> = [];
-    for (let w = 0; w < weekCount; w++) {
-      weeks.push(cells.slice(w * 7, w * 7 + 7));
-    }
-    const monthLabels: string[] = [];
-    let lastMonth = "";
-    for (const week of weeks) {
-      const first = week.find(Boolean);
-      if (!first) {
-        monthLabels.push("");
-        continue;
-      }
-      const label = dayjs(first.date).format("MMM");
-      monthLabels.push(label !== lastMonth ? label : "");
-      lastMonth = label;
-    }
-    return { weeks, monthLabels };
-  }, [q.data?.days]);
-
-  const hourRows = useMemo(() => {
-    const src = q.data?.hours ?? [];
-    const order = [1, 2, 3, 4, 5, 6, 0];
-    return order.map((wd, i) => ({ label: WEEKDAYS[i]!, values: src[wd] ?? Array(24).fill(0) }));
-  }, [q.data?.hours]);
 
   const people = useMemo(
     () => (q.data?.people ?? []).filter((person) => visibleIds.has(person.id)),
@@ -159,51 +119,37 @@ export function UserPresencePanel(props: {
     if (!all) return rows;
     return rows.filter((row) => !row.email || visibleEmails.has(row.email));
   }, [all, q.data?.recent, visibleEmails]);
-  const [hoursOpen, setHoursOpen] = useState(true);
-  const personLabel = (row: { email?: string; displayName?: string | null }) =>
-    row.displayName?.trim() || row.email || "";
+  const personLabel = (row: { email?: string; displayName?: string | null; lastName?: string | null; firstName?: string | null }) =>
+    userVisibleName(row);
 
   return (
     <section className="card adminPanel adminPresencePanel">
-      <div className="adminListToolbar">
-        <div className="adminListTitle">
-          <strong>Присутствие</strong>
-          <span className="muted adminHint">
-            {all ? "17 недель · все пользователи сразу" : "17 недель · разделы и входы, не каждый клик"}
-          </span>
-        </div>
-        <label className="adminPresenceUserPick">
-          <span>Пользователь</span>
-          <select value={selected} onChange={(e) => props.onSelectUser(e.target.value)}>
-            <option value="">Все пользователи</option>
-            {props.users.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.displayName || u.email}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      <EmployeeActivityToolbar
+        title="Присутствие"
+        users={props.users}
+        value={selectedIds}
+        onChange={props.onSelectUsers}
+      />
 
-      {q.isLoading ? <div className="muted">Загружаем тепловую карту…</div> : null}
+      {q.isLoading ? <div className="muted">Загружаем присутствие…</div> : null}
       {q.error ? <div className="error">{String((q.error as Error).message || q.error)}</div> : null}
 
       {q.data ? (
         <>
           <div className="adminPresenceStats">
-            {all ? (
-              <div>
-                <span className="muted">Сейчас в системе</span>
-                <strong>{q.data.activeNow ?? 0}</strong>
-              </div>
-            ) : (
+            {one ? (
               <div>
                 <span className="muted">Последний вход</span>
                 <strong>{formatWhen(q.data.lastLoginAt)}</strong>
               </div>
+            ) : (
+              <div>
+                <span className="muted">Сейчас в системе</span>
+                <strong>{q.data.activeNow ?? 0}</strong>
+              </div>
             )}
             <div>
-              <span className="muted">{all ? "Последняя активность" : "Был в системе"}</span>
+              <span className="muted">{one ? "Был в системе" : "Последняя активность"}</span>
               <strong>{formatWhen(q.data.lastSeenAt)}</strong>
             </div>
             <div>
@@ -212,86 +158,7 @@ export function UserPresencePanel(props: {
             </div>
           </div>
 
-          <div className="adminHeatmap" aria-label="Тепловая карта по дням">
-            <div className="adminHeatmapMonths">
-              <span className="adminHeatmapWeekLabel" />
-              {calendar.monthLabels.map((label, i) => (
-                <span key={i} className="adminHeatmapMonth">
-                  {label}
-                </span>
-              ))}
-            </div>
-            <div className="adminHeatmapGrid">
-              <div className="adminHeatmapWeekdays">
-                {WEEKDAYS.map((d, i) => (
-                  <span key={d} className={i % 2 ? "muted" : undefined}>
-                    {i % 2 ? d : ""}
-                  </span>
-                ))}
-              </div>
-              <div className="adminHeatmapWeeks">
-                {calendar.weeks.map((week, wi) => (
-                  <div key={wi} className="adminHeatmapWeek">
-                    {week.map((cell, di) => {
-                      const lvl = cell ? levelFor(cell.count, maxDay) : 0;
-                      const title = cell
-                        ? `${dayjs(cell.date).format("DD.MM.YYYY")}: ${cell.count} (разделы ${cell.pages}, входы ${cell.logins}, правки ${cell.edits})`
-                        : "";
-                      return (
-                        <span
-                          key={`${wi}-${di}`}
-                          className={`adminHeatmapCell lvl${cell ? lvl : "empty"}`}
-                          title={title}
-                        />
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="adminHeatmapLegend">
-              <span className="muted">Меньше</span>
-              <span className="adminHeatmapCell lvl0" />
-              <span className="adminHeatmapCell lvl1" />
-              <span className="adminHeatmapCell lvl2" />
-              <span className="adminHeatmapCell lvl3" />
-              <span className="adminHeatmapCell lvl4" />
-              <span className="muted">Больше</span>
-            </div>
-          </div>
-
-          <button type="button" className="adminPresenceToggle" onClick={() => setHoursOpen((v) => !v)}>
-            {hoursOpen ? "Скрыть часы недели" : "Показать часы недели"}
-          </button>
-
-          {hoursOpen ? (
-            <div className="adminHourmap" aria-label="Активность по часам">
-              {hourRows.map((row) => (
-                <div key={row.label} className="adminHourmapRow">
-                  <span className="adminHourmapLabel">{row.label}</span>
-                  <div className="adminHourmapCells">
-                    {row.values.map((n, h) => (
-                      <span
-                        key={h}
-                        className={`adminHeatmapCell lvl${levelFor(n, maxHour)}`}
-                        title={`${row.label} ${String(h).padStart(2, "0")}:00 — ${n}`}
-                      />
-                    ))}
-                  </div>
-                </div>
-              ))}
-              <div className="adminHourmapTicks">
-                <span />
-                <div>
-                  {Array.from({ length: 24 }, (_, h) => (
-                    <span key={h}>{HOUR_TICKS.includes(h) ? String(h).padStart(2, "0") : ""}</span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          ) : null}
-
-          {all ? (
+          {!one ? (
             <div>
               <strong>По людям</strong>
               {people.length === 0 ? (
@@ -313,8 +180,8 @@ export function UserPresencePanel(props: {
                       {people.map((person) => (
                         <tr key={person.id}>
                           <td>
-                            <button type="button" className="adminPresencePerson" onClick={() => props.onSelectUser(person.id)}>
-                              {person.displayName?.trim() || person.email}
+                            <button type="button" className="adminPresencePerson" onClick={() => props.onSelectUsers([person.id])}>
+                              {userVisibleName(person)}
                             </button>
                             {person.displayName ? <div className="muted adminUserEmail">{person.email}</div> : null}
                           </td>
@@ -334,7 +201,7 @@ export function UserPresencePanel(props: {
 
           <div className="adminPresenceSplit">
             <div>
-              <strong>{all ? "Где бывали" : "Где бывал"}</strong>
+              <strong>{one ? "Где бывал" : "Где бывали"}</strong>
               {q.data.pages.length === 0 ? (
                 <div className="muted">Пока нет переходов по разделам.</div>
               ) : (
@@ -357,7 +224,7 @@ export function UserPresencePanel(props: {
                   {recent.map((r, i) => (
                     <li key={`${r.createdAt}-${i}`}>
                       <span className="muted">{dayjs(r.createdAt).format("DD.MM HH:mm")}</span>
-                      {all && personLabel(r) ? <span>{personLabel(r)}</span> : null}
+                      {!one && personLabel(r) ? <span>{personLabel(r)}</span> : null}
                       <span>{kindLabel(r.kind)}</span>
                       <span>{r.page ? PAGE_LABEL[r.page] ?? r.page : r.detail || "—"}</span>
                     </li>
