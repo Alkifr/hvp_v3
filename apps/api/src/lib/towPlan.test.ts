@@ -171,6 +171,74 @@ test("event hangar name is kept when the placement has no hangar number", () => 
   assert.equal(rows.find((row) => row.eventId === "apron")?.hangarNumber, "SVO-Перрон");
 });
 
+test("rollout at event end and a later tow stay on the plan row", () => {
+  const rows = buildTowPlanRows(
+    [
+      event({
+        id: "late",
+        endAt: new Date("2026-11-18T05:00:00.000Z"),
+        placements: [
+          {
+            id: "p1",
+            origin: "MANUAL",
+            startAt: new Date("2026-11-17T06:00:00.000Z"),
+            endAt: new Date("2026-11-18T05:00:00.000Z"),
+            hangarId: "h1",
+            hangarLabel: "Ангар 1",
+            hangarNumber: "1",
+            layoutName: "Базовая",
+            standCode: "A1"
+          }
+        ],
+        tows: [
+          {
+            id: "at-end",
+            startAt: new Date("2026-11-18T05:00:00.000Z"),
+            endAt: new Date("2026-11-18T05:30:00.000Z"),
+            fromLabel: "A1",
+            toLabel: "МС",
+            placementId: "p1",
+            occupancyEndAt: null
+          }
+        ]
+      }),
+      event({
+        id: "after",
+        endAt: new Date("2026-11-17T17:00:00.000Z"),
+        placements: [
+          {
+            id: "p2",
+            origin: "MANUAL",
+            startAt: new Date("2026-11-17T06:00:00.000Z"),
+            endAt: new Date("2026-11-17T17:00:00.000Z"),
+            hangarId: "h1",
+            hangarLabel: "Ангар 1",
+            hangarNumber: "1",
+            layoutName: "Базовая",
+            standCode: "B2"
+          }
+        ],
+        tows: [
+          {
+            id: "night",
+            startAt: new Date("2026-11-17T19:00:00.000Z"),
+            endAt: new Date("2026-11-17T19:30:00.000Z"),
+            fromLabel: "B2",
+            toLabel: "МС",
+            placementId: "p2",
+            occupancyEndAt: null
+          }
+        ]
+      })
+    ],
+    from,
+    to
+  );
+  assert.equal(rows.find((row) => row.towId === "at-end")?.towStartAt, "2026-11-18T05:00:00.000Z");
+  assert.equal(rows.find((row) => row.towId === "night")?.towStartAt, "2026-11-17T19:00:00.000Z");
+  assert.ok(rows.find((row) => row.towId === "night")?.standOccupancy);
+});
+
 test("two tows inside the window become two rows", () => {
   const rows = buildTowPlanRows(
     [

@@ -1,6 +1,6 @@
 /**
  * Те же правила, что в реестре на экране: пустое примечание заполняется само,
- * позиция события важнее старого комментария буксировки.
+ * позиция строки буксировки важнее запасного текста события.
  */
 
 const APRON = new Set(["мс", "mc"]);
@@ -73,8 +73,14 @@ export function registryNoteText(row: RegistryNoteInput): string {
   return stored || registryAutoNote(row);
 }
 
-export function registryPositionText(eventPosition: string | undefined, towPosition: string | undefined): string {
-  const eventText = (eventPosition ?? "").trim();
-  if (eventText) return eventText;
-  return (towPosition ?? "").trim();
+/**
+ * «Позиция» реестра. У назначенной буксировки свой текст важнее поля события:
+ * null оставляет запасное значение с карточки, пустая строка — явное «ничего не нужно».
+ */
+export function registryPositionText(
+  eventPosition: string | null | undefined,
+  towPosition: string | null | undefined
+): string {
+  if (towPosition != null) return towPosition.trim();
+  return (eventPosition ?? "").trim();
 }

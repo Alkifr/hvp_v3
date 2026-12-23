@@ -33,6 +33,17 @@ test("plans inbound and outbound inside a single stage", () => {
   assert.equal(plan.create[1]?.startAt.toISOString(), "2026-10-01T14:30:00.000Z");
 });
 
+test("rollout at or after stage end keeps the outbound edge filled", () => {
+  const plan = planEdgeTows({
+    minutes: 30,
+    placements: [stage("p1", "MANUAL", "2026-10-01T07:00:00.000Z", "2026-10-01T15:00:00.000Z", "A1")],
+    existing: [{ startAt: at("2026-10-01T15:00:00.000Z"), endAt: at("2026-10-01T15:30:00.000Z") }]
+  });
+  assert.equal(plan.kept, 1);
+  assert.equal(plan.create.length, 1);
+  assert.equal(plan.create[0]?.role, "event-in");
+});
+
 test("repeat fills only an empty edge", () => {
   const plan = planEdgeTows({
     minutes: 30,

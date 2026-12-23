@@ -12,7 +12,9 @@ type IndicatorTone =
   | "current"
   | "planfact"
   | "cancelled"
-  | "notes";
+  | "notes"
+  | "timesort"
+  | "standsort";
 
 export function FilterIndicator(props: {
   label?: string;
@@ -40,7 +42,9 @@ export function FilterIndicator(props: {
 }
 
 /** Маленькая иконка внутри квадрата режима диаграммы. */
-export function IndicatorGlyph(props: { name: "aircraft" | "hangar" | "current" | "planfact" | "cancelled" | "notes" }) {
+export function IndicatorGlyph(props: {
+  name: "aircraft" | "hangar" | "current" | "planfact" | "cancelled" | "notes" | "timesort" | "standsort";
+}) {
   const clipId = useId().replace(/:/g, "");
   const common = {
     viewBox: "0 0 16 16",
@@ -83,6 +87,23 @@ export function IndicatorGlyph(props: { name: "aircraft" | "hangar" | "current" 
           <rect x="2.8" y="10.3" width="5.5" height="3.5" fill="#16a34a" />
           <rect x="8.3" y="10.3" width="5.5" height="3.5" fill="#dc2626" />
         </g>
+      </svg>
+    );
+  }
+  if (props.name === "timesort") {
+    return (
+      <svg {...common} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="8" cy="8.2" r="5.4" />
+        <path d="M8 5.4v3.1l2.1 1.3" />
+      </svg>
+    );
+  }
+  if (props.name === "standsort") {
+    return (
+      <svg {...common} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+        <path d="M2.2 4.2h11.6" />
+        <path d="M2.2 8h8.4" />
+        <path d="M2.2 11.8h5.2" />
       </svg>
     );
   }

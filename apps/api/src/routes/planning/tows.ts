@@ -14,6 +14,7 @@ import { composeRegistrySheet, markRegistryChanges, REGISTRY_REMOVED, type Regis
 import { DEFAULT_TOW_SUBJECT, readTowMailTemplate } from "../../lib/towMailTemplate.js";
 import { deliverTowRegistrySend, dispatchTowTriggers, towIdsOutsidePeriod } from "../../lib/towRegistryDispatch.js";
 import { buildTowPlanRows, type TowPlanEvent, type TowPlanHangar } from "../../lib/towPlan.js";
+import { towEventsInPeriodOr, towStartsBeforeEvent } from "../../lib/towSchedule.js";
 import { recordTowFieldChanges } from "../../lib/towEdgeCreate.js";
 import {
   buildRegistryRows,
@@ -205,7 +206,7 @@ async function loadTowReportItems(prisma: any, req: any, from: Date, to: Date): 
   const rows = await prisma.eventTow.findMany({
     where: {
       ...sandboxFilter(req),
-      startAt: { lt: to },
+      startAt: { lte: to },
       endAt: { gt: from },
       event: { status: { not: EventStatus.DELETED } }
     },
@@ -273,12 +274,7 @@ async function loadRegistry(prisma: any, req: any, from: Date, to: Date) {
     where: {
       ...sandboxFilter(req),
       status: { notIn: [EventStatus.DELETED, EventStatus.CANCELLED] },
-      OR: [
-        { startAt: { lt: to }, endAt: { gt: from } },
-        { actualStartAt: { lt: to }, actualEndAt: { gt: from } },
-        { placements: { some: { startAt: { lt: to }, endAt: { gt: from } } } },
-        { placements: { some: { actualStartAt: { lt: to }, actualEndAt: { gt: from } } } }
-      ]
+      OR: towEventsInPeriodOr(from, to)
     },
     include: {
       aircraft: { include: { operator: true, type: true } },
@@ -399,12 +395,7 @@ async function loadTowPlan(prisma: any, req: any, from: Date, to: Date) {
     where: {
       ...sandboxFilter(req),
       status: { notIn: [EventStatus.DELETED, EventStatus.CANCELLED] },
-      OR: [
-        { startAt: { lt: to }, endAt: { gt: from } },
-        { actualStartAt: { lt: to }, actualEndAt: { gt: from } },
-        { placements: { some: { startAt: { lt: to }, endAt: { gt: from } } } },
-        { placements: { some: { actualStartAt: { lt: to }, actualEndAt: { gt: from } } } }
-      ]
+      OR: towEventsInPeriodOr(from, to)
     },
     include: {
       aircraft: { include: { operator: true, type: true } },
@@ -550,12 +541,7 @@ export const towsRoutes: FastifyPluginAsync = async (app) => {
       where: {
         ...sandboxFilter(req),
         status: { notIn: [EventStatus.DELETED, EventStatus.CANCELLED] },
-        OR: [
-          { startAt: { lt: query.to }, endAt: { gt: query.from } },
-          { actualStartAt: { lt: query.to }, actualEndAt: { gt: query.from } },
-          { placements: { some: { startAt: { lt: query.to }, endAt: { gt: query.from } } } },
-          { placements: { some: { actualStartAt: { lt: query.to }, actualEndAt: { gt: query.from } } } }
-        ]
+        OR: towEventsInPeriodOr(query.from, query.to)
       },
       include: {
         aircraft: { include: { operator: true, type: true } },
@@ -974,12 +960,6 @@ export const towsRoutes: FastifyPluginAsync = async (app) => {
     if (Object.keys(data).length) {
       await app.prisma.maintenanceEvent.update({ where: { id: eventId }, data });
     }
-    if (body.positionComment !== undefined) {
-      await app.prisma.eventTow.updateMany({
-        where: { eventId, ...sandboxFilter(req), positionComment: { not: null } },
-        data: { positionComment: null }
-      });
-    }
     if (Object.keys(changes).length) {
       await app.prisma.maintenanceEventAudit.create({
         data: {
@@ -1039,7 +1019,7 @@ export const towsRoutes: FastifyPluginAsync = async (app) => {
     const nextStart = body.startAt ?? existing.startAt;
     const nextTowEnd = body.endAt ?? existing.endAt;
     if (nextTowEnd <= nextStart) throw app.httpErrors.badRequest(UserMsg.END_AFTER_START);
-    if (nextStart < existing.event.startAt || nextTowEnd > existing.event.endAt) {
+    if (towStartsBeforeEvent(nextStart, existing.event.startAt)) {
       throw app.httpErrors.badRequest(UserMsg.TOW_WITHIN_EVENT);
     }
     const nextOccupancyEnd = body.occupancyEndAt === undefined ? existing.occupancyEndAt : body.occupancyEndAt;
@@ -1050,10 +1030,6 @@ export const towsRoutes: FastifyPluginAsync = async (app) => {
     const startChanged = body.startAt != null && body.startAt.getTime() !== existing.startAt.getTime();
     const endChanged = body.endAt != null && body.endAt.getTime() !== existing.endAt.getTime();
     const scheduleChanged = startChanged || endChanged;
-    const shortShift = startChanged && Math.abs(nextStart.getTime() - existing.startAt.getTime()) < 60 * 60_000;
-    if (shortShift && !String(body.startChangeReason ?? "").trim()) {
-      throw app.httpErrors.badRequest("Укажите причину изменения времени начала буксировки меньше чем на 60 минут");
-    }
     assertChangeReasonIfNeeded(req, true, body.changeReason ?? body.startChangeReason ?? "Буксировка");
 
     if (body.placementId) {

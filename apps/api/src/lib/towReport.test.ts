@@ -59,6 +59,10 @@ test("infer outbound to apron and transfer between placements", () => {
   };
   const out = inferTowRoute(p1.endAt, new Date("2026-09-18T12:20:00.000Z"), [p1, p2]);
   assert.equal(out.direction, "OUT");
+  const late = inferTowRoute(new Date("2026-09-18T14:00:00.000Z"), new Date("2026-09-18T14:30:00.000Z"), [p1], undefined, p1);
+  assert.equal(late.direction, "OUT");
+  assert.equal(late.fromStand, "A1");
+  assert.equal(late.toStand, APRON_STAND_LABEL);
   assert.equal(out.fromStand, "A1");
   assert.equal(out.toStand, APRON_STAND_LABEL);
 
@@ -220,7 +224,58 @@ test("buildTowReportRow prefers stored labels and customer slot", () => {
   assert.equal(row.toSlotDuration, "Слот до 18.09.2026 21:00 мск");
   assert.equal(row.toSlotEndMsk, "18.09.2026 21:00");
   assert.equal(row.notes, "ночь");
+  assert.equal(row.positionComment, "у ворот");
   assert.equal(row.directionLabel, "Закатка");
   assert.equal(row.eventType, "C-check");
   assert.equal(row.towDurationMinutes, 30);
+});
+
+test("позиция строки важнее запасного текста события", () => {
+  const placement = {
+    id: "p1",
+    startAt: new Date("2026-09-18T10:00:00.000Z"),
+    endAt: new Date("2026-09-18T18:00:00.000Z"),
+    hangarId: "h1",
+    hangarCode: "1",
+    hangarName: "Ангар 1",
+    standCode: "A1"
+  };
+  const base = {
+    id: "t1",
+    eventId: "e1",
+    startAt: new Date("2026-09-18T09:30:00.000Z"),
+    endAt: new Date("2026-09-18T10:00:00.000Z"),
+    fromLabel: "МС",
+    toLabel: "A1",
+    notes: null,
+    startChangeReason: null,
+    occupancyEndAt: null,
+    fromStandCode: null,
+    toStandCode: "A1",
+    placementId: "p1",
+    eventTitle: "C-check",
+    eventStatus: "IN_PROGRESS",
+    eventTypeId: "et1",
+    eventType: "C-check",
+    eventNotes: null,
+    eventStartAt: placement.startAt,
+    eventEndAt: placement.endAt,
+    hangarId: "h1",
+    hangarCode: "1",
+    hangarName: "Ангар 1",
+    reservationStandCode: "A1",
+    tailNumber: "VP-BXX",
+    aircraftId: "ac1",
+    aircraftType: "A320",
+    aircraftTypeId: "t1",
+    operator: "AFL",
+    operatorId: "op1",
+    customerSlotStartAt: null,
+    customerSlotEndAt: null,
+    placements: [placement],
+    eventTowInfo: "конфигурация"
+  };
+  assert.equal(buildTowReportRow({ ...base, positionComment: null }).positionComment, "конфигурация");
+  assert.equal(buildTowReportRow({ ...base, positionComment: "требуется хоуч" }).positionComment, "требуется хоуч");
+  assert.equal(buildTowReportRow({ ...base, positionComment: "" }).positionComment, "");
 });

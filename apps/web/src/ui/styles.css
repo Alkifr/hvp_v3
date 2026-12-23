@@ -7147,6 +7147,16 @@ main.content:has(.ganttPage) {
   color: #78350f;
 }
 
+.tgIndicator_timesort.isOn {
+  background: #93c5fd;
+  color: #1e3a8a;
+}
+
+.tgIndicator_standsort.isOn {
+  background: #fdba74;
+  color: #7c2d12;
+}
+
 .tgIndicator svg {
   display: block;
   width: 13px;
@@ -9341,6 +9351,10 @@ input[type="number"]::-webkit-inner-spin-button {
   outline-offset: -2px;
 }
 
+.barOutsideHangar {
+  color: rgba(15, 23, 42, 0.92);
+}
+
 .barEditing {
   outline: 2px solid #2563eb;
   outline-offset: 1px;
@@ -10624,7 +10638,7 @@ input[type="number"]::-webkit-inner-spin-button {
   left: 50%;
   top: 4vh;
   transform: translateX(-50%);
-  width: min(980px, 96vw);
+  width: min(1080px, 96vw);
   max-height: 92vh;
   display: flex;
   flex-direction: column;
@@ -10731,7 +10745,7 @@ input[type="number"]::-webkit-inner-spin-button {
 }
 
 .floatingEditorExpanded.drawerV2 {
-  width: min(980px, 96vw);
+  width: min(1080px, 96vw);
   /* clip, не hidden: панель с transform — содержащий блок для absolute.
      hidden всё равно прокручивается, и фокус переключателя уносит подвал вверх. */
   overflow: clip;
@@ -10851,11 +10865,12 @@ input[type="number"]::-webkit-inner-spin-button {
 .evSectionNav {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   position: sticky;
   top: 0;
   z-index: 2;
-  flex: 0 0 auto;
+  flex: 0 0 168px;
+  width: 168px;
   margin: 0;
   padding: 2px 0;
   background: #f8fafc;
@@ -10871,28 +10886,57 @@ input[type="number"]::-webkit-inner-spin-button {
 
 .evSectionNavBtn {
   position: relative;
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 22px;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
   margin: 0;
-  padding: 0;
+  padding: 4px 8px 4px 6px;
   border: 1px solid #cbd5e1;
-  border-radius: 3px;
+  border-radius: 4px;
   background: #fff;
   color: #334155;
   font: inherit;
   font-size: 12px;
-  font-weight: 700;
-  line-height: 1;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: left;
   cursor: pointer;
   box-sizing: border-box;
+}
+
+.evSectionNavNum {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  border-radius: 3px;
+  background: #1d4ed8;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.evSectionNavLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .evSectionNavBtn:hover {
   border-color: #94a3b8;
   color: #0f172a;
+}
+
+.evSectionNavBtn:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 1px;
 }
 
 .evSectionNavBtnActive {
@@ -10901,18 +10945,28 @@ input[type="number"]::-webkit-inner-spin-button {
   color: #fff;
 }
 
+.evSectionNavBtnActive .evSectionNavNum {
+  background: #fff;
+  color: #1d4ed8;
+}
+
 .evSectionNavBtnWarn:not(.evSectionNavBtnActive) {
   border-color: #f59e0b;
   color: #92400e;
+  padding-right: 14px;
+}
+
+.evSectionNavBtnWarn:not(.evSectionNavBtnActive) .evSectionNavNum {
+  background: #d97706;
 }
 
 .evSectionNavBtnWarn:not(.evSectionNavBtnActive)::before {
   content: "";
   position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 5px;
-  height: 5px;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
   border-radius: 1px;
   background: #f59e0b;
 }
@@ -11200,6 +11254,23 @@ button.evCardHelpBtn {
   .evLocationGrid,
   .evPeriodGrid {
     grid-template-columns: 1fr;
+  }
+
+  .evEditorStack {
+    flex-direction: column;
+  }
+
+  .evSectionNav {
+    flex: 0 0 auto;
+    width: 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+    position: static;
+  }
+
+  .evSectionNavBtn {
+    width: auto;
+    flex: 1 1 calc(50% - 4px);
   }
 }
 

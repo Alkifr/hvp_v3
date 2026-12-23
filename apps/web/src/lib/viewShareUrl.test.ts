@@ -46,6 +46,7 @@ test("gantt serialize omits defaults and round-trips filters", () => {
     showGanttNotes: true,
     showGanttGrid: false,
     hangarStandSort: "layout-stand",
+    aircraftRowSort: "time",
     sandboxId: "sb1"
   });
   assert.equal(q.get("from"), "2026-01-01");
@@ -62,6 +63,7 @@ test("gantt serialize omits defaults and round-trips filters", () => {
   assert.equal(q.get("notes"), "1");
   assert.equal(q.get("grid"), "0");
   assert.equal(q.get("hsort"), "ly");
+  assert.equal(q.get("asort"), "t");
   assert.equal(q.get("hangar"), "h1");
   assert.equal(q.get("et"), null);
   assert.equal(q.get("sandbox"), "sb1");
@@ -78,6 +80,7 @@ test("gantt serialize omits defaults and round-trips filters", () => {
   assert.equal(parsed.showGanttNotes, true);
   assert.equal(parsed.showGanttGrid, false);
   assert.equal(parsed.hangarStandSort, "layout-stand");
+  assert.equal(parsed.aircraftRowSort, "time");
 });
 
 test("gantt prod contour writes empty sandbox", () => {
@@ -105,11 +108,13 @@ test("gantt prod contour writes empty sandbox", () => {
     showGanttNotes: false,
     showGanttGrid: true,
     hangarStandSort: "stand-layout",
+    aircraftRowSort: "hangar-stand",
     sandboxId: null
   });
   assert.equal(q.get("sandbox"), "");
   assert.equal(q.get("grid"), null);
   assert.equal(q.get("hsort"), null);
+  assert.equal(q.get("asort"), null);
   assert.equal(q.get("group"), null);
   assert.equal(q.get("view"), null);
 });

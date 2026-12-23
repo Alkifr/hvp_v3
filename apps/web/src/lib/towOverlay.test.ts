@@ -65,6 +65,23 @@ test("tow stays on its date when the bar is clipped by the window", () => {
   assert.ok(rect.left < dayPx);
 });
 
+test("outbound tow starting at the bar end stays on the right edge", () => {
+  const barStart = Date.parse("2026-10-01T06:00:00.000Z");
+  const barEnd = barStart + day;
+  const rect = towOverlayRect({
+    barStartMs: barStart,
+    barEndMs: barEnd,
+    barW: 80,
+    towStartMs: barEnd,
+    towEndMs: barEnd + 30 * 60_000,
+    minPx: 6
+  });
+  assert.ok(rect);
+  assert.equal(rect.anchor, "end");
+  assert.equal(rect.left, 74);
+  assert.equal(rect.width, 6);
+});
+
 test("tow outside the placement bar is not drawn", () => {
   const barStart = Date.parse("2026-10-01T06:00:00.000Z");
   const rect = towOverlayRect({

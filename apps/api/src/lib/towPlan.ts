@@ -1,4 +1,5 @@
 import { APRON_STAND_LABEL, durationMs, formatDurationLabel, formatMskDateTime } from "./towReport.js";
+import { towIntersectsPeriod } from "./towSchedule.js";
 
 export type TowPlanPlacement = {
   id: string;
@@ -94,6 +95,16 @@ function intersects(start: Date, end: Date, from: Date, to: Date): boolean {
   return start < to && end > from;
 }
 
+function towVisibleInPeriod(tow: TowPlanTow, eventEnd: Date, from: Date, to: Date): boolean {
+  if (towIntersectsPeriod(tow.startAt, tow.endAt, from, to)) return true;
+  return tow.startAt.getTime() >= eventEnd.getTime() && eventEnd.getTime() >= from.getTime() && eventEnd.getTime() <= to.getTime();
+}
+
+function occupancyEndOf(tow: TowPlanTow, eventEnd: Date): Date {
+  const planned = tow.occupancyEndAt ?? eventEnd;
+  return planned.getTime() > tow.startAt.getTime() ? planned : tow.endAt;
+}
+
 function periodPlacements(event: TowPlanEvent, from: Date, to: Date): TowPlanPlacement[] {
   const manuals = event.placements.filter((placement) => placement.origin !== "AUTO_GAP");
   const source = manuals.length ? manuals : event.placements;
@@ -160,7 +171,7 @@ export function buildTowPlanRows(events: TowPlanEvent[], from: Date, to: Date): 
       parkedStand: uniqueJoin(inPeriod.map((placement) => placement.standCode))
     };
     const visible = event.tows
-      .filter((tow) => intersects(tow.startAt, tow.endAt, from, to))
+      .filter((tow) => towVisibleInPeriod(tow, span.end, from, to))
       .sort((a, b) => a.startAt.getTime() - b.startAt.getTime() || a.id.localeCompare(b.id));
     const base = {
       eventId: event.id,
@@ -203,7 +214,7 @@ export function buildTowPlanRows(events: TowPlanEvent[], from: Date, to: Date): 
       continue;
     }
     for (const tow of visible) {
-      const occupancyEnd = tow.occupancyEndAt ?? span.end;
+      const occupancyEnd = occupancyEndOf(tow, span.end);
       rows.push({
         ...base,
         id: tow.id,

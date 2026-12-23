@@ -37,15 +37,19 @@ export function towOverlayRect(params: {
   if (!(barW > 0) || !(originEnd > originStart) || !(towEndMs > towStartMs)) return null;
   const overlapStart = Math.max(towStartMs, originStart);
   const overlapEnd = Math.min(towEndMs, originEnd);
-  if (!(overlapEnd > overlapStart)) return null;
+  const realStartOnScreen = Math.abs(originStart - barStartMs) <= EDGE_SLACK_MS;
+  const realEndOnScreen = Math.abs(originEnd - barEndMs) <= EDGE_SLACK_MS;
+  if (!(overlapEnd > overlapStart)) {
+    if (!(realEndOnScreen && Math.abs(towStartMs - barEndMs) <= EDGE_SLACK_MS)) return null;
+    const minPx = Math.min(Math.max(params.minPx, 1), barW);
+    return { left: barW - minPx, width: minPx, anchor: "end" };
+  }
 
   const span = originEnd - originStart;
   const rawLeft = ((overlapStart - originStart) / span) * barW;
   const rawWidth = ((overlapEnd - overlapStart) / span) * barW;
   const minPx = Math.min(Math.max(params.minPx, 1), barW);
   const width = Math.min(barW, Math.max(rawWidth, minPx));
-  const realStartOnScreen = Math.abs(originStart - barStartMs) <= EDGE_SLACK_MS;
-  const realEndOnScreen = Math.abs(originEnd - barEndMs) <= EDGE_SLACK_MS;
   const endsAtBar = realEndOnScreen && originEnd - overlapEnd <= EDGE_SLACK_MS && barEndMs - towEndMs <= EDGE_SLACK_MS;
   const startsAtBar = realStartOnScreen && overlapStart - originStart <= EDGE_SLACK_MS && towStartMs - barStartMs <= EDGE_SLACK_MS;
   const anchor: TowOverlay["anchor"] = endsAtBar && !startsAtBar ? "end" : startsAtBar ? "start" : "middle";

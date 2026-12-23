@@ -97,7 +97,12 @@ export function planEdgeTows(params: {
       fromLabel: APRON_STAND_LABEL,
       toLabel: first.standCode ?? ""
     });
-  const claimOut = () =>
+  const outHeld = params.existing.some((tow) => tow.startAt.getTime() >= last.endAt.getTime() - 2 * 60_000);
+  const claimOut = () => {
+    if (outHeld) {
+      kept += 1;
+      return;
+    }
     claim({
       role: "event-out",
       startAt: outStart,
@@ -106,6 +111,7 @@ export function planEdgeTows(params: {
       fromLabel: last.standCode ?? "",
       toLabel: APRON_STAND_LABEL
     });
+  };
 
   if (sameStage && (!inFits || !outFits || pairCollides)) {
     skipped.push({

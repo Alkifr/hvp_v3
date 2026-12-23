@@ -37,7 +37,7 @@ export type TowReportRow = {
   inferredOccupancyEndAt: string;
   standOccupancy: string;
   notes: string;
-  /** Текст «Информация для буксировки ВС» на событии, без подстановки старого комментария буксировки. */
+  /** Запасной текст «Информация для буксировки ВС» на событии. */
   registryPosition?: string;
   eventType?: string;
   parkedStand?: string;
@@ -244,20 +244,31 @@ export function TowReportTable({
         const reason = draft.startChangeReason.trim();
         const position = draft.positionComment.trim();
         const notesDirty = notes !== row.notes.trim() || reason !== row.startChangeReason.trim();
-        const positionDirty = position !== (row.registryPosition ?? "").trim() || position !== row.positionComment.trim();
-        if (notesDirty && rowHasTow(row)) {
-          await apiPatch(`/api/tows/${row.id}`, { notes, startChangeReason: reason, changeReason: "Реестр" });
-        }
-        const eventBody: { notes?: string; positionComment?: string; startChangeReason?: string; changeReason: string } = {
-          changeReason: "Реестр"
-        };
-        if (!rowHasTow(row) && notesDirty) {
-          eventBody.notes = notes;
-          eventBody.startChangeReason = reason;
-        }
-        if (positionDirty) eventBody.positionComment = position;
-        if (eventBody.notes !== undefined || eventBody.positionComment !== undefined || eventBody.startChangeReason !== undefined) {
-          await apiPatch(`/api/tows/events/${row.eventId}/registry`, eventBody);
+        const positionDirty = position !== row.positionComment.trim();
+        if (rowHasTow(row)) {
+          const towBody: { notes?: string; positionComment?: string; startChangeReason?: string; changeReason: string } = {
+            changeReason: "Реестр"
+          };
+          if (notesDirty) {
+            towBody.notes = notes;
+            towBody.startChangeReason = reason;
+          }
+          if (positionDirty) towBody.positionComment = position;
+          if (towBody.notes !== undefined || towBody.positionComment !== undefined || towBody.startChangeReason !== undefined) {
+            await apiPatch(`/api/tows/${row.id}`, towBody);
+          }
+        } else {
+          const eventBody: { notes?: string; positionComment?: string; startChangeReason?: string; changeReason: string } = {
+            changeReason: "Реестр"
+          };
+          if (notesDirty) {
+            eventBody.notes = notes;
+            eventBody.startChangeReason = reason;
+          }
+          if (positionDirty) eventBody.positionComment = position;
+          if (eventBody.notes !== undefined || eventBody.positionComment !== undefined || eventBody.startChangeReason !== undefined) {
+            await apiPatch(`/api/tows/events/${row.eventId}/registry`, eventBody);
+          }
         }
         saved.push(row.id);
       }

@@ -1,5 +1,6 @@
 import { isValidDateInput, isValidDateTimeLocal } from "./dateInput";
 import { parseHashPage, writePageHashQuery } from "./eventDeepLink";
+import { parseAircraftRowSort, type AircraftRowSort } from "./aircraftRowSort";
 import { parseHangarStandSort, type HangarStandSort } from "./hangarStandSort";
 
 const TIME_SCALES = ["hour", "day", "week", "month", "quarter", "year"] as const;
@@ -39,6 +40,7 @@ const VIEW_SHARE_KEYS = new Set([
   "q",
   "layout",
   "hsort",
+  "asort",
   "act"
 ]);
 
@@ -66,6 +68,7 @@ export type GanttViewShare = {
   showGanttNotes: boolean;
   showGanttGrid: boolean;
   hangarStandSort: HangarStandSort;
+  aircraftRowSort: AircraftRowSort;
 };
 
 export type HangarViewShare = {
@@ -171,7 +174,8 @@ function defaultGanttShare(): GanttViewShare {
     showCancelledOnGantt: true,
     showGanttNotes: false,
     showGanttGrid: true,
-    hangarStandSort: "stand-layout"
+    hangarStandSort: "stand-layout",
+    aircraftRowSort: "hangar-stand"
   };
 }
 
@@ -210,7 +214,8 @@ export function parseGanttViewShare(query: URLSearchParams): GanttViewShare | nu
     showCancelledOnGantt: query.get("cx") !== "0",
     showGanttNotes: query.get("notes") === "1",
     showGanttGrid: query.get("grid") !== "0",
-    hangarStandSort: parseHangarStandSort(query.get("hsort") === "ly" ? "layout-stand" : undefined)
+    hangarStandSort: parseHangarStandSort(query.get("hsort") === "ly" ? "layout-stand" : undefined),
+    aircraftRowSort: parseAircraftRowSort(query.get("asort") === "t" ? "time" : undefined)
   };
 }
 
@@ -230,6 +235,7 @@ export function serializeGanttViewShare(state: GanttViewShare & { sandboxId?: st
   setFlag(q, "notes", state.showGanttNotes);
   if (!state.showGanttGrid) q.set("grid", "0");
   if (state.hangarStandSort === "layout-stand") q.set("hsort", "ly");
+  if (state.aircraftRowSort === "time") q.set("asort", "t");
   setCsv(q, "hangar", state.selectedHangarIds);
   setCsv(q, "op", state.filterOperatorIds);
   setCsv(q, "type", state.filterAircraftTypeIds);

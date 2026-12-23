@@ -52,7 +52,6 @@ export type TowPlanRow = {
 type GridRow = TowPlanRow & {
   startLocal: string;
   endLocal: string;
-  reason: string;
   added?: boolean;
   copyAnchorId?: string;
 };
@@ -65,7 +64,6 @@ function toGrid(row: TowPlanRow): GridRow {
     standOptions: row.standOptions?.length ? row.standOptions : ["МС"],
     startLocal: row.towStartAt ? toInputMsk(row.towStartAt) : "",
     endLocal: row.towEndAt ? toInputMsk(row.towEndAt) : "",
-    reason: "",
     skipped: row.skipped === true
   };
 }
@@ -80,8 +78,7 @@ function isDirty(source: TowPlanRow, row: GridRow): boolean {
     row.fromStand !== source.fromStand ||
     row.toStand !== source.toStand ||
     row.startLocal !== (source.towStartAt ? toInputMsk(source.towStartAt) : "") ||
-    row.endLocal !== (source.towEndAt ? toInputMsk(source.towEndAt) : "") ||
-    row.reason.trim() !== ""
+    row.endLocal !== (source.towEndAt ? toInputMsk(source.towEndAt) : "")
   );
 }
 
@@ -100,8 +97,12 @@ function occupancyOf(row: GridRow): string {
   const savedStart = row.towStartAt ? toInputMsk(row.towStartAt) : "";
   if (row.startLocal === savedStart && row.standOccupancy) return row.standOccupancy;
   const startIso = fromInputMskOptional(row.startLocal);
-  if (!startIso || !row.eventEndAt) return row.standOccupancy || "";
-  return durationLabel(startIso, row.eventEndAt) || row.standOccupancy || "";
+  if (!startIso) return row.standOccupancy || "";
+  const startMs = new Date(startIso).getTime();
+  const eventEndMs = row.eventEndAt ? new Date(row.eventEndAt).getTime() : 0;
+  const occupancyEnd = eventEndMs > startMs ? row.eventEndAt : fromInputMskOptional(row.endLocal);
+  if (!occupancyEnd) return row.standOccupancy || "";
+  return durationLabel(startIso, occupancyEnd) || row.standOccupancy || "";
 }
 
 function missingFields(row: GridRow): Array<"from" | "to" | "start" | "end"> {
@@ -158,7 +159,7 @@ function reportRowFromPlan(row: GridRow, towId: string): TowReportRow {
     toSlotEndMsk: "",
     toSlotDuration: "",
     positionComment: "",
-    startChangeReason: row.reason.trim()
+    startChangeReason: row.registryStartReason ?? ""
   };
 }
 
@@ -191,24 +192,15 @@ function visibleSame(local: GridRow, item: TowPlanRow): boolean {
     local.aircraftType === item.aircraftType &&
     local.startLocal === (item.towStartAt ? toInputMsk(item.towStartAt) : "") &&
     local.endLocal === (item.towEndAt ? toInputMsk(item.towEndAt) : "") &&
-    local.reason === "" &&
     local.skipped === (item.skipped === true) &&
     local.standOptions.join("|") === options.join("|")
   );
 }
 
-function shortShift(row: GridRow): boolean {
-  if (!row.towId || !row.towStartAt || !row.startLocal) return false;
-  const next = fromInputMskOptional(row.startLocal);
-  if (!next) return false;
-  const minutes = Math.abs(new Date(next).getTime() - new Date(row.towStartAt).getTime()) / 60_000;
-  return minutes > 0 && minutes < 60;
-}
-
-function messageRowHeight(text: string, extra = 0): number {
-  if (!text && !extra) return 42;
-  const lines = text ? Math.ceil(text.length / 26) : 0;
-  return 40 + extra + lines * 18;
+function messageRowHeight(text: string): number {
+  if (!text) return 42;
+  const lines = Math.ceil(text.length / 26);
+  return 40 + lines * 18;
 }
 
 function formatLocalMsk(value: string): string {
@@ -283,7 +275,6 @@ function copyPlanRow(source: GridRow): GridRow {
     towStartAt: "",
     towEndAt: "",
     standOccupancy: "",
-    reason: "",
     isNew: false,
     added: true,
     copyAnchorId: source.added ? source.copyAnchorId || source.id : source.id
@@ -402,7 +393,7 @@ export function TowPlanGrid({
           ) {
             return local;
           }
-          return { ...toGrid(item), fromStand: local.fromStand, toStand: local.toStand, startLocal: local.startLocal, endLocal: local.endLocal, reason: local.reason };
+          return { ...toGrid(item), fromStand: local.fromStand, toStand: local.toStand, startLocal: local.startLocal, endLocal: local.endLocal };
         }
         if (saved && !visibleSame(local, item)) return local;
         return visibleSame(local, item) ? local : toGrid(item);
@@ -479,17 +470,13 @@ export function TowPlanGrid({
       if (!startIso || !endIso) throw new Error("Укажите начало и окончание буксировки");
       if (row.towId) {
         const startChanged = row.startLocal !== toInputMsk(row.towStartAt);
-        if (startChanged && shortShift(row) && !row.reason.trim()) {
-          throw new Error("Сдвиг начала меньше 60 минут. Укажите причину");
-        }
         return apiPatch(`/api/tows/${row.towId}`, {
           fromLabel: row.fromStand.trim() || null,
           toLabel: row.toStand.trim() || null,
           startAt: startChanged ? startIso : undefined,
           endAt: row.endLocal !== toInputMsk(row.towEndAt) ? endIso : undefined,
           placementId: row.placementId || undefined,
-          startChangeReason: row.reason.trim() || undefined,
-          changeReason: row.reason.trim() || "План"
+          changeReason: "План"
         });
       }
       return apiPost(`/api/events/${row.eventId}/tows`, {
@@ -537,10 +524,16 @@ export function TowPlanGrid({
           current.flatMap((item) => {
             if (item.id !== row.id) return [item];
             if (row.added) return [];
-            return [{ ...item, towId: towId || item.towId, towStartAt: startIso, towEndAt: endIso, endLocal: row.endLocal, reason: "" }];
+            return [{ ...item, towId: towId || item.towId, towStartAt: startIso, towEndAt: endIso, endLocal: row.endLocal }];
           })
         );
-        if (towId) putReportRow(qc, towId, reportRowFromPlan({ ...row, towId }, towId));
+        if (towId) {
+          const current = qc.getQueriesData<{ items: TowReportRow[] }>({ queryKey: ["tows-report"] })
+            .flatMap(([, data]) => data?.items ?? [])
+            .find((item) => item.id === towId);
+          const next = reportRowFromPlan({ ...row, towId }, towId);
+          putReportRow(qc, towId, current ? { ...next, startChangeReason: current.startChangeReason, notes: current.notes, positionComment: current.positionComment } : next);
+        }
       }
       void refreshTowLists(qc);
     },
@@ -674,20 +667,7 @@ export function TowPlanGrid({
         width: 170,
         editable,
         cellClass: (row) => fieldClass(row, "start"),
-        renderCell: ({ row }) => (
-          <span className="towGridCellStack">
-            <TowText>{formatLocalMsk(row.startLocal) || "—"}</TowText>
-            {shortShift(row) ? (
-              <input
-                className="towGridInput"
-                value={row.reason}
-                placeholder="причина <60 мин"
-                aria-label="Причина сдвига начала"
-                onChange={(event) => setRows((current) => current.map((item) => (item.id === row.id ? { ...item, reason: event.target.value } : item)))}
-              />
-            ) : null}
-          </span>
-        ),
+        renderCell: ({ row }) => <TowText>{formatLocalMsk(row.startLocal) || "—"}</TowText>,
         renderEditCell: DateTimeEditor
       },
       {
@@ -725,7 +705,7 @@ export function TowPlanGrid({
   );
   const rowHeight = useCallback(
     (row: GridRow) => {
-      const message = messageRowHeight(errorsRef.current[row.id] || noticesRef.current[row.id] || "", shortShift(row) ? 34 : 0);
+      const message = messageRowHeight(errorsRef.current[row.id] || noticesRef.current[row.id] || "");
       const wrapped = wrappedBlockSize(
         columns
           .filter((column) => column.key !== "actions")
@@ -756,8 +736,8 @@ export function TowPlanGrid({
     setBulkError("");
     for (const sourceRow of dirtyRows) {
       const row = withDefaultEnd(sourceRow);
-      if (copyIncomplete(row) || missingFields(row).length || (shortShift(row) && !row.reason.trim())) {
-        setBulkError(shortShift(row) && !row.reason.trim() ? "Сдвиг начала меньше 60 минут. Укажите причину в строке" : "Заполните откуда, куда, начало и окончание");
+      if (copyIncomplete(row) || missingFields(row).length) {
+        setBulkError("Заполните откуда, куда, начало и окончание");
         return;
       }
       try {

@@ -1553,7 +1553,7 @@ model EventTow {
   fromLabel         String?
   toLabel           String?
   notes             String?
-  /// Комментарий к позиции / месту
+  /// Позиция строки реестра. null — взять запасной текст с события; пустая строка — своя пустая ячейка.
   positionComment   String?
   /// Почему сдвинули плановое начало буксировки
   startChangeReason String?

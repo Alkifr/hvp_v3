@@ -27,7 +27,7 @@ export async function towIdsOutsidePeriod(
   });
   const kept = new Set<string>();
   for (const tow of found) {
-    if (!(tow.startAt < to && tow.endAt > from)) kept.add(tow.id);
+    if (!(tow.startAt <= to && tow.endAt > from)) kept.add(tow.id);
   }
   return kept;
 }

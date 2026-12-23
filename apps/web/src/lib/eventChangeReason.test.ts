@@ -37,21 +37,37 @@ test("technical card edits do not require a change reason", () => {
   assert.equal(eventDraftNeedsChangeReason(draft, { ...draft, status: "APPROVED_BY_EXECUTOR" }), false);
 });
 
-test("dates, board, hangar and cancellation require a change reason", () => {
+test("dates, board and cancellation require a change reason", () => {
   assert.equal(eventDiffNeedsChangeReason(["startAtLocal"]), true);
   assert.equal(eventDiffNeedsChangeReason(["aircraftId"]), true);
   assert.equal(eventDiffNeedsChangeReason(["deadlineAtLocal"]), false);
   assert.equal(eventDraftNeedsChangeReason(draft, { ...draft, deadlineAtLocal: "2026-11-21" }), false);
-  assert.equal(eventDiffNeedsChangeReason(["hangarId", "comment"]), true);
+  assert.equal(eventDiffNeedsChangeReason(["hangarId", "comment"]), false);
   assert.equal(eventDiffNeedsChangeReason([{ field: "status", from: "IN_PROGRESS", to: "CANCELLED" }]), true);
   assert.equal(eventDiffNeedsChangeReason([{ field: "status", from: "CANCELLED", to: "IN_PROGRESS" }]), false);
-  assert.equal(eventDraftNeedsChangeReason(draft, { ...draft, hangarId: "hangar-2" }), true);
+  assert.equal(eventDraftNeedsChangeReason(draft, { ...draft, hangarId: "hangar-2" }), false);
   assert.equal(
     eventDraftNeedsChangeReason(draft, {
       ...draft,
       placements: [{ ...draft.placements[0], hangarId: "hangar-2" }]
     }),
-    true
+    false
+  );
+  assert.equal(
+    eventDraftNeedsChangeReason(draft, {
+      ...draft,
+      placements: [
+        { ...draft.placements[0], endAtLocal: "2026-11-11T13:00" },
+        {
+          startAtLocal: "2026-11-11T13:00",
+          endAtLocal: "2026-11-12T13:00",
+          hangarId: "hangar-2",
+          layoutId: "layout-2",
+          standId: "stand-2"
+        }
+      ]
+    }),
+    false
   );
   assert.equal(
     eventDraftNeedsChangeReason(draft, {
@@ -62,7 +78,7 @@ test("dates, board, hangar and cancellation require a change reason", () => {
   );
 });
 
-test("a diagram move needs a reason only for dates, hangar or displace", () => {
+test("a diagram move needs a reason only for dates or displace", () => {
   const start = "2026-11-10T10:00:00.000Z";
   const end = "2026-11-12T10:00:00.000Z";
   assert.equal(
@@ -73,6 +89,17 @@ test("a diagram move needs a reason only for dates, hangar or displace", () => {
       toEnd: end,
       fromHangarId: "hangar-1",
       toHangarId: "hangar-1"
+    }),
+    false
+  );
+  assert.equal(
+    moveNeedsChangeReason({
+      fromStart: start,
+      fromEnd: end,
+      toStart: start,
+      toEnd: end,
+      fromHangarId: "hangar-1",
+      toHangarId: "hangar-2"
     }),
     false
   );

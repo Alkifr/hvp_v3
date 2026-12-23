@@ -1,4 +1,5 @@
 import { MSK_OFFSET_MINUTES } from "./localDate.js";
+import { registryPositionText } from "./towRegistryNote.js";
 
 /** Перрон / стоянка вне ангара — «откуда» при закатке в начале ТО. */
 export const APRON_STAND_LABEL = "МС";
@@ -112,6 +113,7 @@ export function inferTowRoute(
     else if (prev && next && prev.id !== next.id) direction = "TRANSFER";
     else if (near(towEnd, bound.startAt)) direction = "IN";
     else if (near(towStart, bound.endAt)) direction = "OUT";
+    else if (towStart.getTime() >= bound.endAt.getTime() - MATCH_SLACK_MS) direction = "OUT";
   } else if (prev && next && prev !== next) direction = "TRANSFER";
   else if (next) direction = "IN";
   else if (prev) direction = "OUT";
@@ -152,7 +154,7 @@ export type TowReportSource = {
   toLabel: string | null;
   notes: string | null;
   positionComment: string | null;
-  /** Информация для буксировки с карточки события. Важнее комментария интервала. */
+  /** Запасной текст «Информация для буксировки ВС», пока у интервала нет своей позиции. */
   eventTowInfo?: string | null;
   startChangeReason: string | null;
   occupancyEndAt: Date | null;
@@ -246,7 +248,8 @@ export function buildTowReportRow(src: TowReportSource): TowReportRow {
   const labeledDirection = directionFromTowLabels(src.fromLabel, src.toLabel) ?? directionFromTowLabels(fromStand, toStand);
   const direction = labeledDirection ?? inferred.direction;
   const slotEnd = bound?.endAt ?? src.eventEndAt;
-  const occupancyEnd = src.occupancyEndAt ?? slotEnd;
+  const plannedOccupancyEnd = src.occupancyEndAt ?? slotEnd;
+  const occupancyEnd = plannedOccupancyEnd.getTime() > src.startAt.getTime() ? plannedOccupancyEnd : src.endAt;
   const occupancyMs = durationMs(src.startAt, occupancyEnd);
   const slotMs = durationMs(src.eventStartAt, slotEnd);
   const movementMs = durationMs(src.startAt, src.endAt);
@@ -287,7 +290,7 @@ export function buildTowReportRow(src: TowReportSource): TowReportRow {
     toSlotEndMsk: formatMskDateTime(slotEnd),
     toSlotDuration: `Слот до ${formatMskDateTime(slotEnd)} мск`,
     toSlotMinutes: slotMs == null ? null : Math.round(slotMs / 60_000),
-    positionComment: text(src.eventTowInfo) || text(src.positionComment),
+    positionComment: registryPositionText(src.eventTowInfo, src.positionComment),
     startChangeReason: text(src.startChangeReason),
     fromLabel: text(src.fromLabel),
     toLabel: text(src.toLabel),

@@ -97,10 +97,12 @@ test("обычное событие вне ангара остаётся пус�
   }), "");
 });
 
-test("позиция события важнее комментария буксировки", () => {
-  assert.equal(registryPositionText("конфигурация", "старый текст буксировки"), "конфигурация");
+test("позиция строки важнее запасного текста события", () => {
+  assert.equal(registryPositionText("конфигурация", "требуется хоуч"), "требуется хоуч");
+  assert.equal(registryPositionText("конфигурация", null), "конфигурация");
+  assert.equal(registryPositionText("конфигурация", ""), "");
   assert.equal(registryPositionText("  ", "старый текст буксировки"), "старый текст буксировки");
-  assert.equal(registryPositionText("", ""), "");
+  assert.equal(registryPositionText("", null), "");
 });
 
 test("своя запись важнее автотекста", () => {

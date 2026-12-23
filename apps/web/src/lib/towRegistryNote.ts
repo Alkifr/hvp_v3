@@ -78,11 +78,13 @@ export function registryNoteText(row: RegistryNoteInput): string {
 }
 
 /**
- * «Позиция» реестра. Текст события важнее старого комментария конкретной буксировки:
- * пустое поле события оставляет прежнюю запись видимой, пока её не сохранят на событие.
+ * «Позиция» реестра. У назначенной буксировки свой текст важнее поля события:
+ * null оставляет запасное значение с карточки, пустая строка — явное «ничего не нужно».
  */
-export function registryPositionText(eventPosition: string | undefined, towPosition: string | undefined): string {
-  const eventText = (eventPosition ?? "").trim();
-  if (eventText) return eventText;
-  return (towPosition ?? "").trim();
+export function registryPositionText(
+  eventPosition: string | null | undefined,
+  towPosition: string | null | undefined
+): string {
+  if (towPosition != null) return towPosition.trim();
+  return (eventPosition ?? "").trim();
 }

@@ -210,7 +210,8 @@ export function coveredEdgeRole(
   const first = manuals[0];
   const last = manuals[manuals.length - 1];
   if (first && towPlacementRelation(tow, first) === "in") return "event-in";
-  if (last && towPlacementRelation(tow, last) === "out") return "event-out";
+  const outRelation = last ? towPlacementRelation(tow, last) : null;
+  if (outRelation === "out" || outRelation === "gap-out") return "event-out";
   return null;
 }
 
@@ -281,8 +282,10 @@ function blankEdge(
 }
 
 function matchTow(role: RegistryEdgeRole, placement: RegistryPlacement, tows: RegistryTow[]): RegistryTow | null {
-  const relation = role === "event-in" ? "in" : "out";
-  const hits = tows.filter((tow) => towPlacementRelation(tow, placement) === relation);
+  const hits = tows.filter((tow) => {
+    const found = towPlacementRelation(tow, placement);
+    return role === "event-in" ? found === "in" : found === "out" || found === "gap-out";
+  });
   if (!hits.length) return null;
   hits.sort((a, b) => {
     const distance = (tow: RegistryTow) =>

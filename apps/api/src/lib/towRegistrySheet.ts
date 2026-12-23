@@ -81,7 +81,7 @@ function placeholder(row: TowPlanRow): TowReportRow {
     toSlotEndMsk: slot,
     toSlotDuration: slot ? `Слот до ${slot} мск` : "",
     toSlotMinutes: null,
-    positionComment: registryPositionText(row.registryPosition, ""),
+    positionComment: registryPositionText(row.registryPosition, null),
     startChangeReason: row.registryStartReason,
     fromLabel: row.fromStand,
     toLabel: row.toStand,
@@ -109,7 +109,9 @@ function applyPlan(base: TowReportRow, plan: TowPlanRow): TowReportRow {
     hangarNumber: plan.hangarNumber || base.hangarNumber,
     eventType: base.eventType || plan.eventType,
     notes,
-    positionComment: registryPositionText(plan.registryPosition, base.positionComment),
+    positionComment: base.id.startsWith("plan:")
+      ? registryPositionText(plan.registryPosition, null)
+      : text(base.positionComment),
     startChangeReason: base.startChangeReason || plan.registryStartReason
   };
 }

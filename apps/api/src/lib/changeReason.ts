@@ -13,22 +13,6 @@ const DATE_FIELDS = [
   "actualEndAt"
 ] as const;
 
-type PlacementLike = {
-  startAt?: unknown;
-  endAt?: unknown;
-  budgetStartAt?: unknown;
-  budgetEndAt?: unknown;
-  actualStartAt?: unknown;
-  actualEndAt?: unknown;
-  startAtLocal?: unknown;
-  endAtLocal?: unknown;
-  budgetStartAtLocal?: unknown;
-  budgetEndAtLocal?: unknown;
-  actualStartAtLocal?: unknown;
-  actualEndAtLocal?: unknown;
-  hangarId?: unknown;
-};
-
 /** Минута на часах. Секунды не считаются изменением даты. */
 export function clockMinute(value: unknown): number | null {
   if (value == null || value === "") return null;
@@ -42,47 +26,13 @@ export function clockMinute(value: unknown): number | null {
   return Number.isFinite(time) ? Math.floor(time / 60_000) : null;
 }
 
-function hangarToken(value: unknown): string | null {
-  if (value == null || value === "") return null;
-  return String(value);
-}
-
-function scheduleToken(localValue: unknown, instantValue: unknown): string {
-  if (localValue != null && localValue !== "") return `l:${String(localValue)}`;
-  const minute = clockMinute(instantValue);
-  return minute == null ? "" : `m:${minute}`;
-}
-
-function placementReasonKey(value: unknown): string {
-  if (!Array.isArray(value)) return "";
-  return JSON.stringify(
-    value.map((row) => {
-      const placement = (row ?? {}) as PlacementLike;
-      return {
-        start: scheduleToken(placement.startAtLocal, placement.startAt),
-        end: scheduleToken(placement.endAtLocal, placement.endAt),
-        budgetStart: scheduleToken(placement.budgetStartAtLocal, placement.budgetStartAt),
-        budgetEnd: scheduleToken(placement.budgetEndAtLocal, placement.budgetEndAt),
-        actualStart: scheduleToken(placement.actualStartAtLocal, placement.actualStartAt),
-        actualEnd: scheduleToken(placement.actualEndAtLocal, placement.actualEndAt),
-        hangarId: hangarToken(placement.hangarId)
-      };
-    })
-  );
-}
-
-/** Смена дат или ангара внутри этапов. Место, схема и источник этапа причину не требуют. */
-export function placementChangeNeedsReason(from: unknown, to: unknown): boolean {
-  return placementReasonKey(from) !== placementReasonKey(to);
-}
-
 function provided(record: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(record, key) && (record as Record<string, unknown>)[key] !== undefined;
 }
 
 /**
- * Причина нужна, если в запросе меняются даты, борт, ангар
- * или событие переводится в «Отменено». DeadLine причину не требует.
+ * Причина нужна, если в запросе меняются даты слота или борт
+ * либо событие переводится в «Отменено». DeadLine, ангар и этапы причину не требуют.
  * Статус кроме отмены, место, схема, цех и прочие технические поля — без причины.
  * Автозаполнение факта при завершении сюда не входит: смотрим запрошенные значения, не итог сверки статуса.
  */
@@ -106,12 +56,10 @@ export function requestedEventChangeNeedsReason(input: {
     if (!provided(after, key)) continue;
     if (clockMinute(before[key]) !== clockMinute(after[key])) return true;
   }
-  if (provided(after, "hangarId") && hangarToken(after.hangarId) !== hangarToken(before.hangarId)) return true;
-  if (provided(after, "placements") && placementChangeNeedsReason(before.placements, after.placements)) return true;
   return false;
 }
 
-/** Перенос: причина при сдвиге дат, смене ангара или снятии другого события с ангара. */
+/** Перенос: причина при сдвиге дат или снятии другого события с места. Смена ангара причину не требует. */
 export function scheduleMoveNeedsReason(input: {
   fromStart?: unknown;
   fromEnd?: unknown;
@@ -122,7 +70,6 @@ export function scheduleMoveNeedsReason(input: {
   clearsHangar?: boolean;
 }): boolean {
   if (input.clearsHangar) return true;
-  if (hangarToken(input.fromHangarId) !== hangarToken(input.toHangarId)) return true;
   if (clockMinute(input.fromStart) !== clockMinute(input.toStart)) return true;
   if (clockMinute(input.fromEnd) !== clockMinute(input.toEnd)) return true;
   return false;

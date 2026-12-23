@@ -47,12 +47,12 @@ import {
 import { emitStatusChangeNotifications } from "../../lib/eventStatusNotifications.js";
 import {
   changeReasonAuditFields,
-  placementChangeNeedsReason,
   requestedEventChangeNeedsReason,
   resolveStoredChangeReason,
 } from "../../lib/changeReason.js";
 import { UserMsg } from "../../lib/userErrors.js";
 import { formatMskDateTime, inferTowRoute, type TowPlacementInput } from "../../lib/towReport.js";
+import { towStartsBeforeEvent } from "../../lib/towSchedule.js";
 import {
   EDGE_TOW_NORM_CODE,
   planEdgeTows,
@@ -1058,7 +1058,7 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
     if (isDoneScheduleLocked(ev.status)) {
       throw app.httpErrors.badRequest(DONE_SCHEDULE_LOCK_MESSAGE);
     }
-    if (body.startAt < ev.startAt || body.endAt > ev.endAt) {
+    if (towStartsBeforeEvent(body.startAt, ev.startAt)) {
       throw app.httpErrors.badRequest(UserMsg.TOW_WITHIN_EVENT);
     }
 
@@ -1204,7 +1204,7 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
     const nextStart = body.startAt ?? existing.startAt;
     const nextEnd = body.endAt ?? existing.endAt;
     if (nextEnd <= nextStart) throw app.httpErrors.badRequest(UserMsg.END_AFTER_START);
-    if (nextStart < ev.startAt || nextEnd > ev.endAt) {
+    if (towStartsBeforeEvent(nextStart, ev.startAt)) {
       throw app.httpErrors.badRequest(UserMsg.TOW_WITHIN_EVENT);
     }
     const startChanged = body.startAt != null && body.startAt.getTime() !== existing.startAt.getTime();
@@ -1407,7 +1407,7 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
     const storedReason = await readEventChangeReason(
       app.prisma,
       req,
-      placementChangeNeedsReason(event.placements, body.placements),
+      false,
       body,
     );
 
@@ -2053,8 +2053,8 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
         const towStartAt = parseOptionalDate(r.towStartAt, "towStartAt");
         const towEndAt = parseOptionalDate(r.towEndAt, "towEndAt");
         validateOptionalPeriod(towStartAt, towEndAt, "Буксировка");
-        if (towStartAt && towEndAt && (towStartAt < startAt || towEndAt > endAt)) {
-          throw new Error("Период буксировки должен быть внутри startAt/endAt");
+        if (towStartAt && towEndAt && towStartsBeforeEvent(towStartAt, startAt)) {
+          throw new Error("Начало буксировки не может быть раньше startAt");
         }
         const deadlineAt = deadlineDate(
           parseOptionalDate(
@@ -3479,13 +3479,6 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
       },
       { timeout: 30_000, maxWait: 10_000 },
     );
-
-    if (body.towRegistryPosition !== undefined) {
-      await app.prisma.eventTow.updateMany({
-        where: { eventId: id, ...sandboxFilter(req), positionComment: { not: null } },
-        data: { positionComment: null },
-      });
-    }
 
     const changes = diffEvent(existing, updated);
     if (placementChanged) {

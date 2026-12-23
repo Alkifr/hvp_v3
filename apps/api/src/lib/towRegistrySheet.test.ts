@@ -113,6 +113,57 @@ test("registry sheet keeps an event without a tow and fills the visible note", (
   assert.equal(rows.some((row) => row.eventId === "skip"), false);
 });
 
+test("каждая буксировка одного события держит свою позицию", () => {
+  const rows = composeRegistrySheet(
+    [
+      plan({
+        id: "tow-in-1",
+        eventId: "e2",
+        towId: "tow-in-1",
+        tailNumber: "RA-89100",
+        eventTitle: "ТО",
+        eventType: "ТО",
+        hangarNumber: "Ангар 5",
+        parkedStand: "MC-1",
+        registryPosition: "конфигурация",
+        towStartAt: "2026-12-24T06:00:00.000Z"
+      }),
+      plan({
+        id: "tow-out",
+        eventId: "e2",
+        towId: "tow-out",
+        tailNumber: "RA-89100",
+        eventTitle: "ТО",
+        eventType: "ТО",
+        hangarNumber: "Ангар 5",
+        parkedStand: "MC-1",
+        registryPosition: "конфигурация",
+        towStartAt: "2026-12-24T09:00:00.000Z"
+      }),
+      plan({
+        id: "tow-in-2",
+        eventId: "e2",
+        towId: "tow-in-2",
+        tailNumber: "RA-89100",
+        eventTitle: "ТО",
+        eventType: "ТО",
+        hangarNumber: "Ангар 5",
+        parkedStand: "MC-1",
+        registryPosition: "конфигурация",
+        towStartAt: "2026-12-24T12:00:00.000Z"
+      })
+    ],
+    [
+      report({ id: "tow-in-1", eventId: "e2", tailNumber: "RA-89100", positionComment: "требуется хоуч" }),
+      report({ id: "tow-out", eventId: "e2", tailNumber: "RA-89100", positionComment: "" }),
+      report({ id: "tow-in-2", eventId: "e2", tailNumber: "RA-89100", positionComment: "вторая закатка" })
+    ]
+  );
+  assert.equal(rows.find((row) => row.id === "tow-in-1")?.positionComment, "требуется хоуч");
+  assert.equal(rows.find((row) => row.id === "tow-out")?.positionComment, "");
+  assert.equal(rows.find((row) => row.id === "tow-in-2")?.positionComment, "вторая закатка");
+});
+
 test("registry changes mark added and updated rows and name removed ones", () => {
   const current = composeRegistrySheet(
     [plan({ id: "event:e1", eventId: "e1", tailNumber: "RA-1", registryNotes: "ночь" })],

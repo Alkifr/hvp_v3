@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  placementChangeNeedsReason,
   requestedEventChangeNeedsReason,
   resolveChangeReasonSelection,
   scheduleMoveNeedsReason
@@ -37,7 +36,7 @@ test("technical event fields do not require a change reason", () => {
   assert.equal(requestedEventChangeNeedsReason({ before: base, after: {} }), false);
 });
 
-test("dates, board, hangar and cancellation require a change reason", () => {
+test("dates, board and cancellation require a change reason", () => {
   assert.equal(
     requestedEventChangeNeedsReason({
       before: base,
@@ -53,7 +52,7 @@ test("dates, board, hangar and cancellation require a change reason", () => {
     }),
     false
   );
-  assert.equal(requestedEventChangeNeedsReason({ before: base, after: { hangarId: "hangar-2" } }), true);
+  assert.equal(requestedEventChangeNeedsReason({ before: base, after: { hangarId: "hangar-2" } }), false);
   assert.equal(requestedEventChangeNeedsReason({ before: base, after: { status: "CANCELLED" } }), true);
   assert.equal(
     requestedEventChangeNeedsReason({
@@ -64,7 +63,7 @@ test("dates, board, hangar and cancellation require a change reason", () => {
   );
 });
 
-test("same clock minute and stand-only placement edits do not require a reason", () => {
+test("same clock minute, hangar and stage edits do not require a reason", () => {
   assert.equal(
     requestedEventChangeNeedsReason({
       before: base,
@@ -81,11 +80,31 @@ test("same clock minute and stand-only placement edits do not require a reason",
       standId: "stand-9"
     }
   ];
-  assert.equal(placementChangeNeedsReason(base.placements, next), false);
   assert.equal(requestedEventChangeNeedsReason({ before: base, after: { placements: next } }), false);
   assert.equal(
-    placementChangeNeedsReason(base.placements, [{ ...base.placements[0], hangarId: "hangar-2" }]),
-    true
+    requestedEventChangeNeedsReason({
+      before: base,
+      after: { placements: [{ ...base.placements[0], hangarId: "hangar-2" }] }
+    }),
+    false
+  );
+  assert.equal(
+    requestedEventChangeNeedsReason({
+      before: base,
+      after: {
+        placements: [
+          { ...base.placements[0], endAt: new Date("2026-11-11T10:00:00.000Z") },
+          {
+            startAt: new Date("2026-11-11T10:00:00.000Z"),
+            endAt: new Date("2026-11-12T10:00:00.000Z"),
+            hangarId: "hangar-2",
+            layoutId: "layout-2",
+            standId: "stand-2"
+          }
+        ]
+      }
+    }),
+    false
   );
 });
 
@@ -106,7 +125,7 @@ test("a formal reason is required and the comment stays optional", () => {
   assert.throws(() => resolveChangeReasonSelection(rows, { required: true, ids: ["c"] }), /справочника/);
 });
 
-test("a move needs a reason only for dates, hangar or clearing another hangar", () => {
+test("a move needs a reason only for dates or clearing another stand", () => {
   assert.equal(
     scheduleMoveNeedsReason({
       fromStart: base.startAt,
@@ -138,7 +157,7 @@ test("a move needs a reason only for dates, hangar or clearing another hangar", 
       fromHangarId: "hangar-1",
       toHangarId: "hangar-2"
     }),
-    true
+    false
   );
   assert.equal(
     scheduleMoveNeedsReason({

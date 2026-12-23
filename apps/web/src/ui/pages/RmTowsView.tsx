@@ -181,7 +181,9 @@ function withRegistryPosition(base: TowReportRow, plan: TowPlanRow): TowReportRo
     parkedStand: plan.parkedStand,
     eventType: base.eventType || plan.eventType,
     registryPosition,
-    positionComment: registryPositionText(registryPosition, base.positionComment)
+    positionComment: base.id.startsWith("plan:")
+      ? registryPositionText(registryPosition, null)
+      : base.positionComment
   };
 }
 
