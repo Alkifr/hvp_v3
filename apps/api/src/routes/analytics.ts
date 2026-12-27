@@ -5,6 +5,7 @@ import { z } from "zod";
 import { assertPermission, isSystemAdmin } from "../lib/rbac.js";
 import { zDateTime, zUuid } from "../lib/zod.js";
 import { sandboxFilter } from "../plugins/sandbox.js";
+import { pickTatChangeReason } from "../lib/changeReasonCorrection.js";
 import {
   MONTHLY_BASE_PLAN_MAX_DAYS,
   buildMonthlyBasePlan,
@@ -284,8 +285,17 @@ export const analyticsRoutes: FastifyPluginAsync = async (app) => {
         auditTrail: {
           where: { reason: { not: null } },
           orderBy: { createdAt: "desc" },
-          take: 5,
-          select: { reason: true, action: true, createdAt: true, changes: true }
+          take: 40,
+          select: {
+            id: true,
+            reason: true,
+            action: true,
+            createdAt: true,
+            changes: true,
+            changeReasonIds: true,
+            changeReasonNames: true,
+            changeReasonComment: true
+          }
         }
       },
       orderBy: [{ startAt: "asc" }]
@@ -315,19 +325,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app) => {
         actualEnd
       });
 
-      const dateAudit = e.auditTrail.find((a) => {
-        const ch = a.changes as Record<string, unknown> | null;
-        if (!ch || typeof ch !== "object") return Boolean(a.reason);
-        return (
-          "startAt" in ch ||
-          "endAt" in ch ||
-          "actualStartAt" in ch ||
-          "actualEndAt" in ch ||
-          "budgetStartAt" in ch ||
-          "budgetEndAt" in ch ||
-          Boolean(a.reason)
-        );
-      });
+      const dateAudit = pickTatChangeReason(e.auditTrail);
 
       return {
         eventId: e.id,
@@ -356,7 +354,12 @@ export const analyticsRoutes: FastifyPluginAsync = async (app) => {
         deviationKinds: kinds,
         deviationLabels: kinds.map((k) => DEVIATION_LABEL[k]),
         reason: dateAudit?.reason ?? e.notes ?? null,
-        reasonAt: dateAudit?.createdAt?.toISOString() ?? null
+        reasonAt:
+          dateAudit?.createdAt instanceof Date
+            ? dateAudit.createdAt.toISOString()
+            : dateAudit?.createdAt
+              ? String(dateAudit.createdAt)
+              : null
       };
     });
 

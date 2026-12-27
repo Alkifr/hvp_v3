@@ -19,6 +19,13 @@ test("resolveDigestPeriod last7 is MSK calendar days including today", () => {
   assert.equal(mskDayKey(to), "2026-08-18");
 });
 
+test("resolveDigestPeriod today is current MSK calendar day", () => {
+  const now = new Date("2026-08-17T07:00:00.000Z");
+  const { from, to } = resolveDigestPeriod({ periodMode: "today" }, now);
+  assert.equal(mskDayKey(from), "2026-08-17");
+  assert.equal(mskDayKey(to), "2026-08-18");
+});
+
 test("resolveDigestPeriod last1 is yesterday MSK", () => {
   const now = new Date("2026-08-17T07:00:00.000Z");
   const { from, to } = resolveDigestPeriod({ periodMode: "last1" }, now);

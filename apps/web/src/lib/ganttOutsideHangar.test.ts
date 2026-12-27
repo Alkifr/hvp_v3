@@ -5,7 +5,8 @@ import {
   OUTSIDE_HANGAR_BAR_COLOR,
   eventBarOutsideHangar,
   ganttAircraftBarColor,
-  placementOutsideHangar
+  placementOutsideHangar,
+  withApronHangarFlag
 } from "./ganttOutsideHangar.ts";
 
 test("авторазрыв и пустой ангар — вне ангара", () => {
@@ -23,6 +24,18 @@ test("ангар без места и виртуальная площадка о
   assert.equal(eventBarOutsideHangar({ hangar: { id: "h1", name: "SVO-A5" } }), false);
   assert.equal(eventBarOutsideHangar({ layout: { hangarId: "virt" } }), false);
   assert.equal(eventBarOutsideHangar({ hangar: { name: "Площадка" } }), false);
+});
+
+test("перрон считается стоянкой вне ангара", () => {
+  assert.equal(
+    placementOutsideHangar({ origin: "MANUAL", hangarId: "h0", hangar: { id: "h0", name: "SVO-Перрон", isApron: true } }),
+    true
+  );
+  assert.equal(eventBarOutsideHangar({ hangar: { id: "h14", name: "REN-Перрон", isApron: true } }), true);
+  assert.equal(eventBarOutsideHangar({ hangar: { id: "h1", name: "Ангар 1", isApron: false } }), false);
+  const marked = withApronHangarFlag({ hangar: { id: "h0", name: "SVO-Перрон" } }, new Set(["h0"]));
+  assert.equal(eventBarOutsideHangar(marked), true);
+  assert.equal(eventBarOutsideHangar(withApronHangarFlag({ hangar: { id: "h1", name: "Ангар 1" } }, new Set(["h0"]))), false);
 });
 
 test("жёлтый только у активного участка вне ангара", () => {

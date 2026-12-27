@@ -99,6 +99,29 @@ export function startOfMskCalendarDay(value: Date): Date {
   return fromWallClock(year!, month!, day!, 0, 0, 0, 0, MSK_OFFSET_MINUTES);
 }
 
+/** Wall-clock time of an instant in MSK. */
+export function mskWallTime(value: Date): { hour: number; minute: number; second: number; ms: number } {
+  const wall = new Date(value.getTime() + MSK_OFFSET_MINUTES * 60_000);
+  return {
+    hour: wall.getUTCHours(),
+    minute: wall.getUTCMinutes(),
+    second: wall.getUTCSeconds(),
+    ms: wall.getUTCMilliseconds()
+  };
+}
+
+/** Instant is exactly 00:00:00.000 MSK. */
+export function isMskMidnight(value: Date): boolean {
+  const time = mskWallTime(value);
+  return time.hour === 0 && time.minute === 0 && time.second === 0 && time.ms === 0;
+}
+
+/** Same MSK calendar day, with the given wall-clock time. */
+export function withMskWallTime(value: Date, hour: number, minute: number, second = 0, ms = 0): Date {
+  const [year, month, day] = mskCalendarDate(value).split("-").map(Number);
+  return fromWallClock(year!, month!, day!, hour, minute, second, ms, MSK_OFFSET_MINUTES);
+}
+
 /**
  * Parse import date/time. Naive values (Excel serial, date-only, datetime without offset)
  * are wall-clock in MSK by default. Values with Z / numeric offset stay absolute.

@@ -29,6 +29,7 @@ export const hangarsRoutes: FastifyPluginAsync = async (app) => {
         name: z.string().trim().min(1).max(200),
         station: z.string().trim().min(1).max(32).nullable().optional(),
         isPhysical: z.boolean().optional(),
+        isApron: z.boolean().optional(),
         isActive: z.boolean().optional()
       })
       .parse(req.body);
@@ -59,6 +60,7 @@ export const hangarsRoutes: FastifyPluginAsync = async (app) => {
         name: z.string().trim().min(1).max(200).optional(),
         station: z.string().trim().min(1).max(32).nullable().optional(),
         isPhysical: z.boolean().optional(),
+        isApron: z.boolean().optional(),
         isActive: z.boolean().optional()
       })
       .parse(req.body);

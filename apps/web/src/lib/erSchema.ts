@@ -1210,6 +1210,10 @@ export const ER_TABLES: ErTable[] = [
         "type": "Boolean"
       },
       {
+        "name": "isApron",
+        "type": "Boolean"
+      },
+      {
         "name": "isActive",
         "type": "Boolean"
       },

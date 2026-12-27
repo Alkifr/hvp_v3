@@ -1,6 +1,6 @@
 import { MSK_OFFSET_MINUTES } from "./localDate.js";
 
-export const DIGEST_PERIOD_MODES = ["last1", "last7", "last30", "custom"] as const;
+export const DIGEST_PERIOD_MODES = ["today", "last1", "last7", "last30", "custom"] as const;
 export type DigestPeriodMode = (typeof DIGEST_PERIOD_MODES)[number];
 
 export const DIGEST_SCHEDULE_MODES = ["manual", "daily", "weekly", "monthly", "trigger"] as const;
@@ -105,6 +105,9 @@ export function resolveDigestPeriod(
   const todayStart = startOfMskDay(now);
   const tomorrowStart = addUtcDays(todayStart, 1);
 
+  if (mode === "today") {
+    return { from: todayStart, to: tomorrowStart };
+  }
   if (mode === "last1") {
     return { from: addUtcDays(todayStart, -1), to: todayStart };
   }

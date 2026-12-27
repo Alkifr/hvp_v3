@@ -1,12 +1,15 @@
 import { useMemo } from "react";
 import {
   ArcElement,
+  BarController,
   BarElement,
   CategoryScale,
   Chart as ChartJS,
+  DoughnutController,
   Filler,
   Legend,
   LinearScale,
+  LineController,
   LineElement,
   PointElement,
   Tooltip,
@@ -21,9 +24,12 @@ import { calendarHeatmapFromDays, ChartJsHeatmap, hoursHeatmapFromGrid } from ".
 ChartJS.register(
   CategoryScale,
   LinearScale,
+  BarController,
   BarElement,
+  LineController,
   LineElement,
   PointElement,
+  DoughnutController,
   ArcElement,
   Tooltip,
   Legend,

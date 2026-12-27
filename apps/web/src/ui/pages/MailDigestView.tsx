@@ -3,6 +3,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { apiDelete, apiGet, apiPost, apiPut } from "../../lib/api";
 import { isValidDateInput } from "../../lib/dateInput";
+import {
+  defaultDigestSelection,
+  digestKindFullySelected,
+  selectedDigestEventIds,
+  setDigestSelectionAll,
+  setDigestSelectionByKind,
+  type DigestSelectKind
+} from "../../lib/mailDigestSelect";
+import { digestRowMatchesQuery, renderDigestLetter } from "../../lib/mailDigestRender";
 import { composeOutgoingLetter } from "../../lib/mailLetter";
 import { resolveFieldPick, suggestFieldPick } from "../../lib/reportFieldPick";
 import { authMe } from "../auth/authApi";
@@ -10,7 +19,7 @@ import { DraftNumberInput } from "../components/DraftNumberInput";
 import { TowRegistryMailPanel } from "./TowRegistryMailPanel";
 import { SwitchToggle } from "../components/SwitchToggle";
 
-type PeriodMode = "last1" | "last7" | "last30" | "custom";
+type PeriodMode = "today" | "last1" | "last7" | "last30" | "custom";
 type ScheduleMode = "manual" | "daily" | "weekly" | "monthly" | "trigger";
 type MailSource = "plan" | "tows";
 type WizardTab = "what" | "when" | "who";
@@ -51,6 +60,26 @@ type MailList = {
   variants: MailVariant[];
 };
 
+type DigestOrigin = "manual" | "import" | "mass" | "system" | "sandbox";
+
+type DigestPreviewRow = {
+  eventId: string;
+  kind: DigestSelectKind;
+  operatorCode: string;
+  operatorLabel: string;
+  aircraftTypeName: string;
+  aircraftTypeCode: string;
+  aircraftName: string;
+  aircraftCode: string;
+  title: string;
+  detail: string;
+  period: string;
+  previous: string;
+  actors: string[];
+  changedAt: string;
+  origin?: DigestOrigin;
+};
+
 type MailPreview = {
   text: string;
   html: string;
@@ -62,6 +91,8 @@ type MailPreview = {
     otherChanges: number;
     audits: number;
   };
+  rows?: DigestPreviewRow[];
+  actors?: string[];
 };
 
 type HistoryItem = {
@@ -91,10 +122,33 @@ const WEEKDAYS: { id: number; label: string }[] = [
 ];
 
 const PERIODS: { id: PeriodMode; title: string; hint: string }[] = [
+  { id: "today", title: "За сегодня", hint: "Календарный день по Москве" },
   { id: "last1", title: "За вчера", hint: "Календарный день по Москве" },
   { id: "last7", title: "За 7 дней", hint: "Включая сегодня" },
   { id: "last30", title: "За 30 дней", hint: "Включая сегодня" },
-  { id: "custom", title: "Произвольный период", hint: "Даты начала и окончания" }
+  { id: "custom", title: "Произвольный период", hint: "Конкретный день или свой отрезок" }
+];
+
+const DIGEST_ORIGINS: { id: DigestOrigin; title: string; hint: string }[] = [
+  { id: "manual", title: "Ручные", hint: "Правки планировщиков в карточке и на Гантте" },
+  { id: "import", title: "Импорт", hint: "События из Excel, в том числе миграция" },
+  { id: "mass", title: "Массовое", hint: "Создание и сдвиги массового планирования" },
+  { id: "sandbox", title: "Песочница", hint: "Перенос, копия и слияние" },
+  { id: "system", title: "Система", hint: "Автоматические переводы статусов" }
+];
+
+const DEFAULT_DIGEST_ORIGINS: DigestOrigin[] = ["manual", "import", "mass", "sandbox"];
+const ALL_DIGEST_ORIGINS: DigestOrigin[] = DIGEST_ORIGINS.map((item) => item.id);
+
+function sameOrigins(a: DigestOrigin[], b: DigestOrigin[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((id) => b.includes(id));
+}
+
+const KIND_PICK: { id: DigestSelectKind; label: string }[] = [
+  { id: "added", label: "Добавлено" },
+  { id: "moved", label: "Перенос" },
+  { id: "cancelled", label: "Отменено" }
 ];
 
 const DEFAULT_COLUMNS = ["kind", "aircraftType", "aircraft", "title", "detail", "previous"];
@@ -226,6 +280,13 @@ export function MailDigestView() {
   const [letterNote, setLetterNote] = useState("");
   const [previewReady, setPreviewReady] = useState(false);
   const [previewStats, setPreviewStats] = useState<MailPreview["stats"] | null>(null);
+  const [previewRows, setPreviewRows] = useState<DigestPreviewRow[]>([]);
+  const [previewActors, setPreviewActors] = useState<string[]>([]);
+  const [rowSelected, setRowSelected] = useState<Record<string, boolean>>({});
+  const [mineOnly, setMineOnly] = useState(false);
+  const [origins, setOrigins] = useState<DigestOrigin[]>(DEFAULT_DIGEST_ORIGINS);
+  const [actorFilter, setActorFilter] = useState<string[] | null>(null);
+  const [pickQuery, setPickQuery] = useState("");
   const [sendMenu, setSendMenu] = useState(false);
   const [histStatus, setHistStatus] = useState<SendStatus | "all">("all");
   const [histChannel, setHistChannel] = useState<"all" | "manual" | "schedule" | "trigger">("all");
@@ -288,10 +349,41 @@ export function MailDigestView() {
     setLetterNote("");
     setPreviewReady(false);
     setPreviewStats(null);
+    setPreviewRows([]);
+    setPreviewActors([]);
+    setRowSelected({});
+    setMineOnly(false);
+    setOrigins(DEFAULT_DIGEST_ORIGINS);
+    setActorFilter(null);
+    setPickQuery("");
     setHydratedId(selected.id);
   }, [selected, hydratedId, customDefaults]);
 
-  const periodPayload = () => {
+  const resetPreview = () => {
+    setPreviewText("");
+    setPreviewHtml("");
+    setDraftText("");
+    setTextDirty(false);
+    setPreviewReady(false);
+    setPreviewStats(null);
+    setPreviewRows([]);
+    setPreviewActors([]);
+    setRowSelected({});
+    setActorFilter(null);
+    setPickQuery("");
+  };
+
+  const digestFilterPayload = (opts?: { eventIds?: string[]; actors?: string[] | null }) => {
+    const actors = opts?.actors === undefined ? actorFilter : opts.actors;
+    return {
+      mineOnly: mineOnly || undefined,
+      actors: !mineOnly && actors ? actors : undefined,
+      origins,
+      eventIds: opts?.eventIds
+    };
+  };
+
+  const periodPayload = (opts?: { eventIds?: string[]; actors?: string[] | null }) => {
     if (periodMode === "custom" && (!isValidDateInput(fromDate) || !isValidDateInput(toDate))) {
       throw new Error("Укажите корректный период");
     }
@@ -299,7 +391,8 @@ export function MailDigestView() {
       periodMode,
       customFrom: fromDate,
       customTo: toDate,
-      columns
+      columns,
+      ...digestFilterPayload(opts)
     };
   };
 
@@ -367,20 +460,44 @@ export function MailDigestView() {
     }
   });
 
+  const applyPreviewLetter = (res: MailPreview) => {
+    setPreviewText(res.text);
+    setPreviewHtml(res.html);
+    setDraftText(res.text);
+    setTextDirty(false);
+    setPreviewReady(true);
+    setPreviewStats(res.stats);
+  };
+
   const previewM = useMutation({
-    mutationFn: () => {
+    mutationFn: (opts?: { eventIds?: string[]; actors?: string[] | null; keepCatalog?: boolean; keepActors?: boolean }) => {
       if (!selectedVariantId) throw new Error("Сначала создайте вариант рассылки");
-      return apiPost<MailPreview>(`/api/mail-digest/${selectedVariantId}/preview`, periodPayload());
+      return apiPost<MailPreview>(`/api/mail-digest/${selectedVariantId}/preview`, periodPayload(opts)).then((res) => ({
+        res,
+        keepCatalog: Boolean(opts?.keepCatalog),
+        keepActors: Boolean(opts?.keepActors)
+      }));
     },
-    onSuccess: (res) => {
-      setPreviewText(res.text);
-      setPreviewHtml(res.html);
-      setDraftText(res.text);
-      setTextDirty(false);
-      setPreviewReady(true);
-      setPreviewStats(res.stats);
+    onSuccess: ({ res, keepCatalog, keepActors }) => {
+      applyPreviewLetter(res);
+      if (!keepActors) setPreviewActors(res.actors ?? []);
+      if (keepCatalog) return;
+      const rows = res.rows ?? [];
+      setPreviewRows(rows);
+      setRowSelected(defaultDigestSelection(rows));
     }
   });
+
+  const refreshLetterForSelection = (nextSelected: Record<string, boolean>, rows = previewRows) => {
+    setRowSelected(nextSelected);
+    const selectedRows = rows.filter((row) => nextSelected[row.eventId]);
+    const rendered = renderDigestLetter(selectedRows, columns);
+    setPreviewText(rendered.text);
+    setPreviewHtml(rendered.html);
+    setDraftText(rendered.text);
+    setTextDirty(false);
+    setPreviewReady(true);
+  };
 
   const sendM = useMutation({
     mutationFn: async (target: "self" | "all") => {
@@ -389,18 +506,22 @@ export function MailDigestView() {
       let generatedHtml = previewHtml;
       let nextDraft = draftText;
       let dirty = textDirty;
+      const selectedIds = previewReady && source === "plan" ? selectedDigestEventIds(previewRows, rowSelected) : undefined;
       if (!generatedText.trim() && !generatedHtml.trim() && !dirty) {
-        const res = await apiPost<MailPreview>(`/api/mail-digest/${selectedVariantId}/preview`, periodPayload());
+        const res = await apiPost<MailPreview>(
+          `/api/mail-digest/${selectedVariantId}/preview`,
+          periodPayload(selectedIds ? { eventIds: selectedIds } : undefined)
+        );
         generatedText = res.text;
         generatedHtml = res.html;
         nextDraft = res.text;
         dirty = false;
-        setPreviewText(res.text);
-        setPreviewHtml(res.html);
-        setDraftText(res.text);
-        setTextDirty(false);
-        setPreviewReady(true);
-        setPreviewStats(res.stats);
+        applyPreviewLetter(res);
+        if (!previewRows.length && res.rows?.length) {
+          setPreviewRows(res.rows);
+          setPreviewActors(res.actors ?? []);
+          setRowSelected(defaultDigestSelection(res.rows));
+        }
       }
       const letter = composeOutgoingLetter({
         note: letterNote,
@@ -412,7 +533,7 @@ export function MailDigestView() {
       return apiPost<{ ok: true; messageId: string; recipients: string[]; subject: string }>(
         `/api/mail-digest/${selectedVariantId}/send`,
         {
-          ...periodPayload(),
+          ...periodPayload(selectedIds ? { eventIds: selectedIds } : undefined),
           recipients,
           subject: name.trim() || "Изменения плана ТО",
           text: letter.explicit ? letter.text ?? "" : undefined,
@@ -453,6 +574,15 @@ export function MailDigestView() {
   );
   const activeCount = variants.filter((v) => v.isActive).length;
   const scheduledCount = variants.filter((v) => v.isActive && v.scheduleMode !== "manual").length;
+  const selectedPreviewCount = selectedDigestEventIds(previewRows, rowSelected).length;
+  const visiblePreviewRows = previewRows.filter((row) =>
+    digestRowMatchesQuery(
+      { ...row, originLabel: DIGEST_ORIGINS.find((item) => item.id === row.origin)?.title ?? "Ручные" },
+      pickQuery
+    )
+  );
+  const visibleSelectedCount = selectedDigestEventIds(visiblePreviewRows, rowSelected).length;
+  const allVisibleSelected = visiblePreviewRows.length > 0 && visibleSelectedCount === visiblePreviewRows.length;
 
   const addDigestColumns = (keys: string[]) => {
     const known = new Set(columnCatalog.map((c) => c.key));
@@ -829,11 +959,25 @@ export function MailDigestView() {
                       <div className="muted adminHint">От него зависит, что попадает в письмо. Позже сюда можно добавить другие источники.</div>
                     </div>
                     <div className="mailPeriodGrid">
-                      <button type="button" className={`mailChoiceCard ${source === "plan" ? "mailChoiceCardOn" : ""}`} onClick={() => setSource("plan")}>
+                      <button
+                        type="button"
+                        className={`mailChoiceCard ${source === "plan" ? "mailChoiceCardOn" : ""}`}
+                        onClick={() => {
+                          setSource("plan");
+                          resetPreview();
+                        }}
+                      >
                         <span className="mailChoiceTitle">Изменения плана ТО</span>
                         <span className="muted">События, переносы и отмены</span>
                       </button>
-                      <button type="button" className={`mailChoiceCard ${source === "tows" ? "mailChoiceCardOn" : ""}`} onClick={() => setSource("tows")}>
+                      <button
+                        type="button"
+                        className={`mailChoiceCard ${source === "tows" ? "mailChoiceCardOn" : ""}`}
+                        onClick={() => {
+                          setSource("tows");
+                          resetPreview();
+                        }}
+                      >
                         <span className="mailChoiceTitle">Буксировки</span>
                         <span className="muted">Зафиксированный реестр и Excel</span>
                       </button>
@@ -849,7 +993,10 @@ export function MailDigestView() {
                             type="button"
                             className={`mailChoiceCard ${checked ? "mailChoiceCardOn" : ""}`}
                             disabled={disabled}
-                            onClick={() => setPeriodMode(p.id)}
+                            onClick={() => {
+                              setPeriodMode(p.id);
+                              resetPreview();
+                            }}
                           >
                             <span className="mailChoiceTitle">{p.title}</span>
                             <span className="muted">{p.hint}</span>
@@ -862,11 +1009,25 @@ export function MailDigestView() {
                       <div className="adminFormRow adminFormRowWrap">
                         <label className="adminField">
                           <span className="muted">с</span>
-                          <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+                          <input
+                            type="date"
+                            value={fromDate}
+                            onChange={(e) => {
+                              setFromDate(e.target.value);
+                              resetPreview();
+                            }}
+                          />
                         </label>
                         <label className="adminField">
                           <span className="muted">по</span>
-                          <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+                          <input
+                            type="date"
+                            value={toDate}
+                            onChange={(e) => {
+                              setToDate(e.target.value);
+                              resetPreview();
+                            }}
+                          />
                         </label>
                       </div>
                     ) : null}
@@ -877,6 +1038,98 @@ export function MailDigestView() {
 
                     {source === "tows" ? (
                       <div className="muted adminHint">Письмо строится из зафиксированного реестра: группы по ангарам и вложение Excel. Поля изменений плана для этого источника не используются.</div>
+                    ) : null}
+                    {source === "plan" ? (
+                    <>
+                    <div>
+                      <strong>Какие правки</strong>
+                      <div className="muted adminHint">
+                        Системные переводы статусов по умолчанию не входят. «Только ручные» убирает импорт, массовое планирование и перенос из песочницы.
+                      </div>
+                    </div>
+                    <div className="mailSeg" role="group" aria-label="Набор правок">
+                      <button
+                        type="button"
+                        className={`mailSegBtn ${sameOrigins(origins, ["manual"]) ? "mailSegBtnOn" : ""}`}
+                        onClick={() => {
+                          setOrigins(["manual"]);
+                          resetPreview();
+                        }}
+                      >
+                        Только ручные
+                      </button>
+                      <button
+                        type="button"
+                        className={`mailSegBtn ${sameOrigins(origins, DEFAULT_DIGEST_ORIGINS) ? "mailSegBtnOn" : ""}`}
+                        onClick={() => {
+                          setOrigins(DEFAULT_DIGEST_ORIGINS);
+                          resetPreview();
+                        }}
+                      >
+                        Без системы
+                      </button>
+                      <button
+                        type="button"
+                        className={`mailSegBtn ${sameOrigins(origins, ALL_DIGEST_ORIGINS) ? "mailSegBtnOn" : ""}`}
+                        onClick={() => {
+                          setOrigins(ALL_DIGEST_ORIGINS);
+                          resetPreview();
+                        }}
+                      >
+                        Все источники
+                      </button>
+                    </div>
+                    <div className="mailPeriodGrid" role="group" aria-label="Источник правки">
+                      {DIGEST_ORIGINS.map((item) => {
+                        const on = origins.includes(item.id);
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            className={`mailChoiceCard ${on ? "mailChoiceCardOn" : ""}`}
+                            aria-pressed={on}
+                            onClick={() => {
+                              const next = on ? origins.filter((id) => id !== item.id) : [...origins, item.id];
+                              setOrigins(next);
+                              resetPreview();
+                            }}
+                          >
+                            <span className="mailChoiceTitle">{item.title}</span>
+                            <span className="muted">{item.hint}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {origins.length === 0 ? (
+                      <div className="muted adminHint">Выберите хотя бы один источник правок.</div>
+                    ) : null}
+                    <div>
+                      <strong>Автор</strong>
+                      <div className="muted adminHint">Можно оставить только события, которые меняли вы.</div>
+                    </div>
+                    <div className="mailSeg" role="group" aria-label="Автор правок">
+                      <button
+                        type="button"
+                        className={`mailSegBtn ${!mineOnly ? "mailSegBtnOn" : ""}`}
+                        onClick={() => {
+                          setMineOnly(false);
+                          resetPreview();
+                        }}
+                      >
+                        Все авторы
+                      </button>
+                      <button
+                        type="button"
+                        className={`mailSegBtn ${mineOnly ? "mailSegBtnOn" : ""}`}
+                        onClick={() => {
+                          setMineOnly(true);
+                          resetPreview();
+                        }}
+                      >
+                        Только мои правки
+                      </button>
+                    </div>
+                    </>
                     ) : null}
                     {source === "plan" ? (
                     <>
@@ -999,7 +1252,11 @@ export function MailDigestView() {
                     ) : null}
 
                     <div className="adminFormRow">
-                      <button className="btn" disabled={previewM.isPending} onClick={() => previewM.mutate()}>
+                      <button
+                        className="btn"
+                        disabled={previewM.isPending || (source === "plan" && origins.length === 0)}
+                        onClick={() => previewM.mutate({})}
+                      >
                         Предпросмотр
                       </button>
                     </div>
@@ -1009,6 +1266,157 @@ export function MailDigestView() {
                       <div className="muted">
                         Аудит: {previewStats.audits}; операторов: {previewStats.operators}; продлений: {previewStats.prolonged};
                         отмен: {previewStats.cancelled}; добавлено: {previewStats.added}; прочих сдвигов: {previewStats.otherChanges}
+                        {source === "plan" && previewRows.length
+                          ? `; в письме ${selectedPreviewCount} из ${previewRows.length}`
+                          : ""}
+                      </div>
+                    ) : null}
+
+                    {source === "plan" && previewReady && previewRows.length ? (
+                      <div className="mailDigestPick">
+                        <div>
+                          <strong>Что войдёт в письмо</strong>
+                          <div className="muted adminHint">
+                            Снимите галочки у событий, которые не нужно рассылать. Письмо ниже пересоберётся по отмеченным строкам.
+                          </div>
+                        </div>
+                        {!mineOnly && previewActors.length > 1 ? (
+                          <div className="mailSeg mailDigestActorSeg" role="group" aria-label="Кто изменил">
+                            <button
+                              type="button"
+                              className={`mailSegBtn ${actorFilter == null ? "mailSegBtnOn" : ""}`}
+                              onClick={() => {
+                                setActorFilter(null);
+                                previewM.mutate({ actors: null, keepActors: true });
+                              }}
+                            >
+                              Все авторы
+                            </button>
+                            {previewActors.map((actor) => {
+                              const on =
+                                actorFilter == null ||
+                                actorFilter.some((item) => item.toLowerCase() === actor.toLowerCase());
+                              return (
+                                <button
+                                  key={actor}
+                                  type="button"
+                                  className={`mailSegBtn ${on ? "mailSegBtnOn" : ""}`}
+                                  onClick={() => {
+                                    const current = actorFilter ?? previewActors;
+                                    const next = current.some((item) => item.toLowerCase() === actor.toLowerCase())
+                                      ? current.filter((item) => item.toLowerCase() !== actor.toLowerCase())
+                                      : [...current, actor];
+                                    const normalized = next.length === previewActors.length ? null : next;
+                                    setActorFilter(normalized);
+                                    previewM.mutate({ actors: normalized, keepActors: true });
+                                  }}
+                                >
+                                  {actor}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                        <div className="mailDigestPickToolbar">
+                          <label className="mailDigestPickAll">
+                            <input
+                              type="checkbox"
+                              checked={allVisibleSelected}
+                              onChange={(e) =>
+                                refreshLetterForSelection(
+                                  setDigestSelectionAll(visiblePreviewRows, e.target.checked, rowSelected)
+                                )
+                              }
+                            />
+                            <span>{pickQuery.trim() ? "Выделить найденные" : "Выделить все"}</span>
+                          </label>
+                          <input
+                            className="evInput mailDigestPickSearch"
+                            value={pickQuery}
+                            onChange={(e) => setPickQuery(e.target.value)}
+                            placeholder="Найти борт, работы или автора"
+                            aria-label="Найти событие в предпросмотре"
+                          />
+                          <div className="mailSeg" role="group" aria-label="Тип изменения">
+                            {KIND_PICK.map((kind) => {
+                              const on = digestKindFullySelected(previewRows, rowSelected, kind.id);
+                              const count = previewRows.filter((row) => row.kind === kind.id).length;
+                              if (!count) return null;
+                              return (
+                                <button
+                                  key={kind.id}
+                                  type="button"
+                                  className={`mailSegBtn ${on ? "mailSegBtnOn" : ""}`}
+                                  onClick={() =>
+                                    refreshLetterForSelection(setDigestSelectionByKind(previewRows, rowSelected, kind.id, !on))
+                                  }
+                                >
+                                  {kind.label} · {count}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <div className="mailDigestPickWrap">
+                          <table className="mailDigestPickTable">
+                            <thead>
+                              <tr>
+                                <th></th>
+                                <th>Тип</th>
+                                <th>Источник</th>
+                                <th>Борт</th>
+                                <th>Работы</th>
+                                <th>Изменение</th>
+                                <th>Когда</th>
+                                <th>Кто</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {visiblePreviewRows.length === 0 ? (
+                                <tr>
+                                  <td colSpan={8} className="muted">
+                                    По этому запросу событий нет.
+                                  </td>
+                                </tr>
+                              ) : null}
+                              {visiblePreviewRows.map((row) => (
+                                <tr key={row.eventId} className={rowSelected[row.eventId] ? "" : "mailDigestPickOff"}>
+                                  <td>
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(rowSelected[row.eventId])}
+                                      aria-label={`Включить ${row.aircraftName} ${row.title}`}
+                                      onChange={(e) =>
+                                        refreshLetterForSelection({ ...rowSelected, [row.eventId]: e.target.checked })
+                                      }
+                                    />
+                                  </td>
+                                  <td>
+                                    <span className={`mailDigestKind mailDigestKind_${row.kind}`}>
+                                      {KIND_PICK.find((k) => k.id === row.kind)?.label ?? row.kind}
+                                    </span>
+                                  </td>
+                                  <td>
+                                    <span className="mailDigestOrigin">
+                                      {DIGEST_ORIGINS.find((item) => item.id === row.origin)?.title ?? "Ручные"}
+                                    </span>
+                                  </td>
+                                  <td>
+                                    <b>{row.aircraftName}</b>
+                                    {row.aircraftTypeName ? <div className="muted">{row.aircraftTypeName}</div> : null}
+                                  </td>
+                                  <td>{row.title || "—"}</td>
+                                  <td>
+                                    {row.detail}
+                                    {row.previous ? <div className="muted">ранее {row.previous}</div> : null}
+                                  </td>
+                                  <td>{row.changedAt ? formatMsk(row.changedAt) : "—"}</td>
+                                  <td className="muted">{row.actors.join(", ") || "—"}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
                     ) : null}
 
@@ -1029,7 +1437,7 @@ export function MailDigestView() {
                       <div className="muted">
                         {source === "tows"
                           ? "Нажмите «Предпросмотр», чтобы проверить, есть ли зафиксированный реестр за период."
-                          : "Нажмите «Предпросмотр», чтобы собрать изменения. Комментарий можно написать и до этого."}
+                          : "Нажмите «Предпросмотр», чтобы собрать изменения за период. Затем отметьте, какие события войдут в письмо."}
                       </div>
                     )}
 

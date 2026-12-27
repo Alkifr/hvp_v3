@@ -9,6 +9,7 @@ import {
 } from "@prisma/client";
 
 import { isCCheckType } from "../../lib/cCheck.js";
+import { applyCCheckImportSlotTimes } from "../../lib/cCheckImportSlot.js";
 import { mskCalendarDate, parseImportDateTime, startOfMskCalendarDay } from "../../lib/localDate.js";
 import { normalizePlacementGaps } from "../../lib/placementGaps.js";
 import {
@@ -50,6 +51,14 @@ import {
   requestedEventChangeNeedsReason,
   resolveStoredChangeReason,
 } from "../../lib/changeReason.js";
+import {
+  changeReasonCorrectionChanges,
+  correctionRootAuditId,
+  effectiveChangeReason,
+  isCorrectableReasonAudit,
+  sameEffectiveChangeReason,
+  storedChangeReason,
+} from "../../lib/changeReasonCorrection.js";
 import { UserMsg } from "../../lib/userErrors.js";
 import { formatMskDateTime, inferTowRoute, type TowPlacementInput } from "../../lib/towReport.js";
 import { towStartsBeforeEvent } from "../../lib/towSchedule.js";
@@ -422,10 +431,17 @@ const eventInclude: Prisma.MaintenanceEventInclude = {
     where: { manHours: { not: null }, block: { in: [...LABOR_EDITABLE_BLOCKS] } },
     select: { block: true, manHours: true },
   },
+  primaryExtension: { select: { normalizedFormDetail: true } },
 };
 
+function normalizeNormalizedFormDetail(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
 function serializeEvent(event: any) {
-  const { reportMetrics, ...rest } = event;
+  const { reportMetrics, primaryExtension, ...rest } = event;
   const reservations = rest.reservations ?? [];
   const placements = rest.placements ?? [];
   return {
@@ -433,6 +449,7 @@ function serializeEvent(event: any) {
     reservation: reservations[0] ?? null,
     placements,
     laborPresence: Array.isArray(reportMetrics) ? laborPresenceFromMetrics(reportMetrics) : null,
+    normalizedFormDetail: primaryExtension?.normalizedFormDetail ?? null,
   };
 }
 
@@ -1728,9 +1745,14 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
     let maxEnd = new Date("1970-01-01T00:00:00.000Z");
     for (const r of rows) {
       try {
-        const sAt = parseDate(r.startAt);
-        const eAt = parseDate(r.endAt);
-        if (!Number.isFinite(sAt.valueOf()) || !Number.isFinite(eAt.valueOf())) continue;
+        const parsedStart = parseDate(r.startAt);
+        const parsedEnd = parseDate(r.endAt);
+        if (!Number.isFinite(parsedStart.valueOf()) || !Number.isFinite(parsedEnd.valueOf())) continue;
+        const { startAt: sAt, endAt: eAt } = applyCCheckImportSlotTimes(
+          eventTypeByKey.get(key(r.Event_name)),
+          parsedStart,
+          parsedEnd,
+        );
         let actualStartAt: Date | null = null;
         let actualEndAt: Date | null = null;
         try {
@@ -2038,11 +2060,16 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
         const hangarStr = norm(r.Hangar);
         const standCode = upper(r.HangarStand);
 
-        const startAt = parseDate(r.startAt);
-        const endAt = parseDate(r.endAt);
-        if (!Number.isFinite(startAt.valueOf()) || !Number.isFinite(endAt.valueOf())) {
+        const parsedStartAt = parseDate(r.startAt);
+        const parsedEndAt = parseDate(r.endAt);
+        if (!Number.isFinite(parsedStartAt.valueOf()) || !Number.isFinite(parsedEndAt.valueOf())) {
           throw new Error(`Некорректные даты startAt/endAt: ${String(r.startAt)} / ${String(r.endAt)}`);
         }
+        const { startAt, endAt } = applyCCheckImportSlotTimes(
+          eventTypeByKey.get(eventKey),
+          parsedStartAt,
+          parsedEndAt,
+        );
         if (endAt <= startAt) throw new Error("Дата окончания должна быть позже даты начала");
         const budgetStartAt = parseOptionalDate(r.budgetStartAt, "budgetStartAt");
         const budgetEndAt = parseOptionalDate(r.budgetEndAt, "budgetEndAt");
@@ -2405,8 +2432,8 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
         const title = norm(r.Event_Title) || norm(r.Event_name) || "Событие";
         const hangarStr = norm(r.Hangar);
         const standCode = upper(r.HangarStand);
-        const startAt = parseDate(r.startAt);
-        const endAt = parseDate(r.endAt);
+        const parsedStartAt = parseDate(r.startAt);
+        const parsedEndAt = parseDate(r.endAt);
         const budgetStartAt = parseOptionalDate(r.budgetStartAt, "budgetStartAt");
         const budgetEndAt = parseOptionalDate(r.budgetEndAt, "budgetEndAt");
         const actualStartAt = parseOptionalDate(r.actualStartAt, "actualStartAt");
@@ -2425,6 +2452,7 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
         const aircraft = virtualAircraft ? null : aircraftByTail.get(aircraftTail);
         if (!virtualAircraft && !aircraft) throw new Error(`Не найден борт: ${aircraftTail || "—"}`);
         const eventType = eventTypeByKey.get(eventKey)!;
+        const { startAt, endAt } = applyCCheckImportSlotTimes(eventType, parsedStartAt, parsedEndAt);
         const hangar = hangarStr ? (hangarByKey.get(key(hangarStr)) ?? null) : null;
 
         const sbId = sandboxIdFor(req);
@@ -2698,6 +2726,7 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
         notes: z.string().trim().min(1).max(5000).nullable().optional(),
         comment: z.string().trim().min(1).max(5000).nullable().optional(),
         towRegistryPosition: z.string().trim().max(5000).nullable().optional(),
+        normalizedFormDetail: z.string().trim().max(300).nullable().optional(),
         allowOverlap: z.boolean().optional().default(false),
         autoFillGapPlacements: z.boolean().optional().default(true),
         changeReason: z.string().trim().min(1).max(1000).optional(),
@@ -2744,6 +2773,7 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
       allowOverlap: requestedOverlap,
       autoFillGapPlacements,
       lineBase,
+      normalizedFormDetail,
       ...data
     } = body;
     if (data.deadlineAt) data.deadlineAt = startOfMskCalendarDay(data.deadlineAt);
@@ -2848,6 +2878,7 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
                 workshopId: (event as any).workshopId ?? null,
                 lineBase: (event as any).lineBase ?? null,
                 deadlineAt: (event as any).deadlineAt?.toISOString?.() ?? null,
+                normalizedFormDetail: normalizeNormalizedFormDetail(normalizedFormDetail),
                 placements: normalizedPlacements.map((p) => ({
                   startAt: p.startAt.toISOString(),
                   endAt: p.endAt.toISOString(),
@@ -2864,6 +2895,13 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
             },
           },
         });
+
+        const createdDetail = normalizeNormalizedFormDetail(normalizedFormDetail);
+        if (createdDetail) {
+          await tx.eventPrimaryExtension.create({
+            data: { eventId: event.id, sandboxId: sbId, normalizedFormDetail: createdDetail },
+          });
+        }
 
         if (!occupancy) await createAutomaticEdgeTows(tx, { eventId: event.id, sandboxId: sbId });
 
@@ -3068,6 +3106,7 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
         notes: z.string().trim().min(1).max(5000).nullable().optional(),
         comment: z.string().trim().min(1).max(5000).nullable().optional(),
         towRegistryPosition: z.string().trim().max(5000).nullable().optional(),
+        normalizedFormDetail: z.string().trim().max(300).nullable().optional(),
         allowOverlap: z.boolean().optional(),
         autoFillGapPlacements: z.boolean().optional().default(true),
         changeReason: z.string().trim().min(1).max(1000).optional(),
@@ -3084,6 +3123,7 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
         reservations: { include: { stand: true }, orderBy: [{ startAt: "asc" }] },
         placements: { include: placementInclude, orderBy: [{ sortOrder: "asc" }, { startAt: "asc" }] },
         layout: true,
+        primaryExtension: { select: { normalizedFormDetail: true } },
       },
     });
     if (!existing) throw app.httpErrors.notFound(UserMsg.EVENT_NOT_FOUND);
@@ -3159,6 +3199,7 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
       baseUpdatedAt,
       aircraftId: requestedAircraftId,
       virtualAircraft: requestedVirtualAircraft,
+      normalizedFormDetail,
       ...patch
     } = body;
     void baseUpdatedAt;
@@ -3475,12 +3516,28 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
           });
         }
 
+        if (normalizedFormDetail !== undefined) {
+          const nextDetail = normalizeNormalizedFormDetail(normalizedFormDetail);
+          await tx.eventPrimaryExtension.upsert({
+            where: { eventId: id },
+            update: { normalizedFormDetail: nextDetail },
+            create: { eventId: id, sandboxId: sandboxIdFor(req), normalizedFormDetail: nextDetail },
+          });
+        }
+
         return event;
       },
       { timeout: 30_000, maxWait: 10_000 },
     );
 
     const changes = diffEvent(existing, updated);
+    if (normalizedFormDetail !== undefined) {
+      const prevDetail = existing.primaryExtension?.normalizedFormDetail ?? null;
+      const nextDetail = normalizeNormalizedFormDetail(normalizedFormDetail);
+      if (prevDetail !== nextDetail) {
+        changes.normalizedFormDetail = { from: prevDetail, to: nextDetail };
+      }
+    }
     if (placementChanged) {
       const placementFrom = (existing.placements ?? []).map((p: any) => ({
         startAt: p.startAt,
@@ -3563,6 +3620,70 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
       where: { eventId: id, ...sandboxFilter(req) },
       orderBy: { createdAt: "desc" },
     });
+  });
+
+  app.post("/:id/history/:auditId/reason", async (req) => {
+    assertCanWriteEvent(req);
+    const id = zUuid.parse((req.params as any).id);
+    const auditId = zUuid.parse((req.params as any).auditId);
+    const body = z
+      .object({
+        changeReason: z.string().trim().max(1000).optional(),
+        changeReasonIds: z.array(z.string().uuid()).max(20).optional(),
+      })
+      .parse(req.body ?? {});
+
+    const event = await app.prisma.maintenanceEvent.findFirst({
+      where: { id, ...sandboxFilter(req) },
+      select: { id: true },
+    });
+    if (!event) throw app.httpErrors.notFound(UserMsg.EVENT_NOT_FOUND);
+
+    const audits = await app.prisma.maintenanceEventAudit.findMany({
+      where: { eventId: id, ...sandboxFilter(req) },
+      orderBy: { createdAt: "desc" },
+    });
+    const target = audits.find((row) => row.id === auditId);
+    if (!target) throw app.httpErrors.notFound("Запись истории не найдена");
+    if (!isCorrectableReasonAudit(target)) {
+      throw app.httpErrors.badRequest("Эту причину нельзя исправить");
+    }
+
+    const rootAuditId = correctionRootAuditId(target.changes) ?? target.id;
+    const root = audits.find((row) => row.id === rootAuditId);
+    if (!root || !isCorrectableReasonAudit(root)) {
+      throw app.httpErrors.badRequest("Эту причину нельзя исправить");
+    }
+
+    const previous = effectiveChangeReason(audits, rootAuditId) ?? storedChangeReason(root);
+    const storedReason = await readEventChangeReason(app.prisma, req, true, body);
+    const next = {
+      reason: storedReason.reason,
+      changeReasonIds: storedReason.changeReasonIds,
+      changeReasonNames: storedReason.changeReasonNames,
+      changeReasonComment: storedReason.changeReasonComment,
+    };
+    if (sameEffectiveChangeReason(previous, next)) {
+      throw app.httpErrors.badRequest("Причина и комментарий не изменились");
+    }
+
+    const created = await app.prisma.maintenanceEventAudit.create({
+      data: {
+        eventId: id,
+        sandboxId: sandboxIdFor(req),
+        action: EventAuditAction.UPDATE,
+        actor: getActor(req),
+        ...changeReasonAuditFields(storedReason),
+        changes: changeReasonCorrectionChanges({
+          rootAuditId,
+          targetAuditId: target.id,
+          previous,
+          next,
+        }),
+      },
+    });
+    noteIds(req, sandboxIdFor(req), ["events"], [id]);
+    return created;
   });
 
   app.delete("/:id", async (req) => {

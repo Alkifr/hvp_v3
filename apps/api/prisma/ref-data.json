@@ -400,6 +400,7 @@
       "name": "Без ангара",
       "station": null,
       "isPhysical": true,
+      "isApron": true,
       "isActive": true,
       "createdAt": "2026-04-29T10:42:54.748Z",
       "updatedAt": "2026-07-14T08:36:15.482Z"
@@ -410,6 +411,7 @@
       "name": "Ангар 1",
       "station": "SVO",
       "isPhysical": true,
+      "isApron": false,
       "isActive": true,
       "createdAt": "2026-02-01T13:53:32.966Z",
       "updatedAt": "2026-07-27T16:55:22.189Z"
@@ -420,6 +422,7 @@
       "name": "China",
       "station": null,
       "isPhysical": false,
+      "isApron": false,
       "isActive": false,
       "createdAt": "2026-06-18T07:15:04.105Z",
       "updatedAt": "2026-07-14T09:17:51.744Z"
@@ -430,6 +433,7 @@
       "name": "ULV",
       "station": null,
       "isPhysical": false,
+      "isApron": false,
       "isActive": false,
       "createdAt": "2026-06-18T07:15:22.538Z",
       "updatedAt": "2026-07-14T09:17:39.459Z"
@@ -440,6 +444,7 @@
       "name": "S7",
       "station": null,
       "isPhysical": false,
+      "isApron": false,
       "isActive": false,
       "createdAt": "2026-06-18T07:15:36.265Z",
       "updatedAt": "2026-07-14T09:17:47.620Z"
@@ -450,6 +455,7 @@
       "name": "Azur",
       "station": null,
       "isPhysical": false,
+      "isApron": false,
       "isActive": false,
       "createdAt": "2026-06-18T07:16:00.611Z",
       "updatedAt": "2026-07-14T09:17:55.709Z"
@@ -460,6 +466,7 @@
       "name": "Ангар 2",
       "station": "SVO",
       "isPhysical": true,
+      "isApron": false,
       "isActive": true,
       "createdAt": "2026-02-01T13:53:32.966Z",
       "updatedAt": "2026-07-27T16:55:22.189Z"
@@ -470,6 +477,7 @@
       "name": "Ангар 3",
       "station": "SVO",
       "isPhysical": true,
+      "isApron": false,
       "isActive": true,
       "createdAt": "2026-02-01T13:53:32.966Z",
       "updatedAt": "2026-07-27T16:55:22.189Z"
@@ -480,6 +488,7 @@
       "name": "Ангар 4",
       "station": "SVO",
       "isPhysical": true,
+      "isApron": false,
       "isActive": true,
       "createdAt": "2026-02-01T13:53:32.966Z",
       "updatedAt": "2026-07-27T16:55:22.189Z"
@@ -490,6 +499,7 @@
       "name": "Ангар 5",
       "station": "SVO",
       "isPhysical": true,
+      "isApron": false,
       "isActive": true,
       "createdAt": "2026-02-01T13:53:32.966Z",
       "updatedAt": "2026-07-27T16:55:22.189Z"
@@ -500,6 +510,7 @@
       "name": "Оренбург",
       "station": "REN",
       "isPhysical": true,
+      "isApron": false,
       "isActive": true,
       "createdAt": "2026-05-19T12:15:05.405Z",
       "updatedAt": "2026-07-27T16:55:22.229Z"
@@ -510,6 +521,7 @@
       "name": "UTG",
       "station": null,
       "isPhysical": false,
+      "isApron": false,
       "isActive": false,
       "createdAt": "2026-06-18T07:09:53.646Z",
       "updatedAt": "2026-07-14T09:17:34.319Z"
@@ -520,6 +532,7 @@
       "name": "407",
       "station": null,
       "isPhysical": false,
+      "isApron": false,
       "isActive": false,
       "createdAt": "2026-06-18T07:10:11.904Z",
       "updatedAt": "2026-07-14T09:18:01.918Z"
@@ -530,6 +543,7 @@
       "name": "TBD",
       "station": null,
       "isPhysical": false,
+      "isApron": false,
       "isActive": false,
       "createdAt": "2026-06-18T07:14:02.939Z",
       "updatedAt": "2026-07-14T09:17:43.582Z"

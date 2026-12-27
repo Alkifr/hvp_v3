@@ -26,6 +26,14 @@ import {
   isChangeReasonError,
   moveNeedsChangeReason
 } from "../../lib/eventChangeReason";
+import {
+  effectiveChangeReason,
+  formatEffectiveChangeReason,
+  historyCorrectionRootId,
+  isChangeReasonCorrection,
+  isCorrectableReasonAudit,
+  storedChangeReason
+} from "../../lib/changeReasonCorrection";
 import { clippedBarTime, towOverlayRect } from "../../lib/towOverlay";
 import {
   newTowDraftKey,
@@ -76,7 +84,7 @@ import {
   eventBarOutsideHangar,
   ganttAircraftBarColor,
   OUTSIDE_HANGAR_BAR_COLOR,
-  placementOutsideHangar
+  withApronHangarFlag
 } from "../../lib/ganttOutsideHangar";
 import { hasPermission } from "../../lib/permissionCatalog";
 import {
@@ -255,7 +263,8 @@ type EventRow = {
   } | null;
   virtualAircraft?: { operatorId?: string; aircraftTypeId?: string; label?: string } | null;
   eventType: { id?: string; code?: string | null; name: string; color?: string | null; kind?: "EVENT" | "OCCUPANCY" | null };
-  hangar?: { id?: string; name: string } | null;
+  normalizedFormDetail?: string | null;
+  hangar?: { id?: string; name: string; isApron?: boolean } | null;
   workshop?: { id?: string; code?: string | null; name: string } | null;
   layout?: { id?: string; name: string; hangarId?: string } | null;
   reservation?: { stand?: { id?: string; code: string } | null } | null;
@@ -289,8 +298,8 @@ type EventPlacementRow = {
   layoutId?: string | null;
   standId?: string | null;
   sortOrder?: number;
-  hangar?: { id?: string; name: string } | null;
-  layout?: { id?: string; name: string; hangarId?: string } | null;
+  hangar?: { id?: string; name: string; isApron?: boolean } | null;
+  layout?: { id?: string; name: string; hangarId?: string; hangar?: { id?: string; name?: string; isApron?: boolean } | null } | null;
   stand?: { id?: string; code: string; name?: string } | null;
 };
 
@@ -641,7 +650,7 @@ type Aircraft = {
 type AircraftTypeRef = { id: string; icaoType?: string | null; name: string };
 type EventType = { id: string; code: string; name: string; color?: string | null; kind?: "EVENT" | "OCCUPANCY" | null };
 type OperatorRef = { id: string; code?: string | null; name: string; isActive?: boolean };
-type Hangar = { id: string; name: string; code?: string; station?: string | null; isPhysical?: boolean };
+type Hangar = { id: string; name: string; code?: string; station?: string | null; isPhysical?: boolean; isApron?: boolean };
 type Layout = { id: string; name: string; hangarId: string; code?: string; capacitySummary?: string; standsSummary?: string; isCompatible?: boolean };
 type Stand = { id: string; layoutId: string; code: string; name: string; isActive?: boolean; isCompatible?: boolean };
 type AircraftTypePaletteRow = { id: string; operatorId: string; aircraftTypeId: string; color: string; isActive: boolean };
@@ -926,6 +935,7 @@ type EditorDraft = {
   virtualOperatorId: string;
   virtualTypeId: string;
   eventTypeId: string;
+  normalizedFormDetail: string;
   startAtLocal: string; // YYYY-MM-DDTHH:mm
   endAtLocal: string; // YYYY-MM-DDTHH:mm
   budgetStartAtLocal: string;
@@ -968,6 +978,7 @@ type EventAudit = {
   action: "CREATE" | "UPDATE" | "RESERVE" | "UNRESERVE";
   actor: string;
   reason?: string | null;
+  changeReasonIds?: string[] | null;
   changeReasonNames?: string[] | null;
   changeReasonComment?: string | null;
   changes?: any;
@@ -1388,8 +1399,12 @@ function placementLabel(ev: EventRow) {
   return [ev.hangar?.name, ev.reservation?.stand?.code ?? ev.layout?.name].filter(Boolean).join(" / ") || "Без места";
 }
 
+function hangarAssignedOnBar(ev: EventRow) {
+  return Boolean(String(ev.hangar?.id ?? ev.layout?.hangarId ?? "").trim() || String(ev.hangar?.name ?? "").trim());
+}
+
 function stageLabel(ev: EventRow) {
-  if (eventBarOutsideHangar(ev)) return "без ангара";
+  if (ev.placementOrigin === "AUTO_GAP" || !hangarAssignedOnBar(ev)) return "без ангара";
   if (ev.segmentKey) return placementLabel(ev);
   const stages = (ev.placements ?? []).filter((p) => (p.origin ?? "MANUAL") !== "AUTO_GAP");
   if (stages.length > 1) {
@@ -1505,14 +1520,15 @@ function hangarSummaryLabel(
   };
   const names = placements.length
     ? placements.map((p) =>
-        placementOutsideHangar(p)
+        (p.origin ?? "MANUAL") === "AUTO_GAP" ||
+        !(p.hangarId || p.hangar?.id || p.hangar?.name || p.layout?.hangarId)
           ? "Без ангара"
           : resolve(
               p.hangarId ?? p.hangar?.id ?? (p.layout as any)?.hangar?.id,
               p.hangar?.name ?? (p.layout as any)?.hangar?.name ?? ""
             )
       )
-    : [eventBarOutsideHangar(ev) ? "Без ангара" : resolve(ev.hangar?.id, ev.hangar?.name ?? null)];
+    : [hangarAssignedOnBar(ev) ? resolve(ev.hangar?.id, ev.hangar?.name ?? null) : "Без ангара"];
   return Array.from(new Set(names.filter(Boolean))).join(" → ");
 }
 
@@ -3531,6 +3547,11 @@ export function GanttView() {
     for (const h of hangarsQ.data ?? []) m.set(h.id, { name: h.name, code: h.code ?? "", station: h.station ?? "" });
     return m;
   }, [hangarsQ.data]);
+  const apronHangarIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const h of hangarsQ.data ?? []) if (h.isApron) ids.add(h.id);
+    return ids;
+  }, [hangarsQ.data]);
   const majorSegments = useMemo(() => {
     const out: Array<{ key: string; label: string; left: number; width: number; alt: boolean }> = [];
     for (let i = 0; i < ticks.length; i++) {
@@ -4154,6 +4175,9 @@ export function GanttView() {
   const [pendingSave, setPendingSave] = useState<"event" | "dndMove" | "bulkStatus" | null>(null);
   const [changeReason, setChangeReason] = useState("");
   const [changeReasonIds, setChangeReasonIds] = useState<string[]>([]);
+  const [reasonFixAuditId, setReasonFixAuditId] = useState<string | null>(null);
+  const [reasonFixIds, setReasonFixIds] = useState<string[]>([]);
+  const [reasonFixComment, setReasonFixComment] = useState("");
   const changeReasonRef = useRef(changeReason);
   changeReasonRef.current = changeReason;
   const changeReasonsQ = useChangeReasons();
@@ -4242,6 +4266,7 @@ export function GanttView() {
       virtualOperatorId: "",
       virtualTypeId: "",
       eventTypeId: defaultEventType,
+      normalizedFormDetail: "",
       startAtLocal: defaultStart,
       endAtLocal: defaultEnd,
       budgetStartAtLocal: defaultStart,
@@ -4302,6 +4327,7 @@ export function GanttView() {
       planningKind: eventPlanningKind(ev),
       ...aircraftDraftFromEvent(ev),
       eventTypeId: (ev.eventType as any)?.id ?? (ev as any)?.eventTypeId ?? "",
+      normalizedFormDetail: ev.normalizedFormDetail ?? "",
       startAtLocal,
       endAtLocal,
       budgetStartAtLocal: toInputLocal(ev.budgetStartAt),
@@ -4360,6 +4386,7 @@ export function GanttView() {
       planningKind: eventPlanningKind(ev),
       ...aircraftDraftFromEvent(ev),
       eventTypeId: (ev.eventType as any)?.id ?? (ev as any)?.eventTypeId ?? "",
+      normalizedFormDetail: ev.normalizedFormDetail ?? "",
       startAtLocal,
       endAtLocal,
       budgetStartAtLocal: toInputLocal(ev.budgetStartAt),
@@ -4618,6 +4645,34 @@ export function GanttView() {
     return groups;
   }, [historyQ.data]);
 
+  const reasonFixOptional = Boolean(activeSandbox);
+  const openReasonFix = (audit: EventAudit) => {
+    const rootId = historyCorrectionRootId(audit);
+    const current = effectiveChangeReason(historyQ.data ?? [], rootId);
+    const activeIds = new Set((changeReasonsQ.data ?? []).filter((row) => row.isActive).map((row) => row.id));
+    setReasonFixAuditId(audit.id);
+    setReasonFixIds((current?.changeReasonIds ?? []).filter((id) => activeIds.has(id)));
+    setReasonFixComment(current?.changeReasonComment ?? "");
+  };
+  const closeReasonFix = () => {
+    setReasonFixAuditId(null);
+    setReasonFixIds([]);
+    setReasonFixComment("");
+  };
+  const reasonFixM = useMutation({
+    mutationFn: async () => {
+      if (!draft?.id || !reasonFixAuditId) throw new Error("Нет записи истории");
+      return await apiPost(`/api/events/${draft.id}/history/${reasonFixAuditId}/reason`, {
+        ...changeReasonRequest(reasonFixIds, reasonFixComment)
+      });
+    },
+    onSuccess: () => {
+      closeReasonFix();
+      if (draft?.id) void qc.invalidateQueries({ queryKey: ["event-history", draft.id] });
+      void qc.invalidateQueries({ queryKey: ["analytics", "tat-variance"] });
+    }
+  });
+
   const cardWarnings = useMemo(() => {
     if (!draft) return [] as EventWarning[];
     const liveTows = towRows.filter((row) => !row.deleted);
@@ -4687,6 +4742,7 @@ export function GanttView() {
       "virtualOperatorId",
       "virtualTypeId",
       "eventTypeId",
+      "normalizedFormDetail",
       "startAtLocal",
       "endAtLocal",
       "budgetStartAtLocal",
@@ -5114,6 +5170,7 @@ export function GanttView() {
             ? { aircraftId: draft.aircraftId }
             : {}),
         eventTypeId: draft.eventTypeId,
+        normalizedFormDetail: draft.normalizedFormDetail.trim() ? draft.normalizedFormDetail.trim() : null,
         startAt,
         endAt,
         budgetStartAt: normalizedBudgetStartAt,
@@ -7030,7 +7087,7 @@ export function GanttView() {
             const x = clamp(xFor(displayPeriod.startAt), labelW, labelW + chartW);
             const right = clamp(xFor(displayPeriod.endAt), labelW, labelW + chartW);
             const w = Math.max(2, right - x);
-            const outsideHangar = groupMode === "AIRCRAFT" && eventBarOutsideHangar(ev);
+            const outsideHangar = groupMode === "AIRCRAFT" && eventBarOutsideHangar(withApronHangarFlag(ev, apronHangarIds));
             const fill =
               ev.status === "CANCELLED"
                 ? "#94a3b8"
@@ -8780,7 +8837,7 @@ export function GanttView() {
                               : null;
                           if (!barInPane(g.x, g.w) && !(actualSeg && barInPane(actualSeg.x, actualSeg.w))) return null;
                           const { x, w } = g;
-                          const outsideHangar = eventBarOutsideHangar(ev);
+                          const outsideHangar = eventBarOutsideHangar(withApronHangarFlag(ev, apronHangarIds));
                           const color = ganttAircraftBarColor(ev.status, outsideHangar, aircraftTypeMarkColor(ev, aircraftPaletteMap));
                           const visual = barVisualStyle(ev.status, color);
                           const actualTone = factTone(ev);
@@ -9295,7 +9352,7 @@ export function GanttView() {
             : "Новое событие"
         }
         summary={editorSummary || "Карточка события"}
-        beneathModal={confirmOpen || legendOpen}
+        beneathModal={confirmOpen || legendOpen || Boolean(reasonFixAuditId)}
         onClose={() => {
           bumpEditorFeedbackReset();
           setEditorOpen(false);
@@ -9524,6 +9581,16 @@ export function GanttView() {
                         maxHeight={280}
                       />
                     </div>
+                    <label className="evField">
+                      <span className="evFieldLabel">Нормализованная форма (подробно)</span>
+                      <input
+                        className="evInput"
+                        value={draft.normalizedFormDetail}
+                        maxLength={300}
+                        onChange={(e) => setDraft({ ...draft, normalizedFormDetail: e.target.value })}
+                        placeholder="Уточнение формы ТО"
+                      />
+                    </label>
                   </div>
 
                   {occupancyDraft ? (
@@ -10271,6 +10338,7 @@ export function GanttView() {
                       <ul>
                         <li>Записи сгруппированы по дням. В таблице: реквизит, предыдущая версия и текущая. У первичной записи предыдущая версия пустая, комментарий к правке — отдельная строка.</li>
                         <li>В рабочем контуре причина указывается при смене дат слота, борта или переводе в «Отменено». DeadLine, ангар и этапы внутри слота сохраняются без причины.</li>
+                        <li>Сохранённую причину можно исправить кнопкой «Исправить причину». Слот при этом не меняется, исходная запись остаётся, исправление пишется отдельной строкой.</li>
                         <li>Остальные правки, включая место, статус кроме отмены, примечание, комментарий и трудоёмкость, сохраняются сразу.</li>
                         <li>В песочнице причина не обязательна.</li>
                       </ul>
@@ -10302,16 +10370,36 @@ export function GanttView() {
                         </summary>
                         <div className="evHistoryDayItems">
                           {group.items.map((h) => {
+                            const correction = isChangeReasonCorrection(h.changes);
                             const rows = [
                               ...extractDiffEntries(h.changes).flatMap((entry) => historyTableRows(entry, historyRefMaps)),
-                              ...historyReasonRows(h)
+                              ...(correction ? [] : historyReasonRows(h))
                             ];
+                            const rootId = historyCorrectionRootId(h);
+                            const currentReason = correction
+                              ? null
+                              : effectiveChangeReason(historyQ.data ?? [], rootId);
+                            const originalReason = correction ? null : formatEffectiveChangeReason(storedChangeReason(h));
+                            const correctedReason = formatEffectiveChangeReason(currentReason);
+                            const reasonWasCorrected = Boolean(
+                              !correction && correctedReason && originalReason && correctedReason !== originalReason
+                            );
+                            const canFixReason = canEditEventsEffective && isCorrectableReasonAudit(h);
                             return (
                               <div key={h.id} className="evHistoryItem">
                                 <div className="evHistoryHead">
                                   <strong>{formatActionLabel(h.action, h.changes)}</strong>
                                   <span className="muted">{dayjs(h.createdAt).format("HH:mm")}</span>
                                   <span className="muted">• {formatHistoryActor(h.actor)}</span>
+                                  {canFixReason ? (
+                                    <button
+                                      className="btn btnSmall evHistoryFixBtn"
+                                      type="button"
+                                      onClick={() => openReasonFix(h)}
+                                    >
+                                      Исправить причину
+                                    </button>
+                                  ) : null}
                                 </div>
                                 {rows.length > 0 ? (
                                   <table className="evHistoryTable">
@@ -10337,6 +10425,9 @@ export function GanttView() {
                                       ))}
                                     </tbody>
                                   </table>
+                                ) : null}
+                                {reasonWasCorrected ? (
+                                  <div className="evHistoryCorrected muted">Актуальная причина: {correctedReason}</div>
                                 ) : null}
                               </div>
                             );
@@ -10446,7 +10537,7 @@ export function GanttView() {
             </div>
             <div className="legendHint muted">
               Цветная полоска внизу бара — статус из справочника «Статусы». Пунктирная рамка — слот ещё можно менять, в том числе в статусе «В работе». У «Завершено» рамки нет: слот зафиксирован.
-              Заливка — «оператор × тип ВС». В группировке «Борт / событие» жёлтым закрашен участок вне ангара: всё событие без ангара или этап разрыва. Стоянка без места остаётся цветом типа ВС.
+              Заливка — «оператор × тип ВС». В группировке «Борт / событие» жёлтым закрашен участок вне ангара: всё событие без ангара, перрон или этап разрыва. Стоянка без места остаётся цветом типа ВС.
             </div>
           </div>
 
@@ -10695,6 +10786,57 @@ export function GanttView() {
                 type="button"
               >
                 {dndDisplaceConfirm ? "Да, сместить" : "Подтвердить и сохранить"}
+              </button>
+            </div>
+          </footer>
+        </div>
+      </Drawer>
+
+      <Drawer
+        open={Boolean(reasonFixAuditId)}
+        title="Исправить причину"
+        subtitle="Слот остаётся как есть. Исправление запишется отдельной строкой истории."
+        onClose={closeReasonFix}
+      >
+        <div className="evConfirm">
+          <ChangeReasonFields
+            ids={reasonFixIds}
+            comment={reasonFixComment}
+            onIdsChange={setReasonFixIds}
+            onCommentChange={setReasonFixComment}
+          />
+          <footer className="evFooter">
+            <div className="evFooterInfo">
+              {reasonFixM.error ? (
+                <span className="error">{String((reasonFixM.error as { message?: string }).message ?? reasonFixM.error)}</span>
+              ) : reasonFixM.isPending ? (
+                <span className="muted">Сохраняем…</span>
+              ) : reasonFixOptional ? (
+                <span className="muted">В песочнице причина не обязательна.</span>
+              ) : !changeReasonsQ.isPending && activeChangeReasonCount === 0 ? (
+                <span className="muted">Справочник причин пуст, сохранение доступно без выбора.</span>
+              ) : (
+                <span className="muted">Выберите хотя бы одну причину.</span>
+              )}
+            </div>
+            <div className="evFooterActions">
+              <button className="btn" onClick={closeReasonFix} type="button">
+                Отмена
+              </button>
+              <button
+                className="btn btnPrimary"
+                disabled={
+                  changeReasonBlocksSave({
+                    optional: reasonFixOptional,
+                    loading: changeReasonsQ.isPending && !changeReasonsQ.data,
+                    activeCount: activeChangeReasonCount,
+                    selectedCount: reasonFixIds.length
+                  }) || reasonFixM.isPending
+                }
+                onClick={() => reasonFixM.mutate()}
+                type="button"
+              >
+                Сохранить причину
               </button>
             </div>
           </footer>

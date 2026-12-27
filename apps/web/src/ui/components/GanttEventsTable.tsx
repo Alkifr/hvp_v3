@@ -208,6 +208,7 @@ export type GanttTableEvent = {
   } | null;
   virtualAircraft?: { operatorId?: string; aircraftTypeId?: string; label?: string } | null;
   eventType: { id?: string; name: string; color?: string | null };
+  normalizedFormDetail?: string | null;
   hangar?: { id?: string; name: string } | null;
   workshop?: { id?: string; code?: string | null; name: string } | null;
   layout?: { id?: string; name: string; hangarId?: string } | null;
@@ -226,6 +227,7 @@ type RowDraft = {
   planningKind: "PLANNED" | "UNPLANNED";
   aircraftId: string;
   eventTypeId: string;
+  normalizedFormDetail: string;
   startAtLocal: string;
   endAtLocal: string;
   budgetStartAtLocal: string;
@@ -344,6 +346,7 @@ function draftFromEvent(
     planningKind: eventPlanningKind(ev),
     aircraftId: ev.aircraft?.id ?? "",
     eventTypeId: ev.eventType?.id ?? "",
+    normalizedFormDetail: ev.normalizedFormDetail ?? "",
     startAtLocal: toInputLocal(ev.startAt),
     endAtLocal: toInputLocal(ev.endAt),
     budgetStartAtLocal: toInputLocal(ev.budgetStartAt),
@@ -372,6 +375,7 @@ function computeDiff(a: RowDraft, b: RowDraft) {
     "planningKind",
     "aircraftId",
     "eventTypeId",
+    "normalizedFormDetail",
     "workshopId",
     "startAtLocal",
     "endAtLocal",
@@ -1453,6 +1457,7 @@ export function GanttEventsTable(props: {
         planningKind: draft.planningKind,
         title: draft.title,
         eventTypeId: draft.eventTypeId,
+        normalizedFormDetail: draft.normalizedFormDetail.trim() ? draft.normalizedFormDetail.trim() : null,
         startAt,
         endAt,
         budgetStartAt: normalizedBudgetStartAt,
@@ -1672,6 +1677,14 @@ export function GanttEventsTable(props: {
             {ev.eventType?.name ?? "—"}
           </span>
         );
+      case "normalizedFormDetail": {
+        const text = ev.normalizedFormDetail?.trim() || "—";
+        return (
+          <span className="ganttTableCellText" title={text === "—" ? undefined : text}>
+            {text}
+          </span>
+        );
+      }
       case "workshopId":
         return (
           <span
@@ -1876,6 +1889,15 @@ export function GanttEventsTable(props: {
           <span className="ganttTableReadonly ganttTableCellText" title={meta.aircraftType}>
             {meta.aircraftType}
           </span>
+        );
+      case "normalizedFormDetail":
+        return (
+          <input
+            className="evInput ganttTableInput"
+            value={d.normalizedFormDetail}
+            maxLength={300}
+            onChange={(e) => patchDraft({ normalizedFormDetail: e.target.value })}
+          />
         );
       case "eventTypeId":
         return (

@@ -855,6 +855,7 @@ export type HangarRow = {
   name?: string | null;
   station?: string | null;
   isPhysical?: boolean;
+  isApron?: boolean;
   isActive?: boolean;
 };
 
@@ -893,6 +894,11 @@ export function HangarsTable(props: { rows: HangarRow[]; editingId: string; onOp
                     виртуальная площадка
                   </span>
                 ) : null}
+                {row.isApron === true ? (
+                  <span className="gpChip gpChipInfo" style={{ marginLeft: 6 }}>
+                    перрон
+                  </span>
+                ) : null}
               </td>
             </ClickRow>
           ))
@@ -908,6 +914,7 @@ export function HangarCardModal(props: {
   name: string;
   station: string;
   isPhysical: boolean;
+  isApron: boolean;
   isActive: boolean;
   takenCodes?: string[];
   canEdit: boolean;
@@ -916,7 +923,14 @@ export function HangarCardModal(props: {
   error: string | null;
   record?: { id?: string } | null;
   showTech?: boolean;
-  onChange: (patch: { code?: string; name?: string; station?: string; isPhysical?: boolean; isActive?: boolean }) => void;
+  onChange: (patch: {
+    code?: string;
+    name?: string;
+    station?: string;
+    isPhysical?: boolean;
+    isApron?: boolean;
+    isActive?: boolean;
+  }) => void;
   onClose: () => void;
   onSave: () => void;
   onDelete?: () => void;
@@ -926,6 +940,7 @@ export function HangarCardModal(props: {
     name: props.name,
     station: props.station,
     isPhysical: props.isPhysical,
+    isApron: props.isApron,
     isActive: props.isActive
   });
   const [attempted, setAttempted] = useState(false);
@@ -948,6 +963,7 @@ export function HangarCardModal(props: {
     props.name !== initial.current.name ||
     props.station !== initial.current.station ||
     props.isPhysical !== initial.current.isPhysical ||
+    props.isApron !== initial.current.isApron ||
     props.isActive !== initial.current.isActive;
 
   const submit = () => {
@@ -1029,6 +1045,13 @@ export function HangarCardModal(props: {
         disabled={!props.canEdit}
         label="Физический ангар площадки"
         hint="Выключите для виртуальной площадки. Такие площадки не участвуют в расстановке."
+      />
+      <SwitchToggle
+        checked={props.isApron}
+        onChange={(next) => props.onChange({ isApron: next })}
+        disabled={!props.canEdit}
+        label="Перрон"
+        hint="Стоянка вне ангара. В группировке «Борт / событие» участок полосы красится жёлтым, как без ангара."
       />
       <SwitchToggle
         checked={props.isActive}

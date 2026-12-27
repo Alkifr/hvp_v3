@@ -1,6 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 
-import { buildChangeDigest, type ChangeDigestStats } from "./changeDigest.js";
+import { buildChangeDigest, type ChangeDigestStats, type DigestOrigin } from "./changeDigest.js";
 import { isScheduledDigestDue, parseDigestPeriodMode, resolveDigestPeriod } from "./mailDigestPeriod.js";
 import { isSmtpReady, parseRecipients, sendMail, smtpConfigFromSettings } from "./mailer.js";
 import { claimScheduledDigestSlot } from "./digestClaim.js";
@@ -82,6 +82,9 @@ export async function dispatchChangeDigest(
     /** Текст передан отправителем: не подменять пустые поля автосборкой. */
     explicitBody?: boolean;
     columns?: unknown;
+    eventIds?: string[];
+    actors?: string[];
+    origins?: DigestOrigin[];
     target: DigestSendTarget;
     actorEmail?: string | null;
   }
@@ -127,7 +130,10 @@ export async function dispatchChangeDigest(
     const digest = await buildChangeDigest(prisma, {
       from: params.from,
       to: params.to,
-      columns: params.columns ?? params.variant?.columns
+      columns: params.columns ?? params.variant?.columns,
+      eventIds: params.eventIds,
+      actors: params.actors,
+      origins: params.origins
     });
     stats = digest.stats;
     if (!text) text = digest.text.trim();

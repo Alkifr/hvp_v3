@@ -143,7 +143,7 @@ function formatMinutesOfDay(v: unknown): string {
 type Operator = { id: string; code: string; name: string; isActive: boolean };
 type AircraftType = { id: string; icaoType?: string | null; name: string; manufacturer?: string | null; isActive: boolean };
 type EventType = { id: string; code: string; name: string; isActive: boolean };
-type Hangar = { id: string; code: string; name: string; station?: string | null; isActive: boolean; isPhysical?: boolean };
+type Hangar = { id: string; code: string; name: string; station?: string | null; isActive: boolean; isPhysical?: boolean; isApron?: boolean };
 type Layout = {
   id: string;
   hangarId: string;
@@ -365,7 +365,7 @@ function downloadPaletteXlsx(
 }
 
 function downloadHangarsXlsx(
-  rows: Array<{ code?: string | null; name?: string | null; station?: string | null; isPhysical?: boolean; isActive?: boolean }>
+  rows: Array<{ code?: string | null; name?: string | null; station?: string | null; isPhysical?: boolean; isApron?: boolean; isActive?: boolean }>
 ) {
   const sorted = [...rows].sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? ""), "ru"));
   const sheet = XLSX.utils.json_to_sheet(
@@ -374,10 +374,11 @@ function downloadHangarsXlsx(
       Название: row.name ?? "",
       Станция: row.station ?? "",
       Тип: row.isPhysical === false ? "Виртуальная площадка" : "Физический",
+      Перрон: row.isApron === true ? "Да" : "Нет",
       Статус: row.isActive === false ? "Неактивен" : "Активен"
     }))
   );
-  sheet["!cols"] = [{ wch: 10 }, { wch: 28 }, { wch: 12 }, { wch: 16 }, { wch: 14 }];
+  sheet["!cols"] = [{ wch: 10 }, { wch: 28 }, { wch: 12 }, { wch: 16 }, { wch: 10 }, { wch: 14 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, sheet, "Ангары");
   XLSX.writeFile(wb, "hangars.xlsx");
@@ -662,6 +663,7 @@ export function ReferenceView() {
   const [fStation, setFStation] = useState("");
   const [fIsActive, setFIsActive] = useState(true);
   const [fIsPhysical, setFIsPhysical] = useState(true);
+  const [fIsApron, setFIsApron] = useState(false);
   const [fDefaultLineBase, setFDefaultLineBase] = useState<"" | "LINE" | "BASE">("");
   const [fWithoutAircraftType, setFWithoutAircraftType] = useState(false);
   const [fCountsInPlannedResource, setFCountsInPlannedResource] = useState(true);
@@ -807,6 +809,7 @@ export function ReferenceView() {
       setFName("");
       setFStation("");
       setFIsPhysical(true);
+      setFIsApron(false);
     } else if (k === "layouts") {
       setFHangarId("");
       setFCode("");
@@ -907,6 +910,7 @@ export function ReferenceView() {
     setEditId(row.id);
     setFIsActive(Boolean(row.isActive ?? true));
     setFIsPhysical(row.isPhysical !== false);
+    setFIsApron(row.isApron === true);
     setFDefaultLineBase(row.defaultLineBase === "LINE" || row.defaultLineBase === "BASE" ? row.defaultLineBase : "");
     setFWithoutAircraftType(Boolean(row.withoutAircraftType));
     setFCountsInPlannedResource(row.countsInPlannedResource !== false);
@@ -1070,6 +1074,7 @@ export function ReferenceView() {
         name: fName.trim(),
         station: fStation.trim() ? fStation.trim().toUpperCase() : null,
         isPhysical: fIsPhysical,
+        isApron: fIsApron,
         isActive: fIsActive
       };
     }
@@ -2015,6 +2020,12 @@ export function ReferenceView() {
                   label="Физический ангар площадки"
                   hint="Выключите для виртуальной площадки. Такие площадки видны для потребности и не участвуют в расстановке."
                 />
+                <SwitchToggle
+                  checked={fIsApron}
+                  onChange={setFIsApron}
+                  label="Перрон"
+                  hint="Стоянка вне ангара. В группировке «Борт / событие» участок полосы красится жёлтым, как без ангара."
+                />
               </>
             ) : null}
 
@@ -2493,6 +2504,7 @@ export function ReferenceView() {
           name={fName}
           station={fStation}
           isPhysical={fIsPhysical}
+          isApron={fIsApron}
           isActive={fIsActive}
           takenCodes={(listQ.data ?? [])
             .filter((row: { id?: string }) => row.id !== editId)
@@ -2508,6 +2520,7 @@ export function ReferenceView() {
             if (patch.name != null) setFName(patch.name);
             if (patch.station != null) setFStation(patch.station);
             if (patch.isPhysical != null) setFIsPhysical(patch.isPhysical);
+            if (patch.isApron != null) setFIsApron(patch.isApron);
             if (patch.isActive != null) setFIsActive(patch.isActive);
           }}
           onClose={() => setMode(null)}

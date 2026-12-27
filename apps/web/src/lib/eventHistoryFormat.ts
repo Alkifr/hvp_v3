@@ -36,6 +36,7 @@ export const FIELD_LABEL: Record<string, string> = {
   operatorId: "Оператор",
   label: "Обозначение борта",
   eventTypeId: "Тип события",
+  normalizedFormDetail: "Нормализованная форма (подробно)",
   startAt: "Начало",
   endAt: "Окончание",
   startAtLocal: "Начало",
@@ -88,6 +89,8 @@ export const FIELD_LABEL: Record<string, string> = {
   Status: "Статус",
   Reason: "Причина",
   Comment: "Комментарий",
+  changeReasonNames: "Причина",
+  changeReasonComment: "Комментарий",
   LineBase: "L/B",
   Workshop: "Цех",
   towStartAt: "Начало буксировки",
@@ -378,7 +381,7 @@ export function extractDiffEntries(changes: unknown): DiffEntry[] {
   }
 
   for (const [k, v] of Object.entries(ch)) {
-    if (k === "from" || k === "to" || k === "kind") continue;
+    if (k === "from" || k === "to" || k === "kind" || k === "rootAuditId" || k === "targetAuditId") continue;
     if (isPlainObject(v) && "from" in v && "to" in v) {
       const vv = v as { from?: unknown; to?: unknown };
       if (historyValuesEqual(vv.from, vv.to)) continue;
@@ -550,6 +553,10 @@ export function resolveHistoryValue(rawKey: string | undefined, v: unknown, maps
   if (rawKey === "placements") return formatPlacements(v, maps);
   if (rawKey === "reservation") return formatReservation(v, maps);
   if (rawKey === "laborMetrics" || isLaborMetricList(v)) return formatLaborMetrics(v);
+  if (rawKey === "changeReasonNames" && Array.isArray(v)) {
+    const names = v.map((item) => String(item ?? "").trim()).filter(Boolean);
+    return names.length ? names.join(", ") : "—";
+  }
   if (Array.isArray(v)) {
     if (v.length === 0) return "—";
     return v.map((item) => (isPlainObject(item) ? formatReservation(item, maps) : formatHistoryValue(item))).join("; ");
@@ -663,6 +670,7 @@ export function formatActionLabel(action: string, changes?: unknown): string {
     if (isPlainObject(changes.massPlan)) return "Событие создано массовым планированием";
   }
   if (action === "UPDATE" && isPlainObject(changes)) {
+    if (changes.kind === "changeReasonCorrection") return "Исправлена причина изменения";
     if (changes.kind === "personnelAvailability") return "Изменён доступный ресурс";
     if (isPlainObject(changes.tow)) {
       if ((changes.tow as { add?: unknown }).add) return "Добавлена буксировка";

@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
 import {
+  BarController,
   BarElement,
   CategoryScale,
   Chart as ChartJS,
   Filler,
   Legend,
   LinearScale,
+  LineController,
   LineElement,
   PointElement,
   Tooltip,
@@ -23,7 +25,7 @@ import {
   type TowTimelinePoint
 } from "../../lib/towAnalytics";
 
-ChartJS.register(CategoryScale, LinearScale, BarElement, LineElement, PointElement, Tooltip, Legend, Filler);
+ChartJS.register(CategoryScale, LinearScale, BarController, BarElement, LineController, LineElement, PointElement, Tooltip, Legend, Filler);
 
 export type TowsAnalyticsResponse = {
   ok: true;

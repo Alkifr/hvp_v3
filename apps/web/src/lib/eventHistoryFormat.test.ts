@@ -144,6 +144,25 @@ test("change comment is a table row", () => {
   assert.equal(row.current, "Импорт из Excel");
 });
 
+test("reason correction is labeled and keeps previous and current values", () => {
+  const changes = {
+    kind: "changeReasonCorrection",
+    rootAuditId: "audit-1",
+    targetAuditId: "audit-1",
+    changeReasonNames: { from: "Дефект, AOG", to: "Нет слота" },
+    changeReasonComment: { from: "", to: "борт задерживается" }
+  };
+  assert.equal(formatActionLabel("UPDATE", changes), "Исправлена причина изменения");
+  const rows = extractDiffEntries(changes).flatMap((entry) => historyTableRows(entry));
+  assert.deepEqual(
+    rows.map((row) => [row.field, row.previous, row.current]),
+    [
+      ["Причина", "Дефект, AOG", "Нет слота"],
+      ["Комментарий", "—", "борт задерживается"]
+    ]
+  );
+});
+
 test("formal reasons and the optional comment are separate history rows", () => {
   const rows = historyReasonRows({
     reason: "Запрос оператора, Нет слота. уточнение",

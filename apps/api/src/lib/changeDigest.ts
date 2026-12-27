@@ -3,6 +3,7 @@ import { EventAuditAction } from "@prisma/client";
 import dayjs from "dayjs";
 
 import { EventStatus } from "./eventStatusCatalog.js";
+import { isChangeReasonCorrection } from "./changeReasonCorrection.js";
 
 import {
   aircraftDisplayCode,
@@ -31,6 +32,20 @@ const KIND_STYLE = {
 
 export type DigestKind = keyof typeof KIND_STYLE;
 
+export const DIGEST_ORIGINS = ["manual", "import", "mass", "system", "sandbox"] as const;
+export type DigestOrigin = (typeof DIGEST_ORIGINS)[number];
+
+/** По умолчанию системные переводы статусов в письмо не входят. */
+export const DEFAULT_DIGEST_ORIGINS: DigestOrigin[] = ["manual", "import", "mass", "sandbox"];
+
+export const DIGEST_ORIGIN_LABEL: Record<DigestOrigin, string> = {
+  manual: "Ручные",
+  import: "Импорт",
+  mass: "Массовое",
+  system: "Система",
+  sandbox: "Песочница"
+};
+
 export type ChangeDigestStats = {
   operators: number;
   prolonged: number;
@@ -41,6 +56,7 @@ export type ChangeDigestStats = {
 };
 
 export type DigestRow = {
+  eventId: string;
   kind: DigestKind;
   operatorCode: string;
   operatorLabel: string;
@@ -52,6 +68,10 @@ export type DigestRow = {
   detail: string;
   period: string;
   previous: string;
+  actors: string[];
+  changedAt: string;
+  prolonged: boolean;
+  origin: DigestOrigin;
 };
 
 export type ChangeDigestResult = {
@@ -59,6 +79,19 @@ export type ChangeDigestResult = {
   html: string;
   rows: DigestRow[];
   stats: ChangeDigestStats;
+  actors: string[];
+};
+
+export type ChangeDigestBuildParams = {
+  from: Date;
+  to: Date;
+  columns?: unknown;
+  /** undefined — все события периода; массив (в т.ч. пустой) — только эти id в письме */
+  eventIds?: string[];
+  /** undefined — все авторы; иначе события, которые правил хотя бы один из списка */
+  actors?: string[];
+  /** undefined — ручные, импорт, массовое и песочница; система по умолчанию выключена */
+  origins?: DigestOrigin[];
 };
 
 type DiffValue = { from?: unknown; to?: unknown };
@@ -131,6 +164,54 @@ function isSystemStatusOnlyUpdate(actor: string, changes: unknown): boolean {
   return keys.every((k) => k === "status") && AUTO_STATUS_TARGETS.has(String((changes.status as DiffValue)?.to ?? ""));
 }
 
+export function normalizeDigestOrigins(raw: unknown): DigestOrigin[] | undefined {
+  if (raw == null) return undefined;
+  if (!Array.isArray(raw)) return undefined;
+  const out: DigestOrigin[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const value = String(item ?? "").trim();
+    if (!DIGEST_ORIGINS.includes(value as DigestOrigin) || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value as DigestOrigin);
+  }
+  return out;
+}
+
+export function classifyDigestOrigin(audit: {
+  actor?: string | null;
+  reason?: string | null;
+  changes?: unknown;
+}): DigestOrigin {
+  const actor = String(audit.actor ?? "").trim().toLowerCase();
+  const reason = String(audit.reason ?? "").trim();
+  const changes = audit.changes;
+  if (actor === "system" || reason === "Автостатус") return "system";
+  if (isPlainObject(changes)) {
+    if ("imported" in changes) return "import";
+    if ("massPlan" in changes || "massAdjust" in changes) return "mass";
+    if ("promotedFrom" in changes) return "sandbox";
+  }
+  if (reason === "Импорт из Excel" || reason === "Импорт из песочницы") return "import";
+  if (reason.startsWith("Массовое планирование")) return "mass";
+  if (
+    reason === "Перенос из песочницы" ||
+    reason === "Копия плана" ||
+    reason === "Создание песочницы слиянием"
+  ) {
+    return "sandbox";
+  }
+  return "manual";
+}
+
+export function auditMatchesDigestOrigins(
+  audit: { actor?: string | null; reason?: string | null; changes?: unknown },
+  origins?: DigestOrigin[]
+): boolean {
+  const selected = origins ?? DEFAULT_DIGEST_ORIGINS;
+  return selected.includes(classifyDigestOrigin(audit));
+}
+
 function collapseFieldDiffs(audits: Array<{ changes: unknown }>): Map<string, FieldCollapse> {
   const map = new Map<string, FieldCollapse>();
   for (const a of audits) {
@@ -201,9 +282,18 @@ function buildEventCtx(
 function rowFromCtx(
   ctx: EventCtx,
   kind: DigestKind,
-  opts: { detail: string; period: string; previous: string }
+  opts: {
+    detail: string;
+    period: string;
+    previous: string;
+    actors: string[];
+    changedAt: string;
+    origin: DigestOrigin;
+    prolonged?: boolean;
+  }
 ): DigestRow {
   return {
+    eventId: ctx.eventId,
     kind,
     operatorCode: ctx.operatorCode,
     operatorLabel: ctx.operatorLabel,
@@ -214,8 +304,102 @@ function rowFromCtx(
     title: ctx.title,
     detail: opts.detail,
     period: opts.period,
-    previous: opts.previous
+    previous: opts.previous,
+    actors: opts.actors,
+    changedAt: opts.changedAt,
+    origin: opts.origin,
+    prolonged: Boolean(opts.prolonged)
   };
+}
+
+function digestRowOrigin(
+  audits: Array<{ actor?: string | null; reason?: string | null; changes?: unknown; action?: string }>
+): DigestOrigin {
+  const create = audits.find((a) => a.action === EventAuditAction.CREATE);
+  if (create) return classifyDigestOrigin(create);
+  const last = audits[audits.length - 1];
+  return last ? classifyDigestOrigin(last) : "manual";
+}
+
+export function normalizeDigestActors(raw: unknown): string[] | undefined {
+  if (raw == null) return undefined;
+  if (!Array.isArray(raw)) return undefined;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const value = String(item ?? "").trim().toLowerCase();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+  }
+  return out;
+}
+
+export function normalizeDigestEventIds(raw: unknown): string[] | undefined {
+  if (raw == null) return undefined;
+  if (!Array.isArray(raw)) return undefined;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const value = String(item ?? "").trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+  }
+  return out;
+}
+
+export function eventTouchedByActors(actors: string[], selected?: string[]): boolean {
+  if (!selected) return true;
+  if (!selected.length) return false;
+  const set = new Set(selected.map((a) => a.trim().toLowerCase()).filter(Boolean));
+  return actors.some((actor) => set.has(actor.trim().toLowerCase()));
+}
+
+export function filterDigestRowsByEventIds(rows: DigestRow[], eventIds?: string[]): DigestRow[] {
+  if (!eventIds) return rows;
+  const set = new Set(eventIds);
+  return rows.filter((row) => set.has(row.eventId));
+}
+
+export function digestStatsFromRows(rows: DigestRow[], audits: number): ChangeDigestStats {
+  let prolonged = 0;
+  let cancelled = 0;
+  let added = 0;
+  let otherChanges = 0;
+  for (const row of rows) {
+    if (row.kind === "added") added += 1;
+    else if (row.kind === "cancelled") cancelled += 1;
+    else if (row.prolonged) prolonged += 1;
+    else otherChanges += 1;
+  }
+  return {
+    operators: new Set(rows.map((r) => r.operatorCode)).size,
+    prolonged,
+    cancelled,
+    added,
+    otherChanges,
+    audits
+  };
+}
+
+export function uniqueDigestActors(rows: DigestRow[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const row of rows) {
+    for (const actor of row.actors) {
+      const key = actor.trim();
+      if (!key || seen.has(key.toLowerCase())) continue;
+      seen.add(key.toLowerCase());
+      out.push(key);
+    }
+  }
+  return out.sort((a, b) => a.localeCompare(b, "ru"));
+}
+
+export function renderChangeDigest(rows: DigestRow[], columns?: unknown): { text: string; html: string } {
+  const cols = parseDigestColumns(columns);
+  return { text: formatText(rows, cols), html: formatHtml(rows, cols) };
 }
 
 const KIND_ORDER: DigestKind[] = ["added", "moved", "cancelled"];
@@ -331,17 +515,22 @@ function emptyResult(audits = 0): ChangeDigestResult {
     text: "",
     html: "",
     rows: [],
-    stats: { operators: 0, prolonged: 0, cancelled: 0, added: 0, otherChanges: 0, audits }
+    stats: { operators: 0, prolonged: 0, cancelled: 0, added: 0, otherChanges: 0, audits },
+    actors: []
   };
 }
 
 export async function buildChangeDigest(
   prisma: PrismaClient,
-  params: { from: Date; to: Date; columns?: unknown }
+  params: ChangeDigestBuildParams
 ): Promise<ChangeDigestResult> {
   const { from, to } = params;
   const columns = parseDigestColumns(params.columns);
+  const actorFilter = normalizeDigestActors(params.actors);
+  const eventIdFilter = normalizeDigestEventIds(params.eventIds);
+  const originFilter = normalizeDigestOrigins(params.origins);
   if (!(to > from)) return emptyResult();
+  if (originFilter && originFilter.length === 0) return emptyResult();
 
   const audits = await prisma.maintenanceEventAudit.findMany({
     where: {
@@ -359,7 +548,12 @@ export async function buildChangeDigest(
     }
   });
 
-  const relevant = audits.filter((a) => !isSystemStatusOnlyUpdate(a.actor, a.changes));
+  const relevant = audits.filter(
+    (a) =>
+      !isChangeReasonCorrection(a.changes) &&
+      auditMatchesDigestOrigins(a, originFilter) &&
+      !isSystemStatusOnlyUpdate(a.actor, a.changes)
+  );
 
   const [operators, aircraftTypes] = await Promise.all([
     prisma.operator.findMany({ select: { id: true, code: true, name: true } }),
@@ -376,15 +570,17 @@ export async function buildChangeDigest(
   }
 
   const rows: DigestRow[] = [];
-  let prolonged = 0;
-  let cancelled = 0;
-  let added = 0;
-  let otherChanges = 0;
 
   for (const [, eventAudits] of byEvent) {
     const event = eventAudits[0]?.event;
     const ctx = buildEventCtx(event, operatorsById, typesById);
     if (!ctx) continue;
+
+    const actors = [...new Set(eventAudits.map((a) => String(a.actor ?? "").trim()).filter(Boolean))];
+    if (!eventTouchedByActors(actors, actorFilter)) continue;
+    const lastAudit = eventAudits[eventAudits.length - 1];
+    const changedAt = (lastAudit?.createdAt instanceof Date ? lastAudit.createdAt : new Date()).toISOString();
+    const rowMeta = { actors, changedAt, origin: digestRowOrigin(eventAudits) };
 
     const creates = eventAudits.filter((a) => a.action === EventAuditAction.CREATE);
     const updates = eventAudits.filter((a) => a.action === EventAuditAction.UPDATE);
@@ -404,10 +600,10 @@ export async function buildChangeDigest(
         rowFromCtx(ctx, "cancelled", {
           detail: "отменено",
           period: formatRange(startFrom, endFrom),
-          previous: formatRange(startFrom, endFrom)
+          previous: formatRange(startFrom, endFrom),
+          ...rowMeta
         })
       );
-      cancelled += 1;
       continue;
     }
 
@@ -416,10 +612,10 @@ export async function buildChangeDigest(
         rowFromCtx(ctx, "added", {
           detail: `на ${formatRange(ctx.startAt, ctx.endAt)}`,
           period: formatRange(ctx.startAt, ctx.endAt),
-          previous: ""
+          previous: "",
+          ...rowMeta
         })
       );
-      added += 1;
       continue;
     }
 
@@ -446,10 +642,11 @@ export async function buildChangeDigest(
         rowFromCtx(ctx, "moved", {
           detail: `продлен до ${formatShortDate(endTo)}`,
           period: formatShortDate(endTo),
-          previous: `до ${formatShortDate(endFrom)}`
+          previous: `до ${formatShortDate(endFrom)}`,
+          prolonged: true,
+          ...rowMeta
         })
       );
-      prolonged += 1;
       continue;
     }
 
@@ -461,25 +658,20 @@ export async function buildChangeDigest(
       rowFromCtx(ctx, "moved", {
         detail: `на ${formatRange(nextStart, nextEnd)}`,
         period: formatRange(nextStart, nextEnd),
-        previous: formatRange(prevStart, prevEnd)
+        previous: formatRange(prevStart, prevEnd),
+        ...rowMeta
       })
     );
-    otherChanges += 1;
   }
 
-  const operatorCodes = new Set(rows.map((r) => r.operatorCode));
+  const letterRows = filterDigestRowsByEventIds(rows, eventIdFilter);
+  const rendered = renderChangeDigest(letterRows, columns);
 
   return {
-    text: formatText(rows, columns),
-    html: formatHtml(rows, columns),
+    text: rendered.text,
+    html: rendered.html,
     rows,
-    stats: {
-      operators: operatorCodes.size,
-      prolonged,
-      cancelled,
-      added,
-      otherChanges,
-      audits: relevant.length
-    }
+    stats: digestStatsFromRows(letterRows, relevant.length),
+    actors: uniqueDigestActors(rows)
   };
 }

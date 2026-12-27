@@ -22,6 +22,7 @@ export type GanttCellKind =
   | "operator"
   | "aircraftType"
   | "eventTypeId"
+  | "normalizedFormDetail"
   | "workshopId"
   | "lineBase"
   | "deadlineAt"
@@ -119,6 +120,7 @@ const KIND_BY_ID: Record<string, GanttCellKind> = {
   "primary.e": "operator",
   "primary.h": "aircraftType",
   "primary.l": "eventTypeId",
+  "primary.m": "normalizedFormDetail",
   "primary.ah": "workshopId",
   lineBase: "lineBase",
   "primary.gi": "deadlineAt",
@@ -259,6 +261,7 @@ const FALLBACK_PRIMARY_LABELS: Record<string, { label: string; group: string }> 
   "primary.e": { label: "Заказчик", group: "Идентификация и классификация" },
   "primary.h": { label: "Тип ВС", group: "Идентификация и классификация" },
   "primary.l": { label: "Нормализованная форма", group: "Идентификация и классификация" },
+  "primary.m": { label: "Нормализованная форма (подробно)", group: "Идентификация и классификация" },
   "primary.ah": { label: "Подразделение", group: "Слот План (Согласованный слот)" },
   "primary.y": { label: "Дата начала слота (План)", group: "Слот План (Согласованный слот)" },
   "primary.z": { label: "Дата окончания слота (План)", group: "Слот План (Согласованный слот)" },

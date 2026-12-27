@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import {
+  BarController,
   BarElement,
   CategoryScale,
   Chart as ChartJS,
@@ -14,7 +15,7 @@ import { Chart } from "react-chartjs-2";
 
 import { exportOccupancyExcel } from "../../lib/analyticsExcel";
 
-ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend);
+ChartJS.register(CategoryScale, LinearScale, BarController, BarElement, Tooltip, Legend);
 
 const EVENT_COLORS = ["#2563eb", "#f97316", "#7c3aed", "#0f766e", "#b45309", "#db2777", "#0891b2", "#65a30d", "#64748b"];
 

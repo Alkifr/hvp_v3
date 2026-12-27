@@ -80,7 +80,7 @@ function EventImportGuideReference() {
       rows: [
         ["Aircraft", "борт, VIRT или пусто"],
         ["Event_name", "тип события"],
-        ["startAt, endAt", "оперативный период"]
+        ["startAt, endAt", "оперативный период; у C-check дата без времени — 08:00–23:59"]
       ]
     },
     {
@@ -118,7 +118,7 @@ function EventImportGuideReference() {
     <section className="eventImportGuide eventImportColumnsCard" aria-label="Колонки и правила импорта">
       <div className="eventImportGuideLead">
         <h2>Колонки и правила</h2>
-        <p>xlsx, xls или csv, первый лист. Дата без пояса — местное время (MSK). Пустая ячейка не заполняет поле.</p>
+        <p>xlsx, xls или csv, первый лист. Дата без пояса — местное время (MSK). Пустая ячейка не заполняет поле. У C-check дата без времени ставит начало слота 08:00 и окончание 23:59; указанное время сохраняется.</p>
       </div>
       <div className="eventImportColumns">
         {columns.map((section) => (

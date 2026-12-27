@@ -1000,6 +1000,8 @@ model Hangar {
   station    String?
   /// false = виртуальная площадка (не физический ангар; в расстановке не участвует)
   isPhysical Boolean  @default(true)
+  /// true = перрон / стоянка вне ангара; на Гантте «Борт / событие» красится как вне ангара
+  isApron    Boolean  @default(false)
   isActive   Boolean  @default(true)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
@@ -1801,7 +1803,7 @@ model MailDigestVariant {
   description      String?
   /// string[] — список email получателей
   recipients       Json                @default("[]")
-  /// last1 | last7 | last30 | custom
+  /// today | last1 | last7 | last30 | custom
   periodMode       String              @default("last7")
   periodCustomFrom String?
   periodCustomTo   String?

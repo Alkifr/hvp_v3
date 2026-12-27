@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { zDateTime } from "../lib/zod.js";
 import { assertAnyPermission } from "../lib/rbac.js";
-import { buildChangeDigest } from "../lib/changeDigest.js";
+import { buildChangeDigest, DIGEST_ORIGINS, normalizeDigestActors, normalizeDigestOrigins } from "../lib/changeDigest.js";
 import { isSmtpReady, parseRecipients } from "../lib/mailer.js";
 import { UserMsg } from "../lib/userErrors.js";
 import {
@@ -101,7 +101,11 @@ const zPeriodBody = z.object({
   customTo: zYmd.optional(),
   from: zDateTime.optional(),
   to: zDateTime.optional(),
-  columns: z.array(z.enum(DIGEST_COLUMN_KEYS)).min(1).max(DIGEST_COLUMN_KEYS.length).optional()
+  columns: z.array(z.enum(DIGEST_COLUMN_KEYS)).min(1).max(DIGEST_COLUMN_KEYS.length).optional(),
+  eventIds: z.array(zUuid).max(5000).optional(),
+  actors: z.array(z.string().trim().min(1).max(80)).max(200).optional(),
+  mineOnly: z.boolean().optional(),
+  origins: z.array(z.enum(DIGEST_ORIGINS)).max(DIGEST_ORIGINS.length).optional()
 });
 
 const zVariantWrite = z.object({
@@ -123,6 +127,19 @@ const zVariantWrite = z.object({
   columns: z.array(z.enum(DIGEST_COLUMN_KEYS)).min(1).max(DIGEST_COLUMN_KEYS.length).optional(),
   source: z.enum(["plan", "tows"]).optional()
 });
+
+function digestActorsFromBody(
+  body: { mineOnly?: boolean; actors?: string[] },
+  req: { auth?: { email?: string } }
+): string[] | undefined {
+  if (body.mineOnly) {
+    const email = String(req.auth?.email ?? "")
+      .trim()
+      .toLowerCase();
+    return email ? [email] : [];
+  }
+  return normalizeDigestActors(body.actors);
+}
 
 function periodFromBody(
   body: z.infer<typeof zPeriodBody>,
@@ -396,7 +413,10 @@ export const mailDigestComposeRoutes: FastifyPluginAsync = async (app) => {
     }
     return await buildChangeDigest(app.prisma, {
       ...period,
-      columns: body.columns ?? variant.columns
+      columns: body.columns ?? variant.columns,
+      eventIds: body.eventIds,
+      actors: digestActorsFromBody(body, req),
+      origins: normalizeDigestOrigins(body.origins)
     });
   });
 
@@ -453,6 +473,9 @@ export const mailDigestComposeRoutes: FastifyPluginAsync = async (app) => {
       html: body.html,
       explicitBody: body.text !== undefined || body.html !== undefined,
       columns: body.columns,
+      eventIds: body.eventIds,
+      actors: digestActorsFromBody(body, req),
+      origins: normalizeDigestOrigins(body.origins),
       target,
       actorEmail: req.auth?.email ?? null
     });
