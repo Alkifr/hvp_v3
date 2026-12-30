@@ -6741,8 +6741,11 @@ main.content:has(.ganttPage) {
 .ganttToolbarEditing .ganttToolbarRow:empty,
 .ganttToolbarEditing .ganttToolbarRowDrop {
   display: flex;
+  flex: 0 0 50px;
   align-items: center;
-  min-height: 42px;
+  height: 50px;
+  min-height: 50px;
+  max-height: 50px;
   border: 1px dashed rgba(37, 99, 235, 0.35);
   border-radius: 10px;
   background: rgba(239, 246, 255, 0.7);
@@ -6757,18 +6760,21 @@ main.content:has(.ganttPage) {
 }
 
 .ganttToolbarRowLast {
-  flex: 1 0 auto;
+  flex: 0 0 auto;
   align-items: flex-start;
   align-content: flex-start;
 }
 
-.ganttToolbarSized .ganttToolbarRowLast {
+.ganttToolbarSized .ganttToolbarRowLast:not(.ganttToolbarRowDrop) {
   flex: 1 0 auto;
 }
 
-.ganttToolbarEditing .ganttToolbarRowLast:not(:first-child):empty {
-  display: flex;
-  min-height: 58px;
+.ganttToolbarEditing .ganttToolbarRowLast:empty,
+.ganttToolbarEditing .ganttToolbarRowLast.ganttToolbarRowDrop {
+  flex: 0 0 50px;
+  height: 50px;
+  min-height: 50px;
+  max-height: 50px;
 }
 
 .ganttToolbarGroup {

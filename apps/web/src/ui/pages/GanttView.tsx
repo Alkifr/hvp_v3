@@ -864,21 +864,17 @@ function resizeTileRows(rows: string[][], count: number): string[][] {
   return next;
 }
 
-function toolbarContentBottom(toolbar: HTMLElement, includeEmptyRows: boolean, pad = 4): number {
+const DROP_ROW_HEIGHT = 50;
+const DROP_ROW_GAP = 8;
+
+function toolbarContentBottom(toolbar: HTMLElement, includeDropRow: boolean, pad = 4): number {
   const rect = toolbar.getBoundingClientRect();
   const padBottom = parseFloat(getComputedStyle(toolbar).paddingBottom) || 0;
   let bottom = 0;
-  toolbar.querySelectorAll<HTMLElement>(".ganttToolbarRow").forEach((row) => {
-    if (getComputedStyle(row).display === "none") return;
-    const tiles = row.querySelectorAll<HTMLElement>(":scope > [data-tile]");
-    if (tiles.length) {
-      tiles.forEach((tile) => {
-        bottom = Math.max(bottom, tile.getBoundingClientRect().bottom - rect.top);
-      });
-      return;
-    }
-    if (includeEmptyRows) bottom = Math.max(bottom, row.getBoundingClientRect().bottom - rect.top);
+  toolbar.querySelectorAll<HTMLElement>(".ganttToolbarRow [data-tile]").forEach((tile) => {
+    bottom = Math.max(bottom, tile.getBoundingClientRect().bottom - rect.top);
   });
+  if (includeDropRow && toolbar.querySelector(".ganttToolbarRowDrop")) bottom += DROP_ROW_GAP + DROP_ROW_HEIGHT;
   return Math.ceil(Math.max(60, bottom + padBottom + pad));
 }
 
@@ -3169,7 +3165,10 @@ export function GanttView() {
       if (toolbarResizeRef.current) return;
       setTileRows((rows) => toolbarEditing ? ensureTrailingDropRow(rows) : trimEmptyTileRows(rows));
       const floor = toolbarContentBottom(toolbar, toolbarEditing);
-      setToolbarHeight((height) => height == null || Math.abs(height - floor) < 2 ? height : floor);
+      setToolbarHeight((height) => {
+        if (toolbarEditing) return height == null || height < floor ? floor : height;
+        return height == null || Math.abs(height - floor) < 2 ? height : floor;
+      });
     };
     fit();
     const observer = new ResizeObserver(fit);
@@ -7985,7 +7984,7 @@ export function GanttView() {
 
   const toolbarContentFloor = () => {
     const toolbar = toolbarRef.current;
-    return toolbar ? toolbarContentBottom(toolbar, toolbarEditing, 8) : 60;
+    return toolbar ? toolbarContentBottom(toolbar, false, 8) : 60;
   };
 
   const setTileDropTarget = (row: number, index: number) => {
@@ -8123,7 +8122,7 @@ export function GanttView() {
       window.removeEventListener("pointerup", onUp);
       const toolbar = toolbarRef.current;
       if (!toolbar) return;
-      setToolbarHeight(toolbarContentBottom(toolbar, toolbarEditing));
+      setToolbarHeight(toolbarContentBottom(toolbar, true));
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
