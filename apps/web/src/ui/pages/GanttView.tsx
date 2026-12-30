@@ -151,7 +151,7 @@ import { useActiveSandbox } from "../components/SandboxSwitcher";
 import { ToolbarPopover } from "../components/ToolbarPopover";
 import { SwitchToggle } from "../components/SwitchToggle";
 import { FieldPicker } from "../components/FieldPicker";
-import { buildGanttTableColumns, extraPrimaryFieldKeys, type PrimaryCatalogField } from "../../lib/ganttTableColumns";
+import { extraPrimaryFieldKeys, type PrimaryCatalogField } from "../../lib/ganttTableColumns";
 import {
   clipRange,
   EMPTY_GANTT_VIRT,

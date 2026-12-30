@@ -112,7 +112,6 @@ test("gantt extra filters round-trip through the share url", () => {
     showGanttGrid: true,
     hangarStandSort: "stand-layout",
     aircraftRowSort: "hangar-stand",
-    extraFilters: [],
     extraFilters: [
       { key: "gantt.layout", selected: ["UNI_1", "base-a0"], from: "", to: "", text: "", bool: [] },
       { key: "primary.cq", selected: [], from: "10", to: "20", text: "", bool: [] },

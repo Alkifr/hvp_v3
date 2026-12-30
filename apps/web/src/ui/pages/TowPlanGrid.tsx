@@ -906,8 +906,8 @@ export function TowPlanGrid({
             setRows((current) => current.map((row) => {
               const updated = byId.get(row.id);
               if (!updated) return row;
-              const { kind: _kind, ...data } = updated;
-              return data;
+              const { kind, ...data } = updated;
+              return kind === "data" ? data : row;
             }));
           }}
           onColumnResize={(idx, width) => {
