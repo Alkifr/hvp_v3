@@ -6729,9 +6729,13 @@ main.content:has(.ganttPage) {
   min-width: 0;
 }
 
-.ganttToolbarRow + .ganttToolbarRow {
+.ganttToolbarRow + .ganttToolbarRow:not(:empty) {
   padding-top: 8px;
   border-top: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.ganttToolbarRow:empty {
+  display: none;
 }
 
 .ganttToolbarRowLast {
@@ -6740,7 +6744,12 @@ main.content:has(.ganttPage) {
   align-content: flex-start;
 }
 
-.ganttToolbarRowLast:not(:first-child) {
+.ganttToolbarSized .ganttToolbarRowLast {
+  flex: 1 0 auto;
+}
+
+.ganttToolbarEditing .ganttToolbarRowLast:not(:first-child):empty {
+  display: flex;
   min-height: 58px;
 }
 
@@ -18857,13 +18866,39 @@ textarea.refInput.refMemo {
   pointer-events: none;
 }
 
+.ganttToolbarResizeEdge {
+  position: absolute;
+  left: 8px;
+  right: 24px;
+  bottom: 0;
+  z-index: 3;
+  height: 14px;
+  transform: translateY(50%);
+  cursor: ns-resize;
+  touch-action: none;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ganttToolbarResizeEdge::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 5px;
+  border-top: 2px solid #94a3b8;
+}
+
 .ganttToolbarResizeHandle {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
-  width: 14px;
-  height: 14px;
+  right: 4px;
+  bottom: 0;
+  z-index: 4;
+  width: 22px;
+  height: 22px;
+  transform: translateY(6px);
   cursor: nwse-resize;
+  touch-action: none;
   opacity: 0;
   pointer-events: none;
 }
@@ -18879,11 +18914,13 @@ textarea.refInput.refMemo {
   border-bottom: 2px solid #94a3b8;
 }
 
+.ganttToolbarEditing .ganttToolbarResizeEdge,
 .ganttToolbarEditing .ganttToolbarResizeHandle {
   opacity: 0.6;
   pointer-events: auto;
 }
 
+.ganttToolbarEditing .ganttToolbarResizeEdge:hover,
 .ganttToolbarEditing .ganttToolbarResizeHandle:hover {
   opacity: 1;
 }

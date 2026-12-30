@@ -818,7 +818,20 @@ function tileRowsFrom(stored: unknown): unknown[][] {
   return legacy.length ? legacy : DEFAULT_TILE_ROWS;
 }
 
-function normalizeTileRows(stored: unknown, extraKeys: string[]): string[][] {
+function occupiedTileRows(rows: string[][]): number {
+  let last = 0;
+  rows.forEach((row, index) => {
+    if (row.length) last = index;
+  });
+  return last + 1;
+}
+
+function visibleToolbarRows(rows: string[][], toolbarHeight: number | null): number {
+  if (toolbarHeight == null) return occupiedTileRows(rows);
+  return Math.max(occupiedTileRows(rows), Math.min(rows.length, Math.round(toolbarHeight / TOOLBAR_ROW_HEIGHT)));
+}
+
+function normalizeTileRows(stored: unknown, extraKeys: string[], toolbarHeight: number | null = null): string[][] {
   const rows = tileRowsFrom(stored).map(() => [] as string[]);
   if (!rows.length) rows.push([]);
   const seen = new Set<string>();
@@ -831,12 +844,16 @@ function normalizeTileRows(stored: unknown, extraKeys: string[]): string[][] {
       seen.add(raw);
     }
   });
-  for (const id of [...DEFAULT_TILE_ROWS.flat(), ...extraKeys.map((key) => `extra:${key}`)]) {
-    if (seen.has(id)) continue;
-    const home = DEFAULT_TILE_ROWS.findIndex((row) => row.includes(id));
-    const target = Math.min(home >= 0 ? home : 1, rows.length - 1);
-    rows[target].push(id);
-  }
+  const placeNewTile = (id: string) => {
+    if (seen.has(id)) return;
+    const anchor = rows.findIndex((row) => row.includes("add-field"));
+    const visibleEnd = Math.max(0, visibleToolbarRows(rows, toolbarHeight) - 1);
+    const target = anchor >= 0 ? Math.min(anchor, visibleEnd) : visibleEnd;
+    const at = rows[target].indexOf("add-field");
+    rows[target].splice(at >= 0 ? at + 1 : rows[target].length, 0, id);
+    seen.add(id);
+  };
+  for (const id of [...DEFAULT_TILE_ROWS.flat(), ...extraKeys.map((key) => `extra:${key}`)]) placeNewTile(id);
   return rows;
 }
 
@@ -847,12 +864,9 @@ function resizeTileRows(rows: string[][], count: number): string[][] {
   return next;
 }
 
-function occupiedTileRows(rows: string[][]): number {
-  let last = 0;
-  rows.forEach((row, index) => {
-    if (row.length) last = index;
-  });
-  return last + 1;
+function trimEmptyTileRows(rows: string[][]): string[][] {
+  const occupied = occupiedTileRows(rows);
+  return rows.length > occupied ? rows.slice(0, occupied) : rows;
 }
 
 function moveToolbarTile(rows: string[][], dragId: string, targetRow: number, targetIndex: number): string[][] {
@@ -3115,11 +3129,32 @@ export function GanttView() {
   const extraTileKeyList = extraFilters.map((filter) => filter.key).join("\0");
   useEffect(() => {
     const keys = extraTileKeyList ? extraTileKeyList.split("\0") : [];
-    setTileRows((rows) => normalizeTileRows({ rows }, keys));
+    setTileRows((rows) => normalizeTileRows({ rows }, keys, toolbarHeight));
   }, [extraTileKeyList]);
 
+  useLayoutEffect(() => {
+    const toolbar = toolbarRef.current;
+    if (!toolbar) return;
+    const fit = () => {
+      if (toolbarResizeRef.current) return;
+      setTileRows((rows) => trimEmptyTileRows(rows));
+      const rect = toolbar.getBoundingClientRect();
+      const padBottom = parseFloat(getComputedStyle(toolbar).paddingBottom) || 0;
+      let contentBottom = 0;
+      toolbar.querySelectorAll<HTMLElement>(".ganttToolbarRow [data-tile]").forEach((tile) => {
+        contentBottom = Math.max(contentBottom, tile.getBoundingClientRect().bottom - rect.top);
+      });
+      const floor = Math.ceil(Math.max(60, contentBottom + padBottom + 4));
+      setToolbarHeight((height) => height == null || Math.abs(height - floor) < 2 ? height : floor);
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    toolbar.querySelectorAll<HTMLElement>(".ganttToolbarRow").forEach((row) => observer.observe(row));
+    return () => observer.disconnect();
+  }, [tileRows, extraTileKeyList, indsOpen, panelView, groupMode, aircraftRowSort]);
+
   const catalogQ = useQuery({
-    queryKey: ["analytics", "primary-table", "meta"],
+    queryKey: ["analytics", "primary-table", "meta", "fields"],
     queryFn: () => apiGet<{ ok: true; fields: PrimaryCatalogField[] }>("/api/analytics/primary-table/meta").then((r) => r.fields),
     staleTime: 600_000,
   });
@@ -3127,7 +3162,7 @@ export function GanttView() {
   const pickerFields = useMemo(() => {
     const seen = new Set<string>();
     const fields: PrimaryCatalogField[] = [];
-    for (const field of [...(catalogQ.data ?? []), ...GANTT_DIAGRAM_FIELDS]) {
+    for (const field of [...(Array.isArray(catalogQ.data) ? catalogQ.data : []), ...GANTT_DIAGRAM_FIELDS]) {
       if (seen.has(field.key)) continue;
       seen.add(field.key);
       fields.push(field);
@@ -3183,7 +3218,10 @@ export function GanttView() {
     queryFn: () => apiGet<EventStatusCatalogItem[]>("/api/ref/event-statuses"),
     staleTime: 60_000
   });
-  const statusCatalog = useMemo(() => overlayStatusCatalog(eventStatusesQ.data), [eventStatusesQ.data]);
+  const statusCatalog = useMemo(
+    () => overlayStatusCatalog(Array.isArray(eventStatusesQ.data) ? eventStatusesQ.data : []),
+    [eventStatusesQ.data]
+  );
   const selectableStatusOptions = useMemo(
     () => statusCatalog.filter((s) => s.selectable).map((s) => ({ id: s.code, label: s.name })),
     [statusCatalog]
@@ -7921,14 +7959,16 @@ export function GanttView() {
     return "Фильтр";
   };
 
-  const toolbarMinHeight = () => {
+  const toolbarContentFloor = () => {
     const toolbar = toolbarRef.current;
     if (!toolbar) return 60;
-    const content = Array.from(toolbar.querySelectorAll<HTMLElement>(".ganttToolbarRow"))
-      .slice(0, occupiedTileRows(tileRows))
-      .reduce((sum, el) => sum + el.getBoundingClientRect().height, 0);
-    const style = getComputedStyle(toolbar);
-    return Math.ceil(content + (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0) + 4);
+    const rect = toolbar.getBoundingClientRect();
+    const padBottom = parseFloat(getComputedStyle(toolbar).paddingBottom) || 0;
+    let bottom = 0;
+    toolbar.querySelectorAll<HTMLElement>(".ganttToolbarRow [data-tile]").forEach((tile) => {
+      bottom = Math.max(bottom, tile.getBoundingClientRect().bottom - rect.top);
+    });
+    return Math.ceil(Math.max(60, bottom + padBottom + 8));
   };
 
   const setTileDropTarget = (row: number, index: number) => {
@@ -8028,19 +8068,42 @@ export function GanttView() {
     if (!toolbarEditing || !toolbarRef.current) return;
     e.preventDefault();
     e.stopPropagation();
-    toolbarResizeRef.current = { startY: e.clientY, startH: toolbarRef.current.getBoundingClientRect().height };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const startY = e.clientY;
+    const startH = toolbarRef.current.getBoundingClientRect().height;
+    toolbarResizeRef.current = { startY, startH };
     const onMove = (ev: PointerEvent) => {
       const start = toolbarResizeRef.current;
       if (!start) return;
-      const next = Math.round(start.startH + ev.clientY - start.startY);
-      const rowCount = Math.max(occupiedTileRows(tileRows), Math.min(MAX_TOOLBAR_ROWS, Math.round(next / TOOLBAR_ROW_HEIGHT)));
-      setTileRows((rows) => rows.length === rowCount ? rows : resizeTileRows(rows, rowCount));
-      setToolbarHeight(Math.max(toolbarMinHeight(), next));
+      ev.preventDefault();
+      const requested = Math.round(start.startH + ev.clientY - start.startY);
+      const floor = toolbarContentFloor();
+      const maxH = MAX_TOOLBAR_ROWS * TOOLBAR_ROW_HEIGHT + 24;
+      const shrinking = ev.clientY <= start.startY;
+      const next = shrinking
+        ? Math.min(start.startH, Math.max(Math.min(floor, start.startH), requested))
+        : Math.min(maxH, Math.max(floor, requested));
+      setTileRows((rows) => {
+        if (shrinking) return trimEmptyTileRows(rows);
+        const occupied = occupiedTileRows(rows);
+        const rowCount = Math.max(occupied, Math.min(MAX_TOOLBAR_ROWS, Math.round(next / TOOLBAR_ROW_HEIGHT)));
+        return rows.length === rowCount ? rows : resizeTileRows(rows, rowCount);
+      });
+      setToolbarHeight(next);
     };
     const onUp = () => {
       toolbarResizeRef.current = null;
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      const toolbar = toolbarRef.current;
+      if (!toolbar) return;
+      const rect = toolbar.getBoundingClientRect();
+      const padBottom = parseFloat(getComputedStyle(toolbar).paddingBottom) || 0;
+      let contentBottom = 0;
+      toolbar.querySelectorAll<HTMLElement>(".ganttToolbarRow [data-tile]").forEach((tile) => {
+        contentBottom = Math.max(contentBottom, tile.getBoundingClientRect().bottom - rect.top);
+      });
+      setToolbarHeight(Math.ceil(Math.max(60, contentBottom + padBottom + 4)));
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -8443,6 +8506,7 @@ export function GanttView() {
 
   const renderOrderedTiles = (row: number, ids: string[]) => {
     const nodes: ReactNode[] = [];
+    if (!ids.length && !toolbarEditing) return nodes;
     let visibleIndex = 0;
     for (const id of ids) {
       const node = tileById.get(id);
@@ -9031,8 +9095,8 @@ export function GanttView() {
         {ganttToolbarOpen ? (
         <div
           ref={toolbarRef}
-          className={`ganttToolbar${dndEnabled ? " ganttToolbarDnd" : ""}${toolbarEditing ? " ganttToolbarEditing" : ""}${draggingTileId ? " ganttToolbarDragging" : ""}`}
-          style={toolbarHeight != null ? { minHeight: toolbarHeight } : undefined}
+          className={`ganttToolbar${dndEnabled ? " ganttToolbarDnd" : ""}${toolbarEditing ? " ganttToolbarEditing" : ""}${draggingTileId ? " ganttToolbarDragging" : ""}${toolbarHeight != null ? " ganttToolbarSized" : ""}`}
+          style={toolbarHeight != null ? { height: toolbarHeight, minHeight: toolbarHeight } : undefined}
         >
           {tileRows.map((ids, index) => (
             <div key={toolbarRowId(index)} className={`ganttToolbarRow${index === tileRows.length - 1 ? " ganttToolbarRowLast" : ""}`}>
@@ -9043,6 +9107,11 @@ export function GanttView() {
             <div className="ganttTileGhost" style={{ left: tileGhost.x, top: tileGhost.y }}>{tileGhost.label}</div>,
             document.body
           ) : null}
+          <div
+            className="ganttToolbarResizeEdge"
+            title="Изменить высоту области тулбара"
+            onPointerDown={onResizePointerDown}
+          />
           <div
             className="ganttToolbarResizeHandle"
             title="Изменить размер области тулбара"

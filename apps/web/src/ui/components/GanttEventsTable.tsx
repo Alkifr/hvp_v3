@@ -948,9 +948,9 @@ export function GanttEventsTable(props: {
   const appliedServerView = useRef(false);
 
   const catalogQ = useQuery({
-    queryKey: ["analytics", "primary-table", "meta"],
+    queryKey: ["analytics", "primary-table", "meta", "fields"],
     queryFn: () =>
-      apiGet<{ ok: true; fields: PrimaryCatalogField[] }>("/api/analytics/primary-table/meta")
+      apiGet<{ ok: true; fields: PrimaryCatalogField[] }>("/api/analytics/primary-table/meta").then((r) => r.fields)
   });
   const eventStatusesQ = useQuery({
     queryKey: ["ref", "event-statuses"],
@@ -975,7 +975,7 @@ export function GanttEventsTable(props: {
     queryFn: () => apiGet<{ ok: true; views: SavedTableView[] }>(`/api/table-views?tableKey=${TABLE_KEY}`)
   });
 
-  const catalogFields = Array.isArray(catalogQ.data?.fields) ? catalogQ.data.fields : undefined;
+  const catalogFields = Array.isArray(catalogQ.data) ? catalogQ.data : undefined;
   const tableColumns = useMemo(() => buildGanttTableColumns(catalogFields), [catalogFields]);
   const colById = useMemo(() => new Map(tableColumns.map((c) => [c.id, c])), [tableColumns]);
 
