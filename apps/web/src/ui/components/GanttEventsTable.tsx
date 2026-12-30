@@ -4,6 +4,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import dayjs from "dayjs";
 
 import { apiDelete, apiGet, apiPatch, apiPost } from "../../lib/api";
+
+function asList<T>(value: T[] | null | undefined): T[] {
+  return Array.isArray(value) ? value : [];
+}
 import { hangarAllowsStandPlacement, hangarFilterLabel } from "../../lib/hangarPlacement";
 import { EventWatchButton } from "./EventWatchButton";
 import { formatMskDate, formatMskDateTime, fromInputMskDate, fromInputMskOptional, toInputMsk, toInputMskDate } from "../../lib/localDate";
@@ -411,7 +415,7 @@ function ConfirmDrawer(props: {
   onConfirm: () => void;
 }) {
   const reasonsQ = useChangeReasons();
-  const activeCount = (reasonsQ.data ?? []).filter((row) => row.isActive).length;
+  const activeCount = asList(reasonsQ.data).filter((row) => row.isActive).length;
   const blocked = changeReasonBlocksSave({
     optional: false,
     loading: reasonsQ.isPending && !reasonsQ.data,
@@ -937,7 +941,7 @@ export function GanttEventsTable(props: {
   const [changeReason, setChangeReason] = useState("");
   const [changeReasonIds, setChangeReasonIds] = useState<string[]>([]);
   const changeReasonsQ = useChangeReasons();
-  const activeChangeReasonCount = (changeReasonsQ.data ?? []).filter((row) => row.isActive).length;
+  const activeChangeReasonCount = asList(changeReasonsQ.data).filter((row) => row.isActive).length;
   const [localError, setLocalError] = useState<string | null>(null);
   const [factorySelected, setFactorySelected] = useState(false);
   const [activeViewId, setActiveViewId] = useState<string | null>(null);
@@ -953,7 +957,10 @@ export function GanttEventsTable(props: {
     queryFn: () => apiGet<EventStatusCatalogItem[]>("/api/ref/event-statuses"),
     staleTime: 60_000
   });
-  const statusCatalog = useMemo(() => overlayStatusCatalog(eventStatusesQ.data), [eventStatusesQ.data]);
+  const statusCatalog = useMemo(
+    () => overlayStatusCatalog(Array.isArray(eventStatusesQ.data) ? eventStatusesQ.data : []),
+    [eventStatusesQ.data]
+  );
   const statusSelectOptions = useMemo(() => {
     const selectable = statusCatalog.filter((s) => s.selectable);
     const current = draft?.status;
@@ -968,7 +975,8 @@ export function GanttEventsTable(props: {
     queryFn: () => apiGet<{ ok: true; views: SavedTableView[] }>(`/api/table-views?tableKey=${TABLE_KEY}`)
   });
 
-  const tableColumns = useMemo(() => buildGanttTableColumns(catalogQ.data?.fields), [catalogQ.data?.fields]);
+  const catalogFields = Array.isArray(catalogQ.data?.fields) ? catalogQ.data.fields : undefined;
+  const tableColumns = useMemo(() => buildGanttTableColumns(catalogFields), [catalogFields]);
   const colById = useMemo(() => new Map(tableColumns.map((c) => [c.id, c])), [tableColumns]);
 
   const [colWidths, setColWidths] = useState<Record<TableColId, number>>(() => {
@@ -1034,9 +1042,10 @@ export function GanttEventsTable(props: {
 
   useEffect(() => {
     if (appliedServerView.current || factorySelected || !viewsQ.data || !tableColumns.length) return;
+    const views = Array.isArray(viewsQ.data.views) ? viewsQ.data.views : [];
     if (!catalogQ.data && !catalogQ.isError) return;
     appliedServerView.current = true;
-    const active = viewsQ.data.views.find((v) => v.isActive);
+    const active = views.find((v) => v.isActive);
     if (!active?.config) return;
     const cfg = active.config;
     const looksUnrestricted =
@@ -1115,7 +1124,7 @@ export function GanttEventsTable(props: {
 
   const primaryByEventId = useMemo(() => {
     const map = new Map<string, Record<string, unknown>>();
-    for (const row of primaryQ.data?.rows ?? []) {
+    for (const row of asList(primaryQ.data?.rows)) {
       const id = typeof row.eventId === "string" ? row.eventId : null;
       if (id) map.set(id, row);
     }
@@ -1225,12 +1234,12 @@ export function GanttEventsTable(props: {
   const historyRefMaps = useMemo<HistoryRefMaps>(() => {
     const hangars = new Map(props.hangars.map((h) => [h.id, h.name] as const));
     const layouts = new Map<string, string>();
-    for (const l of layoutsQ.data ?? []) {
+    for (const l of asList(layoutsQ.data)) {
       const hangarName = hangars.get(l.hangarId);
       layouts.set(l.id, hangarName ? `${hangarName} / ${l.name}` : l.name);
     }
     const stands = new Map<string, string>();
-    for (const s of standsQ.data ?? []) {
+    for (const s of asList(standsQ.data)) {
       stands.set(s.id, s.code?.trim() ? s.code : s.name);
     }
     return {
@@ -1256,7 +1265,7 @@ export function GanttEventsTable(props: {
 
   const layoutsByHangar = useMemo(() => {
     const m = new Map<string, Layout[]>();
-    for (const l of layoutsQ.data ?? []) {
+    for (const l of asList(layoutsQ.data)) {
       const arr = m.get(l.hangarId) ?? [];
       arr.push(l);
       m.set(l.hangarId, arr);
@@ -1266,7 +1275,7 @@ export function GanttEventsTable(props: {
 
   const standsByLayout = useMemo(() => {
     const m = new Map<string, Stand[]>();
-    for (const s of standsQ.data ?? []) {
+    for (const s of asList(standsQ.data)) {
       if (s.isActive === false) continue;
       const arr = m.get(s.layoutId) ?? [];
       arr.push(s);

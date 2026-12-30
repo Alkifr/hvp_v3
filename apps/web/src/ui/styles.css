@@ -6738,6 +6738,9 @@ main.content:has(.ganttPage) {
   flex: 1 0 auto;
   align-items: flex-start;
   align-content: flex-start;
+}
+
+.ganttToolbarRowLast:not(:first-child) {
   min-height: 58px;
 }
 

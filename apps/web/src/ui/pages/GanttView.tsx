@@ -820,7 +820,7 @@ function tileRowsFrom(stored: unknown): unknown[][] {
 
 function normalizeTileRows(stored: unknown, extraKeys: string[]): string[][] {
   const rows = tileRowsFrom(stored).map(() => [] as string[]);
-  while (rows.length < 2) rows.push([]);
+  if (!rows.length) rows.push([]);
   const seen = new Set<string>();
   tileRowsFrom(stored).forEach((list, index) => {
     for (const raw of list) {
@@ -834,7 +834,8 @@ function normalizeTileRows(stored: unknown, extraKeys: string[]): string[][] {
   for (const id of [...DEFAULT_TILE_ROWS.flat(), ...extraKeys.map((key) => `extra:${key}`)]) {
     if (seen.has(id)) continue;
     const home = DEFAULT_TILE_ROWS.findIndex((row) => row.includes(id));
-    rows[home >= 0 ? home : 1].push(id);
+    const target = Math.min(home >= 0 ? home : 1, rows.length - 1);
+    rows[target].push(id);
   }
   return rows;
 }
@@ -9394,12 +9395,12 @@ export function GanttView() {
             onSelectedIdsChange={setSelectedTableEventIds}
             eventsQueryFromISO={from.toISOString()}
             eventsQueryToISO={to.toISOString()}
-            aircraft={aircraftQ.data ?? []}
-            eventTypes={eventTypesQ.data ?? []}
-            workshops={workshopsQ.data ?? []}
-            hangars={hangarsQ.data ?? []}
-            aircraftTypes={aircraftTypesQ.data ?? []}
-            operators={(operatorsQ.data ?? []).map((o) => ({ id: o.id, code: o.code, name: o.name }))}
+            aircraft={Array.isArray(aircraftQ.data) ? aircraftQ.data : []}
+            eventTypes={Array.isArray(eventTypesQ.data) ? eventTypesQ.data : []}
+            workshops={Array.isArray(workshopsQ.data) ? workshopsQ.data : []}
+            hangars={Array.isArray(hangarsQ.data) ? hangarsQ.data : []}
+            aircraftTypes={Array.isArray(aircraftTypesQ.data) ? aircraftTypesQ.data : []}
+            operators={(Array.isArray(operatorsQ.data) ? operatorsQ.data : []).map((o) => ({ id: o.id, code: o.code, name: o.name }))}
             parkedDirtyEventIds={parkedDirtyIds}
             onOpenEvent={(eventId) => {
               const ev = events.find((e) => e.id === eventId);
