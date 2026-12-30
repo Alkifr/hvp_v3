@@ -864,16 +864,46 @@ function resizeTileRows(rows: string[][], count: number): string[][] {
   return next;
 }
 
+function toolbarContentBottom(toolbar: HTMLElement, includeEmptyRows: boolean, pad = 4): number {
+  const rect = toolbar.getBoundingClientRect();
+  const padBottom = parseFloat(getComputedStyle(toolbar).paddingBottom) || 0;
+  let bottom = 0;
+  toolbar.querySelectorAll<HTMLElement>(".ganttToolbarRow").forEach((row) => {
+    if (getComputedStyle(row).display === "none") return;
+    const tiles = row.querySelectorAll<HTMLElement>(":scope > [data-tile]");
+    if (tiles.length) {
+      tiles.forEach((tile) => {
+        bottom = Math.max(bottom, tile.getBoundingClientRect().bottom - rect.top);
+      });
+      return;
+    }
+    if (includeEmptyRows) bottom = Math.max(bottom, row.getBoundingClientRect().bottom - rect.top);
+  });
+  return Math.ceil(Math.max(60, bottom + padBottom + pad));
+}
+
 function trimEmptyTileRows(rows: string[][]): string[][] {
   const occupied = occupiedTileRows(rows);
-  return rows.length > occupied ? rows.slice(0, occupied) : rows;
+  return rows.length > occupied ? rows.slice(0, Math.max(occupied, 1)) : rows;
+}
+
+/** В режиме правки снизу всегда есть пустая строка: фильтр можно опустить, даже если сверху ещё есть место. */
+function ensureTrailingDropRow(rows: string[][]): string[][] {
+  if (!rows.length) return [[]];
+  if (rows[rows.length - 1].length === 0) return rows;
+  return [...rows, []];
 }
 
 function moveToolbarTile(rows: string[][], dragId: string, targetRow: number, targetIndex: number): string[][] {
   const next = rows.map((row) => row.filter((id) => id !== dragId));
+  while (next.length <= targetRow) next.push([]);
   const row = Math.max(0, Math.min(targetRow, next.length - 1));
   next[row].splice(Math.max(0, Math.min(targetIndex, next[row].length)), 0, dragId);
-  return next.every((ids, index) => ids.join("|") === rows[index].join("|")) ? rows : next;
+  const compact = next.filter((ids) => ids.length > 0);
+  const result = compact.length ? compact : [[]];
+  return result.length === rows.length && result.every((ids, index) => ids.join("|") === rows[index].join("|"))
+    ? rows
+    : result;
 }
 
 const SHORT_FIELD_GROUP: Record<string, string> = {
@@ -3137,21 +3167,15 @@ export function GanttView() {
     if (!toolbar) return;
     const fit = () => {
       if (toolbarResizeRef.current) return;
-      setTileRows((rows) => trimEmptyTileRows(rows));
-      const rect = toolbar.getBoundingClientRect();
-      const padBottom = parseFloat(getComputedStyle(toolbar).paddingBottom) || 0;
-      let contentBottom = 0;
-      toolbar.querySelectorAll<HTMLElement>(".ganttToolbarRow [data-tile]").forEach((tile) => {
-        contentBottom = Math.max(contentBottom, tile.getBoundingClientRect().bottom - rect.top);
-      });
-      const floor = Math.ceil(Math.max(60, contentBottom + padBottom + 4));
+      setTileRows((rows) => toolbarEditing ? ensureTrailingDropRow(rows) : trimEmptyTileRows(rows));
+      const floor = toolbarContentBottom(toolbar, toolbarEditing);
       setToolbarHeight((height) => height == null || Math.abs(height - floor) < 2 ? height : floor);
     };
     fit();
     const observer = new ResizeObserver(fit);
     toolbar.querySelectorAll<HTMLElement>(".ganttToolbarRow").forEach((row) => observer.observe(row));
     return () => observer.disconnect();
-  }, [tileRows, extraTileKeyList, indsOpen, panelView, groupMode, aircraftRowSort]);
+  }, [tileRows, extraTileKeyList, indsOpen, panelView, groupMode, aircraftRowSort, toolbarEditing]);
 
   const catalogQ = useQuery({
     queryKey: ["analytics", "primary-table", "meta", "fields"],
@@ -3548,7 +3572,7 @@ export function GanttView() {
       filterPlanningKinds,
       filterLineBases,
       extraFilters,
-      tileOrder: { rows: tileRows },
+      tileOrder: { rows: trimEmptyTileRows(tileRows) },
       indsOpen,
       toolbarHeight,
       ganttLabelWidth,
@@ -7961,14 +7985,7 @@ export function GanttView() {
 
   const toolbarContentFloor = () => {
     const toolbar = toolbarRef.current;
-    if (!toolbar) return 60;
-    const rect = toolbar.getBoundingClientRect();
-    const padBottom = parseFloat(getComputedStyle(toolbar).paddingBottom) || 0;
-    let bottom = 0;
-    toolbar.querySelectorAll<HTMLElement>(".ganttToolbarRow [data-tile]").forEach((tile) => {
-      bottom = Math.max(bottom, tile.getBoundingClientRect().bottom - rect.top);
-    });
-    return Math.ceil(Math.max(60, bottom + padBottom + 8));
+    return toolbar ? toolbarContentBottom(toolbar, toolbarEditing, 8) : 60;
   };
 
   const setTileDropTarget = (row: number, index: number) => {
@@ -7982,7 +7999,16 @@ export function GanttView() {
   const tileDropAt = (clientX: number, clientY: number, dragId: string) => {
     const toolbar = toolbarRef.current;
     if (!toolbar) return null;
-    const rows = Array.from(toolbar.querySelectorAll<HTMLElement>(".ganttToolbarRow"));
+    const rows = Array.from(toolbar.querySelectorAll<HTMLElement>(".ganttToolbarRow")).filter(
+      (el) => getComputedStyle(el).display !== "none"
+    );
+    if (!rows.length) return { row: 0, index: 0 };
+    const lastRect = rows[rows.length - 1].getBoundingClientRect();
+    // Ниже последней строки — новая строка, даже если на текущих строках ещё есть место.
+    if (clientY > lastRect.bottom + 8) {
+      const lastHasTiles = Boolean(rows[rows.length - 1].querySelector(":scope > [data-tile]"));
+      return { row: lastHasTiles ? rows.length : rows.length - 1, index: 0 };
+    }
     const rowEl = rows.find((el) => {
       const rect = el.getBoundingClientRect();
       return clientY >= rect.top - 12 && clientY <= rect.bottom + 12;
@@ -8084,9 +8110,9 @@ export function GanttView() {
         ? Math.min(start.startH, Math.max(Math.min(floor, start.startH), requested))
         : Math.min(maxH, Math.max(floor, requested));
       setTileRows((rows) => {
-        if (shrinking) return trimEmptyTileRows(rows);
+        if (shrinking) return ensureTrailingDropRow(trimEmptyTileRows(rows));
         const occupied = occupiedTileRows(rows);
-        const rowCount = Math.max(occupied, Math.min(MAX_TOOLBAR_ROWS, Math.round(next / TOOLBAR_ROW_HEIGHT)));
+        const rowCount = Math.max(occupied + 1, Math.min(MAX_TOOLBAR_ROWS, Math.round(next / TOOLBAR_ROW_HEIGHT)));
         return rows.length === rowCount ? rows : resizeTileRows(rows, rowCount);
       });
       setToolbarHeight(next);
@@ -8097,13 +8123,7 @@ export function GanttView() {
       window.removeEventListener("pointerup", onUp);
       const toolbar = toolbarRef.current;
       if (!toolbar) return;
-      const rect = toolbar.getBoundingClientRect();
-      const padBottom = parseFloat(getComputedStyle(toolbar).paddingBottom) || 0;
-      let contentBottom = 0;
-      toolbar.querySelectorAll<HTMLElement>(".ganttToolbarRow [data-tile]").forEach((tile) => {
-        contentBottom = Math.max(contentBottom, tile.getBoundingClientRect().bottom - rect.top);
-      });
-      setToolbarHeight(Math.ceil(Math.max(60, contentBottom + padBottom + 4)));
+      setToolbarHeight(toolbarContentBottom(toolbar, toolbarEditing));
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -8506,7 +8526,11 @@ export function GanttView() {
 
   const renderOrderedTiles = (row: number, ids: string[]) => {
     const nodes: ReactNode[] = [];
-    if (!ids.length && !toolbarEditing) return nodes;
+    if (!ids.length) {
+      if (!toolbarEditing) return nodes;
+      nodes.push(<Fragment key={`${row}-slot-end`}>{tileSlot(row, 0)}</Fragment>);
+      return nodes;
+    }
     let visibleIndex = 0;
     for (const id of ids) {
       const node = tileById.get(id);
@@ -9098,9 +9122,15 @@ export function GanttView() {
           className={`ganttToolbar${dndEnabled ? " ganttToolbarDnd" : ""}${toolbarEditing ? " ganttToolbarEditing" : ""}${draggingTileId ? " ganttToolbarDragging" : ""}${toolbarHeight != null ? " ganttToolbarSized" : ""}`}
           style={toolbarHeight != null ? { height: toolbarHeight, minHeight: toolbarHeight } : undefined}
         >
-          {tileRows.map((ids, index) => (
-            <div key={toolbarRowId(index)} className={`ganttToolbarRow${index === tileRows.length - 1 ? " ganttToolbarRowLast" : ""}`}>
+          {(toolbarEditing ? ensureTrailingDropRow(tileRows) : tileRows).map((ids, index, shownRows) => (
+            <div
+              key={toolbarRowId(index)}
+              className={`ganttToolbarRow${index === shownRows.length - 1 ? " ganttToolbarRowLast" : ""}${!ids.length ? " ganttToolbarRowDrop" : ""}`}
+            >
               {renderOrderedTiles(index, ids)}
+              {!ids.length && toolbarEditing ? (
+                <span className="ganttToolbarRowHint">Перетащите фильтр на эту строку</span>
+              ) : null}
             </div>
           ))}
           {tileGhost ? createPortal(
