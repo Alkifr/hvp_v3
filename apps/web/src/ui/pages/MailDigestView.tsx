@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { apiDelete, apiGet, apiPost, apiPut } from "../../lib/api";
@@ -13,9 +13,10 @@ import {
 } from "../../lib/mailDigestSelect";
 import { digestRowMatchesQuery, renderDigestLetter } from "../../lib/mailDigestRender";
 import { composeOutgoingLetter } from "../../lib/mailLetter";
-import { resolveFieldPick, suggestFieldPick } from "../../lib/reportFieldPick";
+import { matchesSmartSearch } from "../../lib/smartSearch";
 import { authMe } from "../auth/authApi";
 import { DraftNumberInput } from "../components/DraftNumberInput";
+import { MultiSelectDropdown } from "../components/MultiSelectDropdown";
 import { TowRegistryMailPanel } from "./TowRegistryMailPanel";
 import { SwitchToggle } from "../components/SwitchToggle";
 
@@ -24,8 +25,6 @@ type ScheduleMode = "manual" | "daily" | "weekly" | "monthly" | "trigger";
 type MailSource = "plan" | "tows";
 type WizardTab = "what" | "when" | "who";
 type PageTab = "variants" | "history" | "registry";
-type SendStatus = "SENT" | "FAILED" | "EMPTY";
-
 type DigestColumnDef = { key: string; label: string; hint: string };
 
 type MailVariant = {
@@ -78,6 +77,7 @@ type DigestPreviewRow = {
   actors: string[];
   changedAt: string;
   origin?: DigestOrigin;
+  cells?: Record<string, string>;
 };
 
 type MailPreview = {
@@ -214,6 +214,20 @@ function targetLabel(target: string): string {
   return "Вручную всем";
 }
 
+function histHow(target: string): string {
+  if (target === "schedule") return "schedule";
+  if (target === "trigger") return "trigger";
+  return "manual";
+}
+
+function histWho(row: HistoryItem): string {
+  return row.target === "schedule" || row.target === "trigger" ? "Система" : row.actorEmail || "—";
+}
+
+function histDay(iso: string): string {
+  return formatMskDay(iso);
+}
+
 function scheduleLabel(v: Pick<MailVariant, "scheduleMode" | "scheduleTime" | "scheduleWeekdays" | "scheduleMonthDay">): string {
   if (v.scheduleMode === "manual") return "Вручную";
   if (v.scheduleMode === "trigger") return "По триггеру";
@@ -270,16 +284,17 @@ export function MailDigestView() {
   const [recipients, setRecipients] = useState<string[]>([]);
   const [columns, setColumns] = useState<string[]>(DEFAULT_COLUMNS);
   const [columnDraft, setColumnDraft] = useState("");
-  const [columnPickOpen, setColumnPickOpen] = useState(false);
-  const [columnPickIndex, setColumnPickIndex] = useState(0);
+  const [variantQuery, setVariantQuery] = useState("");
   const [emailDraft, setEmailDraft] = useState("");
   const [previewText, setPreviewText] = useState("");
   const [previewHtml, setPreviewHtml] = useState("");
   const [draftText, setDraftText] = useState("");
+  const [draftHtml, setDraftHtml] = useState("");
   const [textDirty, setTextDirty] = useState(false);
+  const [htmlDirty, setHtmlDirty] = useState(false);
+  const letterRef = useRef<HTMLDivElement | null>(null);
   const [letterNote, setLetterNote] = useState("");
   const [previewReady, setPreviewReady] = useState(false);
-  const [previewStats, setPreviewStats] = useState<MailPreview["stats"] | null>(null);
   const [previewRows, setPreviewRows] = useState<DigestPreviewRow[]>([]);
   const [previewActors, setPreviewActors] = useState<string[]>([]);
   const [rowSelected, setRowSelected] = useState<Record<string, boolean>>({});
@@ -288,9 +303,9 @@ export function MailDigestView() {
   const [actorFilter, setActorFilter] = useState<string[] | null>(null);
   const [pickQuery, setPickQuery] = useState("");
   const [sendMenu, setSendMenu] = useState(false);
-  const [histStatus, setHistStatus] = useState<SendStatus | "all">("all");
-  const [histChannel, setHistChannel] = useState<"all" | "manual" | "schedule" | "trigger">("all");
-  const [histVariantId, setHistVariantId] = useState<string>("all");
+  const [histFilters, setHistFilters] = useState({ period: [] as string[], status: [] as string[], how: [] as string[], who: [] as string[], to: [] as string[], variant: [] as string[] });
+  const [histSort, setHistSort] = useState<{ key: string; dir: "asc" | "desc" }>({ key: "at", dir: "desc" });
+  const [histSortClicks, setHistSortClicks] = useState(0);
 
   const meQ = useQuery({ queryKey: ["auth", "me"], queryFn: () => authMe(), retry: 0, staleTime: 60_000 });
   const myEmail = meQ.data && meQ.data.ok ? meQ.data.user.email : "";
@@ -315,15 +330,8 @@ export function MailDigestView() {
   }, [listQ.data, listQ.isFetching, selectedId]);
 
   const historyQ = useQuery({
-    queryKey: ["mail-digest", "history", histStatus, histChannel, histVariantId],
-    queryFn: () => {
-      const q = new URLSearchParams();
-      q.set("limit", "120");
-      if (histStatus !== "all") q.set("status", histStatus);
-      if (histChannel !== "all") q.set("target", histChannel);
-      if (histVariantId !== "all") q.set("variantId", histVariantId);
-      return apiGet<{ items: HistoryItem[] }>(`/api/mail-digest/history?${q.toString()}`);
-    },
+    queryKey: ["mail-digest", "history"],
+    queryFn: () => apiGet<{ items: HistoryItem[] }>("/api/mail-digest/history?limit=200"),
     enabled: pageTab === "history"
   });
 
@@ -345,10 +353,11 @@ export function MailDigestView() {
     setPreviewText("");
     setPreviewHtml("");
     setDraftText("");
+    setDraftHtml("");
     setTextDirty(false);
+    setHtmlDirty(false);
     setLetterNote("");
     setPreviewReady(false);
-    setPreviewStats(null);
     setPreviewRows([]);
     setPreviewActors([]);
     setRowSelected({});
@@ -363,9 +372,10 @@ export function MailDigestView() {
     setPreviewText("");
     setPreviewHtml("");
     setDraftText("");
+    setDraftHtml("");
     setTextDirty(false);
+    setHtmlDirty(false);
     setPreviewReady(false);
-    setPreviewStats(null);
     setPreviewRows([]);
     setPreviewActors([]);
     setRowSelected({});
@@ -464,9 +474,10 @@ export function MailDigestView() {
     setPreviewText(res.text);
     setPreviewHtml(res.html);
     setDraftText(res.text);
+    setDraftHtml(res.html);
     setTextDirty(false);
+    setHtmlDirty(false);
     setPreviewReady(true);
-    setPreviewStats(res.stats);
   };
 
   const previewM = useMutation({
@@ -491,11 +502,17 @@ export function MailDigestView() {
   const refreshLetterForSelection = (nextSelected: Record<string, boolean>, rows = previewRows) => {
     setRowSelected(nextSelected);
     const selectedRows = rows.filter((row) => nextSelected[row.eventId]);
-    const rendered = renderDigestLetter(selectedRows, columns);
+    const labels = Object.fromEntries(columnCatalog.map((item) => [item.key, item.label]));
+    const rendered = renderDigestLetter(
+      selectedRows.map((row) => ({ ...row, columnLabels: labels })),
+      columns
+    );
     setPreviewText(rendered.text);
     setPreviewHtml(rendered.html);
     setDraftText(rendered.text);
+    setDraftHtml(rendered.html);
     setTextDirty(false);
+    setHtmlDirty(false);
     setPreviewReady(true);
   };
 
@@ -528,7 +545,9 @@ export function MailDigestView() {
         draftText: nextDraft,
         generatedText,
         generatedHtml,
-        textDirty: dirty
+        textDirty: dirty,
+        htmlDirty,
+        draftHtml: draftHtml || letterRef.current?.innerHTML || generatedHtml
       });
       return apiPost<{ ok: true; messageId: string; recipients: string[]; subject: string }>(
         `/api/mail-digest/${selectedVariantId}/send`,
@@ -562,19 +581,15 @@ export function MailDigestView() {
   const smtpReady = listQ.data?.smtpReady ?? false;
   const effectivePeriod = scheduleMode !== "manual" && periodMode === "custom" ? "last7" : periodMode;
   const columnCatalog = listQ.data?.columnCatalog?.length ? listQ.data.columnCatalog : FALLBACK_CATALOG;
-  const remainingColumns = columnCatalog.filter((c) => !columns.includes(c.key));
-  const columnSuggestions = useMemo(
-    () =>
-      suggestFieldPick(
-        columnDraft,
-        columnCatalog.map((c) => ({ key: c.key, label: c.label })),
-        columns
-      ),
-    [columnDraft, columnCatalog, columns]
+  const visibleColumns = columnCatalog.filter((item) => matchesSmartSearch(`${item.label} ${item.hint} ${item.key}`, columnDraft));
+  const visibleVariants = variants.filter((item) =>
+    matchesSmartSearch(
+      [item.name, item.source === "tows" ? "Буксировки" : "План ТО", scheduleLabel(item), item.isActive ? "активна" : "пауза"].join(" "),
+      variantQuery
+    )
   );
   const activeCount = variants.filter((v) => v.isActive).length;
   const scheduledCount = variants.filter((v) => v.isActive && v.scheduleMode !== "manual").length;
-  const selectedPreviewCount = selectedDigestEventIds(previewRows, rowSelected).length;
   const visiblePreviewRows = previewRows.filter((row) =>
     digestRowMatchesQuery(
       { ...row, originLabel: DIGEST_ORIGINS.find((item) => item.id === row.origin)?.title ?? "Ручные" },
@@ -590,24 +605,10 @@ export function MailDigestView() {
       const add = keys.filter((key) => known.has(key) && !prev.includes(key));
       return add.length ? [...prev, ...add] : prev;
     });
-    setColumnDraft("");
-    setColumnPickOpen(false);
   };
 
-  const submitColumnPick = (fromSuggestion = false) => {
-    if (fromSuggestion && columnSuggestions[columnPickIndex]) {
-      addDigestColumns([columnSuggestions[columnPickIndex]!.key]);
-      return;
-    }
-    const { keys } = resolveFieldPick(
-      columnDraft,
-      columnCatalog.map((c) => ({ key: c.key, label: c.label }))
-    );
-    if (keys.length) {
-      addDigestColumns(keys);
-      return;
-    }
-    if (columnSuggestions[0]) addDigestColumns([columnSuggestions[0].key]);
+  const toggleDigestColumn = (key: string) => {
+    setColumns((prev) => (prev.includes(key) ? (prev.length > 1 ? prev.filter((item) => item !== key) : prev) : [...prev, key]));
   };
 
   const moveColumn = (idx: number, dir: -1 | 1) => {
@@ -671,8 +672,106 @@ export function MailDigestView() {
     draftText,
     generatedText: previewText,
     generatedHtml: previewHtml,
-    textDirty
+    textDirty,
+    htmlDirty,
+    draftHtml
   });
+
+  useEffect(() => {
+    if (!letterRef.current || htmlDirty) return;
+    letterRef.current.innerHTML = outgoing.html || "";
+  }, [outgoing.html, htmlDirty, previewReady]);
+
+  const historyItems = historyQ.data?.items ?? [];
+  const histMatch = (row: HistoryItem, skip?: string) => {
+    if (skip !== "period" && histFilters.period.length && !histFilters.period.includes(histDay(row.createdAt))) return false;
+    if (skip !== "status" && histFilters.status.length && !histFilters.status.includes(row.status)) return false;
+    if (skip !== "how" && histFilters.how.length && !histFilters.how.includes(histHow(row.target))) return false;
+    if (skip !== "who" && histFilters.who.length && !histFilters.who.includes(histWho(row))) return false;
+    if (skip !== "variant" && histFilters.variant.length && !histFilters.variant.includes(row.variantName || "—")) return false;
+    if (skip !== "to" && histFilters.to.length && !row.recipients.some((email) => histFilters.to.includes(email))) return false;
+    return true;
+  };
+  const histOptions = (key: keyof typeof histFilters) => {
+    const rows = historyItems.filter((row) => histMatch(row, key));
+    let ids: string[] = [];
+    if (key === "period") ids = [...new Set(rows.map((row) => histDay(row.createdAt)))];
+    else if (key === "status") ids = ["SENT", "EMPTY", "FAILED"].filter((id) => rows.some((row) => row.status === id));
+    else if (key === "how") ids = ["manual", "schedule", "trigger"].filter((id) => rows.some((row) => histHow(row.target) === id));
+    else if (key === "who") ids = [...new Set(rows.map(histWho))];
+    else if (key === "variant") ids = [...new Set(rows.map((row) => row.variantName || "—"))];
+    else ids = [...new Set(rows.flatMap((row) => row.recipients))];
+    histFilters[key].forEach((id) => {
+      if (!ids.includes(id)) ids.push(id);
+    });
+    return ids.map((id) => ({
+      id,
+      label: key === "status" ? statusLabel(id) : key === "how" ? targetLabel(id === "manual" ? "all" : id) : id
+    }));
+  };
+  const visibleHistory = historyItems
+    .filter((row) => histMatch(row))
+    .slice()
+    .sort((a, b) => {
+      const dir = histSort.dir === "asc" ? 1 : -1;
+      if (histSort.key === "at") return (Date.parse(a.createdAt) - Date.parse(b.createdAt)) * dir;
+      const av =
+        histSort.key === "status"
+          ? statusLabel(a.status)
+          : histSort.key === "how"
+            ? targetLabel(a.target)
+            : histSort.key === "who"
+              ? histWho(a)
+              : histSort.key === "to"
+                ? a.recipients.join(", ")
+                : a.variantName || "";
+      const bv =
+        histSort.key === "status"
+          ? statusLabel(b.status)
+          : histSort.key === "how"
+            ? targetLabel(b.target)
+            : histSort.key === "who"
+              ? histWho(b)
+              : histSort.key === "to"
+                ? b.recipients.join(", ")
+                : b.variantName || "";
+      return String(av).localeCompare(String(bv), "ru") * dir;
+    });
+  const clickHistSort = (key: string) => {
+    if (histSortClicks === 0) {
+      setHistSortClicks(1);
+      setHistSort({ key, dir: "asc" });
+      return;
+    }
+    if (histSort.key !== key) {
+      setHistSortClicks(1);
+      setHistSort({ key, dir: key === "at" ? "desc" : "asc" });
+      return;
+    }
+    if (histSortClicks === 1) {
+      setHistSortClicks(2);
+      setHistSort({ key, dir: histSort.dir === "asc" ? "desc" : "asc" });
+      return;
+    }
+    setHistSortClicks(0);
+    setHistSort({ key: "at", dir: "desc" });
+  };
+  const histFilterDefs: { key: keyof typeof histFilters; label: string; search: string }[] = [
+    { key: "period", label: "Период отправки", search: "Найти дату" },
+    { key: "status", label: "Статус", search: "Найти статус" },
+    { key: "how", label: "Как", search: "Найти способ" },
+    { key: "who", label: "Кто", search: "Найти автора" },
+    { key: "variant", label: "Вариант", search: "Найти вариант" },
+    { key: "to", label: "Кому", search: "Найти адрес" }
+  ];
+  const histCols = [
+    { key: "status", label: "Статус" },
+    { key: "at", label: "Когда (МСК)" },
+    { key: "variant", label: "Вариант" },
+    { key: "how", label: "Как" },
+    { key: "who", label: "Кто" },
+    { key: "to", label: "Кому" }
+  ];
 
   return (
     <div className="mailDigestPage">
@@ -703,33 +802,18 @@ export function MailDigestView() {
       </section>
 
       <div className="sandboxesTabs" role="tablist" aria-label="Разделы рассылки">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={pageTab === "variants"}
-          className={pageTab === "variants" ? "sandboxesTab active" : "sandboxesTab"}
-          onClick={() => switchPageTab("variants")}
-        >
-          Варианты
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={pageTab === "history"}
-          className={pageTab === "history" ? "sandboxesTab active" : "sandboxesTab"}
-          onClick={() => switchPageTab("history")}
-        >
-          История отправок
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={pageTab === "registry"}
-          className={pageTab === "registry" ? "sandboxesTab active" : "sandboxesTab"}
-          onClick={() => switchPageTab("registry")}
-        >
-          Реестр буксировок
-        </button>
+        {(["variants", "history", "registry"] as const).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            aria-selected={pageTab === tab}
+            className={pageTab === tab ? "sandboxesTab active" : "sandboxesTab"}
+            onClick={() => switchPageTab(tab)}
+          >
+            {tab === "variants" ? "Варианты" : tab === "history" ? "История отправок" : "Реестр буксировок"}
+          </button>
+        ))}
       </div>
 
       {!smtpReady && listQ.data ? (
@@ -741,133 +825,96 @@ export function MailDigestView() {
       {pageTab === "registry" ? (
         <TowRegistryMailPanel />
       ) : pageTab === "history" ? (
-        <section className="card mailWizardCard">
-          <div className="mailWizardBody">
-            <div>
-              <strong>Отправленные рассылки</strong>
-              <div className="muted adminHint">
-                В журнале и ручные письма, и автоотправка по расписанию. Пустое письмо (нет изменений) тоже фиксируется.
-              </div>
-            </div>
-            <div className="mailHistoryFilters">
-              <div className="mailSeg" role="tablist" aria-label="Статус">
-                {(
-                  [
-                    ["all", "Все"],
-                    ["SENT", "Отправлено"],
-                    ["EMPTY", "Пусто"],
-                    ["FAILED", "Ошибка"]
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`mailSegBtn ${histStatus === id ? "mailSegBtnOn" : ""}`}
-                    onClick={() => setHistStatus(id)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <div className="mailSeg" role="tablist" aria-label="Способ">
-                {(
-                  [
-                    ["all", "Все способы"],
-                    ["manual", "Вручную"],
-                    ["schedule", "Расписание"],
-                    ["trigger", "Триггер"]
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`mailSegBtn ${histChannel === id ? "mailSegBtnOn" : ""}`}
-                    onClick={() => setHistChannel(id)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              {variants.length ? (
-                <select
-                  className="evInput"
-                  value={histVariantId}
-                  onChange={(e) => setHistVariantId(e.target.value)}
-                  aria-label="Вариант рассылки"
-                >
-                  <option value="all">Все варианты</option>
-                  {variants.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                    </option>
+        <section className="mailPanel mailHistPanel">
+          <div>
+            <h2>Отправленные рассылки</h2>
+            <div className="muted adminHint">В журнале ручные письма и автоотправка. Пустое письмо тоже фиксируется.</div>
+          </div>
+          <div className="mailHistFilters">
+            {histFilterDefs.map((def) => (
+              <label key={def.key} className={`mailHistFilter ${histFilters[def.key].length ? "mailHistFilterOn" : ""}`}>
+                <span>{def.label}</span>
+                <MultiSelectDropdown
+                  compact
+                  smartSearch
+                  searchable
+                  portal
+                  placeholder="все"
+                  searchPlaceholder={def.search}
+                  options={histOptions(def.key)}
+                  value={histFilters[def.key]}
+                  onChange={(next) => setHistFilters((prev) => ({ ...prev, [def.key]: next }))}
+                />
+              </label>
+            ))}
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setHistFilters({ period: [], status: [], how: [], who: [], to: [], variant: [] })}
+            >
+              Сбросить
+            </button>
+          </div>
+          {historyQ.isLoading ? <div className="muted">Загрузка…</div> : null}
+          {historyQ.error ? <div className="error">{String((historyQ.error as Error).message || historyQ.error)}</div> : null}
+          <div className="mailHistoryWrap">
+            <table className="mailHistoryTable mailHistTable">
+              <thead>
+                <tr>
+                  {histCols.map((col) => (
+                    <th key={col.key}>
+                      <button type="button" onClick={() => clickHistSort(col.key)}>
+                        {col.label}
+                        {histSort.key === col.key ? <span className="mailSortMark">{histSort.dir === "asc" ? "↑" : "↓"}</span> : null}
+                      </button>
+                    </th>
                   ))}
-                </select>
-              ) : null}
-            </div>
-            <div className="muted adminHint">
-              «Вручную» — отправка себе или всем. «Расписание» — по времени. «Триггер» — сразу после фиксации плана буксировок. Отправленный реестр тоже попадает в этот список.
-            </div>
-            {historyQ.isLoading ? <div className="muted">Загрузка…</div> : null}
-            {historyQ.error ? <div className="error">{String((historyQ.error as Error).message || historyQ.error)}</div> : null}
-            {historyQ.data?.items.length ? (
-              <div className="mailHistoryWrap">
-                <table className="mailHistoryTable">
-                  <thead>
-                    <tr>
-                      <th>Когда (МСК)</th>
-                      <th>Вариант</th>
-                      <th>Статус</th>
-                      <th>Как</th>
-                      <th>Кто</th>
-                      <th>Кому</th>
-                      <th>Тема</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {historyQ.data.items.map((row) => (
-                        <tr key={row.id}>
-                          <td>{formatMsk(row.createdAt)}</td>
-                          <td>{row.variantName || "—"}</td>
-                          <td>
-                            <span className={`mailHistStatus mailHistStatus_${row.status}`}>{statusLabel(row.status)}</span>
-                            {row.error ? <div className="muted">{row.error}</div> : null}
-                            {row.stats && "audits" in row.stats && row.stats.audits != null ? (
-                              <div className="muted">
-                                аудит {row.stats.audits}; +{row.stats.added} / переносов {row.stats.prolonged} / отмен{" "}
-                                {row.stats.cancelled}
-                              </div>
-                            ) : null}
-                            {row.stats && "rows" in row.stats && row.stats.rows != null ? (
-                              <div className="muted">строк реестра {row.stats.rows}</div>
-                            ) : null}
-                            {row.periodFrom && row.periodTo ? (
-                              <div className="muted">
-                                период {formatMskDay(row.periodFrom)} — {formatMskDay(row.periodTo)}
-                              </div>
-                            ) : null}
-                          </td>
-                          <td>{targetLabel(row.target)}</td>
-                          <td>{row.target === "schedule" || row.target === "trigger" ? "Система" : row.actorEmail || "—"}</td>
-                          <td>
-                            {row.recipients.length ? (
-                              <div className="muted">{row.recipients.join(", ")}</div>
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td>{row.subject}</td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : historyQ.data ? (
-              <div className="muted">Пока не было отправок по выбранным фильтрам.</div>
-            ) : null}
+                </tr>
+              </thead>
+              <tbody>
+                {visibleHistory.map((row) => (
+                  <tr key={row.id}>
+                    <td>
+                      <span className="mailHistStatus" data-tip={statusLabel(row.status)} aria-label={statusLabel(row.status)}>
+                        <span className={`mailHistDot mailHistDot_${row.status}`} />
+                      </span>
+                    </td>
+                    <td>
+                      {formatMsk(row.createdAt)}
+                      {row.error ? <div className="muted">{row.error}</div> : null}
+                      {row.stats && "audits" in row.stats && row.stats.audits != null ? (
+                        <div className="muted">
+                          аудит {row.stats.audits}; +{row.stats.added} / переносов {row.stats.prolonged} / отмен {row.stats.cancelled}
+                        </div>
+                      ) : null}
+                      {row.stats && "rows" in row.stats && row.stats.rows != null ? (
+                        <div className="muted">строк реестра {row.stats.rows}</div>
+                      ) : null}
+                      {row.periodFrom && row.periodTo ? (
+                        <div className="muted">
+                          период {formatMskDay(row.periodFrom)} — {formatMskDay(row.periodTo)}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td>{row.variantName || "—"}</td>
+                    <td>{targetLabel(row.target)}</td>
+                    <td>{histWho(row)}</td>
+                    <td className="muted">{row.recipients.length ? row.recipients.join(", ") : "—"}</td>
+                  </tr>
+                ))}
+                {historyQ.data && !visibleHistory.length ? (
+                  <tr>
+                    <td colSpan={6} className="muted">
+                      Пока не было отправок по выбранным фильтрам.
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
           </div>
         </section>
       ) : (
-        <>
+        <div className="mailWorkspace">
           {listQ.isLoading ? <div className="muted">Загрузка…</div> : null}
           {!listQ.isLoading && !variants.length ? (
             <div className="sandboxesEmpty">
@@ -876,747 +923,489 @@ export function MailDigestView() {
           ) : null}
 
           {variants.length ? (
-            <div className="mailVariantGrid">
-              {variants.map((v) => (
-                <button
-                  key={v.id}
-                  type="button"
-                  className={`mailVariantCard ${v.id === selectedVariantId ? "mailVariantCardOn" : ""}`}
-                  onClick={() => selectVariant(v.id)}
-                >
-                  <div className="mailVariantCardHead">
-                    <div className="mailVariantCardTitle">{v.name}</div>
-                    <span className={`mailStatusChip ${v.isActive ? "mailStatusChipOn" : "mailStatusChipOff"}`}>
-                      {v.isActive ? "Активна" : "Пауза"}
-                    </span>
-                  </div>
-                  {v.description ? <div className="mailVariantCardDesc">{v.description}</div> : null}
-                  <div className="mailVariantCardMeta">
-                    <span>{v.source === "tows" ? "Буксировки" : "План ТО"}</span>
-                    <span>{scheduleLabel(v)}</span>
-                    <span>{v.recipients.length ? `${v.recipients.length} получ.` : "без получателей"}</span>
+            <section className="mailPanel">
+              <div className="mailRailHead">
+                <span>Варианты {variants.length}</span>
+                <input
+                  className="evInput"
+                  value={variantQuery}
+                  onChange={(e) => setVariantQuery(e.target.value)}
+                  placeholder="Найти вариант"
+                />
+              </div>
+              <div className="mailVariantStrip">
+                {visibleVariants.map((v) => (
+                  <button
+                    key={v.id}
+                    type="button"
+                    className={`mailVariantChip ${v.id === selectedVariantId ? "mailVariantChipOn" : ""}`}
+                    onClick={() => selectVariant(v.id)}
+                  >
+                    <span className={`mailVariantDot ${v.isActive ? "mailVariantDotOn" : ""}`} />
                     <span>
-                      {v.lastSendAt
-                        ? `${statusLabel(v.lastSendStatus || "")} ${formatMsk(v.lastSendAt)}`
-                        : "ещё не отправлялась"}
+                      <span className="mailVariantChipName">{v.name}</span>
+                      <span className="mailVariantChipMeta">
+                        {v.source === "tows" ? "Буксировки" : "План ТО"} · {scheduleLabel(v)} ·{" "}
+                        {v.recipients.length ? `${v.recipients.length} получ.` : "без получателей"}
+                      </span>
                     </span>
-                  </div>
-                </button>
-              ))}
-            </div>
+                  </button>
+                ))}
+                {!visibleVariants.length ? <div className="mailVariantEmpty">По запросу вариантов нет.</div> : null}
+              </div>
+            </section>
           ) : null}
 
           {selected ? (
             <>
-              <nav className="mailWizardSteps" aria-label="Шаги рассылки">
-                {steps.map((s, i) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    className={`mailWizardStep ${wizardTab === s.id ? "mailWizardStepActive" : ""}`}
-                    onClick={() => setWizardTab(s.id)}
-                  >
-                    <span className="mailWizardNum">{s.n}</span>
-                    <span>{s.label}</span>
-                    {i < steps.length - 1 ? <span className="mailWizardLine" aria-hidden="true" /> : null}
-                  </button>
-                ))}
-              </nav>
+              <section className="mailPanel">
+                <div className="mailObjHead">
+                  <div>
+                    <h2>{name || selected.name}</h2>
+                    <div className="mailObjMeta">
+                      {source === "tows" ? "Буксировки" : "План ТО"} · {scheduleLabel({ scheduleMode, scheduleTime, scheduleWeekdays: weekdays, scheduleMonthDay: monthDay })} ·{" "}
+                      {recipients.length ? `${recipients.length} получ.` : "без получателей"} · {isActive ? "активна" : "пауза"}
+                    </div>
+                  </div>
+                  <span className={`mailStatusChip ${isActive ? "mailStatusChipOn" : "mailStatusChipOff"}`}>
+                    {isActive ? "Активна" : "Пауза"}
+                  </span>
+                </div>
+                <div className="mailCompactSteps" role="tablist" aria-label="Шаги рассылки">
+                  {steps.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className={`mailCompactStep ${wizardTab === s.id ? "mailCompactStepOn" : ""}`}
+                      onClick={() => setWizardTab(s.id)}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
 
-              <section className="card mailWizardCard">
                 {wizardTab === "what" ? (
-                  <div className="mailWizardBody">
-                    <div>
-                      <strong>Содержание письма</strong>
-                      <div className="muted adminHint">
-                        В рассылку попадают изменения рабочего контура. Тема письма совпадает с названием варианта.
+                  <>
+                    <div className="mailFormRow">
+                      <div className="mailFormLab">
+                        Источник<span className="mailFormHint">От него зависит остальная форма</span>
                       </div>
-                    </div>
-
-                    <label className="adminField">
-                      <span className="muted">Название / тема письма</span>
-                      <input
-                        className="evInput"
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        aria-label="Название рассылки"
-                        placeholder="Название рассылки"
-                      />
-                    </label>
-                    <label className="adminField adminFieldGrow">
-                      <span className="muted">Описание (необязательно)</span>
-                      <textarea
-                        className="mailDigestDesc"
-                        rows={2}
-                        value={description}
-                        onChange={(e) => setDescription(e.target.value)}
-                        placeholder="Для чего этот вариант, кому уходит"
-                      />
-                    </label>
-
-                    <div>
-                      <strong>Источник</strong>
-                      <div className="muted adminHint">От него зависит, что попадает в письмо. Позже сюда можно добавить другие источники.</div>
-                    </div>
-                    <div className="mailPeriodGrid">
-                      <button
-                        type="button"
-                        className={`mailChoiceCard ${source === "plan" ? "mailChoiceCardOn" : ""}`}
-                        onClick={() => {
-                          setSource("plan");
-                          resetPreview();
-                        }}
-                      >
-                        <span className="mailChoiceTitle">Изменения плана ТО</span>
-                        <span className="muted">События, переносы и отмены</span>
-                      </button>
-                      <button
-                        type="button"
-                        className={`mailChoiceCard ${source === "tows" ? "mailChoiceCardOn" : ""}`}
-                        onClick={() => {
-                          setSource("tows");
-                          resetPreview();
-                        }}
-                      >
-                        <span className="mailChoiceTitle">Буксировки</span>
-                        <span className="muted">Зафиксированный реестр и Excel</span>
-                      </button>
-                    </div>
-
-                    <div className="mailPeriodGrid">
-                      {PERIODS.map((p) => {
-                        const disabled = scheduleMode !== "manual" && p.id === "custom";
-                        const checked = effectivePeriod === p.id;
-                        return (
+                      <div className="mailFormCtrl">
+                        <div className="mailSegCompact">
                           <button
-                            key={p.id}
                             type="button"
-                            className={`mailChoiceCard ${checked ? "mailChoiceCardOn" : ""}`}
-                            disabled={disabled}
+                            className={source === "plan" ? "mailSegCompactOn" : ""}
                             onClick={() => {
-                              setPeriodMode(p.id);
+                              setSource("plan");
                               resetPreview();
                             }}
                           >
-                            <span className="mailChoiceTitle">{p.title}</span>
-                            <span className="muted">{p.hint}</span>
+                            План ТО
                           </button>
-                        );
-                      })}
-                    </div>
-
-                    {effectivePeriod === "custom" ? (
-                      <div className="adminFormRow adminFormRowWrap">
-                        <label className="adminField">
-                          <span className="muted">с</span>
-                          <input
-                            type="date"
-                            value={fromDate}
-                            onChange={(e) => {
-                              setFromDate(e.target.value);
-                              resetPreview();
-                            }}
-                          />
-                        </label>
-                        <label className="adminField">
-                          <span className="muted">по</span>
-                          <input
-                            type="date"
-                            value={toDate}
-                            onChange={(e) => {
-                              setToDate(e.target.value);
-                              resetPreview();
-                            }}
-                          />
-                        </label>
-                      </div>
-                    ) : null}
-
-                    {scheduleMode !== "manual" && periodMode === "custom" ? (
-                      <div className="muted adminHint">Для расписания произвольный период недоступен — берём последние 7 дней.</div>
-                    ) : null}
-
-                    {source === "tows" ? (
-                      <div className="muted adminHint">Письмо строится из зафиксированного реестра: группы по ангарам и вложение Excel. Поля изменений плана для этого источника не используются.</div>
-                    ) : null}
-                    {source === "plan" ? (
-                    <>
-                    <div>
-                      <strong>Какие правки</strong>
-                      <div className="muted adminHint">
-                        Системные переводы статусов по умолчанию не входят. «Только ручные» убирает импорт, массовое планирование и перенос из песочницы.
-                      </div>
-                    </div>
-                    <div className="mailSeg" role="group" aria-label="Набор правок">
-                      <button
-                        type="button"
-                        className={`mailSegBtn ${sameOrigins(origins, ["manual"]) ? "mailSegBtnOn" : ""}`}
-                        onClick={() => {
-                          setOrigins(["manual"]);
-                          resetPreview();
-                        }}
-                      >
-                        Только ручные
-                      </button>
-                      <button
-                        type="button"
-                        className={`mailSegBtn ${sameOrigins(origins, DEFAULT_DIGEST_ORIGINS) ? "mailSegBtnOn" : ""}`}
-                        onClick={() => {
-                          setOrigins(DEFAULT_DIGEST_ORIGINS);
-                          resetPreview();
-                        }}
-                      >
-                        Без системы
-                      </button>
-                      <button
-                        type="button"
-                        className={`mailSegBtn ${sameOrigins(origins, ALL_DIGEST_ORIGINS) ? "mailSegBtnOn" : ""}`}
-                        onClick={() => {
-                          setOrigins(ALL_DIGEST_ORIGINS);
-                          resetPreview();
-                        }}
-                      >
-                        Все источники
-                      </button>
-                    </div>
-                    <div className="mailPeriodGrid" role="group" aria-label="Источник правки">
-                      {DIGEST_ORIGINS.map((item) => {
-                        const on = origins.includes(item.id);
-                        return (
                           <button
-                            key={item.id}
                             type="button"
-                            className={`mailChoiceCard ${on ? "mailChoiceCardOn" : ""}`}
-                            aria-pressed={on}
+                            className={source === "tows" ? "mailSegCompactOn" : ""}
                             onClick={() => {
-                              const next = on ? origins.filter((id) => id !== item.id) : [...origins, item.id];
-                              setOrigins(next);
+                              setSource("tows");
                               resetPreview();
                             }}
                           >
-                            <span className="mailChoiceTitle">{item.title}</span>
-                            <span className="muted">{item.hint}</span>
+                            Буксировки
                           </button>
-                        );
-                      })}
-                    </div>
-                    {origins.length === 0 ? (
-                      <div className="muted adminHint">Выберите хотя бы один источник правок.</div>
-                    ) : null}
-                    <div>
-                      <strong>Автор</strong>
-                      <div className="muted adminHint">Можно оставить только события, которые меняли вы.</div>
-                    </div>
-                    <div className="mailSeg" role="group" aria-label="Автор правок">
-                      <button
-                        type="button"
-                        className={`mailSegBtn ${!mineOnly ? "mailSegBtnOn" : ""}`}
-                        onClick={() => {
-                          setMineOnly(false);
-                          resetPreview();
-                        }}
-                      >
-                        Все авторы
-                      </button>
-                      <button
-                        type="button"
-                        className={`mailSegBtn ${mineOnly ? "mailSegBtnOn" : ""}`}
-                        onClick={() => {
-                          setMineOnly(true);
-                          resetPreview();
-                        }}
-                      >
-                        Только мои правки
-                      </button>
-                    </div>
-                    </>
-                    ) : null}
-                    {source === "plan" ? (
-                    <>
-                    <div>
-                      <strong>Поля письма</strong>
-                      <div className="muted adminHint">
-                        «Борт» — бортовой номер (название), не серийный код. Код борта и код типа ВС (ICAO) можно добавить отдельно.
+                        </div>
                       </div>
                     </div>
-                    <div className="mailChipRow">
-                      {columns.map((key, idx) => {
-                        const def = columnCatalog.find((c) => c.key === key);
-                        return (
-                          <span key={key} className="mailChip mailFieldChip" title={def?.hint}>
-                            {def?.label ?? key}
-                            <button type="button" className="mailChipRemove" disabled={idx === 0} onClick={() => moveColumn(idx, -1)} aria-label="Выше">
-                              ↑
-                            </button>
-                            <button
-                              type="button"
-                              className="mailChipRemove"
-                              disabled={idx === columns.length - 1}
-                              onClick={() => moveColumn(idx, 1)}
-                              aria-label="Ниже"
-                            >
-                              ↓
-                            </button>
-                            <button
-                              type="button"
-                              className="mailChipRemove"
-                              disabled={columns.length <= 1}
-                              aria-label={`Убрать ${def?.label ?? key}`}
-                              onClick={() => setColumns((prev) => prev.filter((x) => x !== key))}
-                            >
-                              ×
-                            </button>
-                          </span>
-                        );
-                      })}
-                    </div>
-                    <div className="reportFieldPick mailColumnPick">
-                      <input
-                        className="evInput"
-                        value={columnDraft}
-                        placeholder="Набрать поле: борт, тип ВС, код борта…"
-                        onFocus={() => setColumnPickOpen(true)}
-                        onChange={(e) => {
-                          setColumnDraft(e.target.value);
-                          setColumnPickOpen(true);
-                          setColumnPickIndex(0);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "ArrowDown" && columnSuggestions.length) {
-                            e.preventDefault();
-                            setColumnPickIndex((i) => (i + 1) % columnSuggestions.length);
-                            return;
-                          }
-                          if (e.key === "ArrowUp" && columnSuggestions.length) {
-                            e.preventDefault();
-                            setColumnPickIndex((i) => (i - 1 + columnSuggestions.length) % columnSuggestions.length);
-                            return;
-                          }
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            submitColumnPick(columnPickOpen && columnSuggestions.length > 0);
-                          }
-                        }}
-                      />
-                      <button type="button" className="btn" disabled={!columnDraft.trim()} onClick={() => submitColumnPick(false)}>
-                        Добавить
-                      </button>
-                      {remainingColumns.length ? (
-                        <select
-                          className="evInput"
-                          value=""
-                          onChange={(e) => {
-                            if (e.target.value) addDigestColumns([e.target.value]);
-                          }}
-                          aria-label="Добавить поле из списка"
-                        >
-                          <option value="">Ещё поле…</option>
-                          {remainingColumns.map((c) => (
-                            <option key={c.key} value={c.key}>
-                              {c.label}
-                            </option>
-                          ))}
-                        </select>
-                      ) : null}
-                      {columnPickOpen && columnSuggestions.length > 0 ? (
-                        <div className="reportFieldPickMenu" role="listbox">
-                          {columnSuggestions.map((f, idx) => (
-                            <button
-                              key={f.key}
-                              type="button"
-                              role="option"
-                              className={`reportFieldPickOption${idx === columnPickIndex ? " reportFieldPickOptionOn" : ""}`}
-                              onMouseEnter={() => setColumnPickIndex(idx)}
-                              onClick={() => addDigestColumns([f.key])}
-                            >
-                              <span>{f.label}</span>
-                            </button>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                    </>
-                    ) : null}
-
-                    {source === "plan" ? (
-                    <label className="adminField adminFieldGrow">
-                      <span className="muted">Комментарий в начале письма</span>
-                      <textarea
-                        rows={3}
-                        value={letterNote}
-                        onChange={(e) => setLetterNote(e.target.value)}
-                        placeholder="Необязательный текст перед таблицей изменений"
-                        style={{ width: "100%", resize: "vertical" }}
-                      />
-                    </label>
-                    ) : null}
-
-                    <div className="adminFormRow">
-                      <button
-                        className="btn"
-                        disabled={previewM.isPending || (source === "plan" && origins.length === 0)}
-                        onClick={() => previewM.mutate({})}
-                      >
-                        Предпросмотр
-                      </button>
-                    </div>
-
-                    {previewM.error ? <div className="error">{String(previewM.error.message || previewM.error)}</div> : null}
-                    {previewStats ? (
-                      <div className="muted">
-                        Аудит: {previewStats.audits}; операторов: {previewStats.operators}; продлений: {previewStats.prolonged};
-                        отмен: {previewStats.cancelled}; добавлено: {previewStats.added}; прочих сдвигов: {previewStats.otherChanges}
-                        {source === "plan" && previewRows.length
-                          ? `; в письме ${selectedPreviewCount} из ${previewRows.length}`
-                          : ""}
+                    <div className="mailFormRow">
+                      <div className="mailFormLab">
+                        Тема письма<span className="mailFormHint">Совпадает с названием варианта</span>
                       </div>
-                    ) : null}
-
-                    {source === "plan" && previewReady && previewRows.length ? (
-                      <div className="mailDigestPick">
-                        <div>
-                          <strong>Что войдёт в письмо</strong>
-                          <div className="muted adminHint">
-                            Снимите галочки у событий, которые не нужно рассылать. Письмо ниже пересоберётся по отмеченным строкам.
-                          </div>
-                        </div>
-                        {!mineOnly && previewActors.length > 1 ? (
-                          <div className="mailSeg mailDigestActorSeg" role="group" aria-label="Кто изменил">
-                            <button
-                              type="button"
-                              className={`mailSegBtn ${actorFilter == null ? "mailSegBtnOn" : ""}`}
-                              onClick={() => {
-                                setActorFilter(null);
-                                previewM.mutate({ actors: null, keepActors: true });
-                              }}
-                            >
-                              Все авторы
-                            </button>
-                            {previewActors.map((actor) => {
-                              const on =
-                                actorFilter == null ||
-                                actorFilter.some((item) => item.toLowerCase() === actor.toLowerCase());
+                      <div className="mailFormCtrl">
+                        <input className="evInput" value={name} onChange={(e) => setName(e.target.value)} aria-label="Название рассылки" />
+                      </div>
+                    </div>
+                    <div className="mailFormRow">
+                      <div className="mailFormLab">
+                        Описание<span className="mailFormHint">Необязательно</span>
+                      </div>
+                      <div className="mailFormCtrl">
+                        <input className="evInput" value={description} onChange={(e) => setDescription(e.target.value)} />
+                      </div>
+                    </div>
+                    <div className="mailFormRow">
+                      <div className="mailFormLab">
+                        Период<span className="mailFormHint">Календарь по Москве</span>
+                      </div>
+                      <div className="mailFormCtrl">
+                        <div className="mailPeriodRow">
+                          <div className="mailSegCompact">
+                            {PERIODS.map((p) => {
+                              const disabled = scheduleMode !== "manual" && p.id === "custom";
                               return (
                                 <button
-                                  key={actor}
+                                  key={p.id}
                                   type="button"
-                                  className={`mailSegBtn ${on ? "mailSegBtnOn" : ""}`}
+                                  disabled={disabled}
+                                  className={effectivePeriod === p.id ? "mailSegCompactOn" : ""}
                                   onClick={() => {
-                                    const current = actorFilter ?? previewActors;
-                                    const next = current.some((item) => item.toLowerCase() === actor.toLowerCase())
-                                      ? current.filter((item) => item.toLowerCase() !== actor.toLowerCase())
-                                      : [...current, actor];
-                                    const normalized = next.length === previewActors.length ? null : next;
-                                    setActorFilter(normalized);
-                                    previewM.mutate({ actors: normalized, keepActors: true });
+                                    setPeriodMode(p.id);
+                                    resetPreview();
                                   }}
                                 >
-                                  {actor}
+                                  {p.id === "today" ? "Сегодня" : p.id === "last1" ? "Вчера" : p.id === "last7" ? "7 дней" : p.id === "last30" ? "30 дней" : "Свой"}
                                 </button>
                               );
                             })}
                           </div>
-                        ) : null}
-                        <div className="mailDigestPickToolbar">
-                          <label className="mailDigestPickAll">
-                            <input
-                              type="checkbox"
-                              checked={allVisibleSelected}
-                              onChange={(e) =>
-                                refreshLetterForSelection(
-                                  setDigestSelectionAll(visiblePreviewRows, e.target.checked, rowSelected)
-                                )
-                              }
-                            />
-                            <span>{pickQuery.trim() ? "Выделить найденные" : "Выделить все"}</span>
-                          </label>
-                          <input
-                            className="evInput mailDigestPickSearch"
-                            value={pickQuery}
-                            onChange={(e) => setPickQuery(e.target.value)}
-                            placeholder="Найти борт, работы или автора"
-                            aria-label="Найти событие в предпросмотре"
-                          />
-                          <div className="mailSeg" role="group" aria-label="Тип изменения">
-                            {KIND_PICK.map((kind) => {
-                              const on = digestKindFullySelected(previewRows, rowSelected, kind.id);
-                              const count = previewRows.filter((row) => row.kind === kind.id).length;
-                              if (!count) return null;
-                              return (
-                                <button
-                                  key={kind.id}
-                                  type="button"
-                                  className={`mailSegBtn ${on ? "mailSegBtnOn" : ""}`}
-                                  onClick={() =>
-                                    refreshLetterForSelection(setDigestSelectionByKind(previewRows, rowSelected, kind.id, !on))
-                                  }
-                                >
-                                  {kind.label} · {count}
-                                </button>
-                              );
-                            })}
-                          </div>
+                          {effectivePeriod === "custom" ? (
+                            <div className="mailCustomDates">
+                              <span className="muted">с</span>
+                              <input
+                                type="date"
+                                value={fromDate}
+                                onChange={(e) => {
+                                  setFromDate(e.target.value);
+                                  resetPreview();
+                                }}
+                              />
+                              <span className="muted">по</span>
+                              <input
+                                type="date"
+                                value={toDate}
+                                onChange={(e) => {
+                                  setToDate(e.target.value);
+                                  resetPreview();
+                                }}
+                              />
+                            </div>
+                          ) : null}
                         </div>
-                        <div className="mailDigestPickWrap">
-                          <table className="mailDigestPickTable">
-                            <thead>
-                              <tr>
-                                <th></th>
-                                <th>Тип</th>
-                                <th>Источник</th>
-                                <th>Борт</th>
-                                <th>Работы</th>
-                                <th>Изменение</th>
-                                <th>Когда</th>
-                                <th>Кто</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {visiblePreviewRows.length === 0 ? (
-                                <tr>
-                                  <td colSpan={8} className="muted">
-                                    По этому запросу событий нет.
-                                  </td>
-                                </tr>
-                              ) : null}
-                              {visiblePreviewRows.map((row) => (
-                                <tr key={row.eventId} className={rowSelected[row.eventId] ? "" : "mailDigestPickOff"}>
-                                  <td>
+                        {scheduleMode !== "manual" && periodMode === "custom" ? (
+                          <div className="muted">Для расписания произвольный период недоступен — берём последние 7 дней.</div>
+                        ) : null}
+                      </div>
+                    </div>
+                    {source === "tows" ? (
+                      <div className="mailFormRow">
+                        <div className="mailFormLab">Реестр</div>
+                        <div className="mailFormCtrl muted">Письмо строится из зафиксированного реестра: группы по ангарам и вложение Excel.</div>
+                      </div>
+                    ) : null}
+                    {source === "plan" ? (
+                      <>
+                        <div className="mailFormRow">
+                          <div className="mailFormLab">
+                            Какие правки<span className="mailFormHint">Система по умолчанию выключена</span>
+                          </div>
+                          <div className="mailFormCtrl">
+                            <div className="mailSegCompact">
+                              <button
+                                type="button"
+                                className={sameOrigins(origins, ["manual"]) ? "mailSegCompactOn" : ""}
+                                onClick={() => {
+                                  setOrigins(["manual"]);
+                                  resetPreview();
+                                }}
+                              >
+                                Только ручные
+                              </button>
+                              <button
+                                type="button"
+                                className={sameOrigins(origins, DEFAULT_DIGEST_ORIGINS) ? "mailSegCompactOn" : ""}
+                                onClick={() => {
+                                  setOrigins(DEFAULT_DIGEST_ORIGINS);
+                                  resetPreview();
+                                }}
+                              >
+                                Без системы
+                              </button>
+                              <button
+                                type="button"
+                                className={sameOrigins(origins, ALL_DIGEST_ORIGINS) ? "mailSegCompactOn" : ""}
+                                onClick={() => {
+                                  setOrigins(ALL_DIGEST_ORIGINS);
+                                  resetPreview();
+                                }}
+                              >
+                                Все
+                              </button>
+                            </div>
+                            <div className="mailCheckRow">
+                              {DIGEST_ORIGINS.map((item) => {
+                                const on = origins.includes(item.id);
+                                return (
+                                  <label key={item.id} className={`mailCheckChip ${on ? "mailCheckChipOn" : ""}`}>
                                     <input
                                       type="checkbox"
-                                      checked={Boolean(rowSelected[row.eventId])}
-                                      aria-label={`Включить ${row.aircraftName} ${row.title}`}
-                                      onChange={(e) =>
-                                        refreshLetterForSelection({ ...rowSelected, [row.eventId]: e.target.checked })
-                                      }
+                                      checked={on}
+                                      onChange={() => {
+                                        const next = on ? origins.filter((id) => id !== item.id) : [...origins, item.id];
+                                        setOrigins(next);
+                                        resetPreview();
+                                      }}
                                     />
-                                  </td>
-                                  <td>
-                                    <span className={`mailDigestKind mailDigestKind_${row.kind}`}>
-                                      {KIND_PICK.find((k) => k.id === row.kind)?.label ?? row.kind}
-                                    </span>
-                                  </td>
-                                  <td>
-                                    <span className="mailDigestOrigin">
-                                      {DIGEST_ORIGINS.find((item) => item.id === row.origin)?.title ?? "Ручные"}
-                                    </span>
-                                  </td>
-                                  <td>
-                                    <b>{row.aircraftName}</b>
-                                    {row.aircraftTypeName ? <div className="muted">{row.aircraftTypeName}</div> : null}
-                                  </td>
-                                  <td>{row.title || "—"}</td>
-                                  <td>
-                                    {row.detail}
-                                    {row.previous ? <div className="muted">ранее {row.previous}</div> : null}
-                                  </td>
-                                  <td>{row.changedAt ? formatMsk(row.changedAt) : "—"}</td>
-                                  <td className="muted">{row.actors.join(", ") || "—"}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                                    {item.title}
+                                  </label>
+                                );
+                              })}
+                            </div>
+                            {origins.length === 0 ? <div className="muted">Выберите хотя бы один источник правок.</div> : null}
+                          </div>
                         </div>
-                      </div>
-                    ) : null}
-
-                    {outgoing.html ? (
-                      <div className="adminMailPreview">
-                        <div className="muted" style={{ marginBottom: 8 }}>
-                          Превью письма — так его увидят получатели
+                        <div className="mailFormRow">
+                          <div className="mailFormLab">Автор</div>
+                          <div className="mailFormCtrl">
+                            <div className="mailSegCompact">
+                              <button
+                                type="button"
+                                className={!mineOnly ? "mailSegCompactOn" : ""}
+                                onClick={() => {
+                                  setMineOnly(false);
+                                  resetPreview();
+                                }}
+                              >
+                                Все авторы
+                              </button>
+                              <button
+                                type="button"
+                                className={mineOnly ? "mailSegCompactOn" : ""}
+                                onClick={() => {
+                                  setMineOnly(true);
+                                  resetPreview();
+                                }}
+                              >
+                                Только мои правки
+                              </button>
+                            </div>
+                          </div>
                         </div>
-                        <div className="adminMailPreviewFrame" dangerouslySetInnerHTML={{ __html: outgoing.html }} />
-                      </div>
-                    ) : previewReady ? (
-                      <div className="muted">
-                        {source === "tows"
-                          ? previewText || "Нет зафиксированного реестра за выбранный период."
-                          : "За период нет строк для таблицы. Напишите текст ниже — уйдёт он."}
-                      </div>
-                    ) : (
-                      <div className="muted">
-                        {source === "tows"
-                          ? "Нажмите «Предпросмотр», чтобы проверить, есть ли зафиксированный реестр за период."
-                          : "Нажмите «Предпросмотр», чтобы собрать изменения за период. Затем отметьте, какие события войдут в письмо."}
-                      </div>
-                    )}
-
-                    {source === "plan" && (previewReady || textDirty) ? (
-                      <label className="adminField adminFieldGrow">
-                        <span className="muted">Текст письма — можно изменить перед отправкой</span>
-                        <textarea
-                          rows={10}
-                          value={draftText}
-                          onChange={(e) => {
-                            const next = e.target.value;
-                            setDraftText(next);
-                            setTextDirty(next !== previewText);
-                          }}
-                          style={{ width: "100%", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", resize: "vertical" }}
-                        />
-                        {textDirty ? (
-                          <span className="mailLetterEditNote">
-                            Текст изменён: уйдёт эта версия, без таблицы.{" "}
-                            <button
-                              type="button"
-                              className="profileTextLink"
-                              onClick={() => {
-                                setDraftText(previewText);
-                                setTextDirty(false);
-                              }}
-                            >
-                              Вернуть автоматический текст
-                            </button>
-                          </span>
-                        ) : previewText.trim() ? (
-                          <span className="muted">Пока текст не трогали, в письме останется таблица изменений.</span>
-                        ) : (
-                          <span className="muted">Поле пустое: без комментария такое письмо не уйдёт.</span>
-                        )}
-                      </label>
+                        <div className="mailFormRow">
+                          <div className="mailFormLab">
+                            Поля письма<span className="mailFormHint">Все столбцы таблицы Гантта и поля изменения</span>
+                          </div>
+                          <div className="mailFormCtrl">
+                            <div className="mailChipRow">
+                              {columns.map((key, idx) => {
+                                const def = columnCatalog.find((c) => c.key === key);
+                                return (
+                                  <span key={key} className="mailChip mailFieldChip" title={def?.hint}>
+                                    {def?.label ?? key}
+                                    <button type="button" className="mailChipRemove" disabled={idx === 0} onClick={() => moveColumn(idx, -1)}>
+                                      ↑
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="mailChipRemove"
+                                      disabled={idx === columns.length - 1}
+                                      onClick={() => moveColumn(idx, 1)}
+                                    >
+                                      ↓
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="mailChipRemove"
+                                      disabled={columns.length <= 1}
+                                      onClick={() => setColumns((prev) => prev.filter((x) => x !== key))}
+                                    >
+                                      ×
+                                    </button>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                            <div className="mailFieldPick">
+                              <input
+                                className="evInput"
+                                value={columnDraft}
+                                placeholder="Умный поиск: борт, ангар, слот, столбец K…"
+                                onChange={(e) => setColumnDraft(e.target.value)}
+                              />
+                              <div className="mailFieldPickBar">
+                                <span className="muted">
+                                  {columns.length} выбрано · {visibleColumns.length} в списке
+                                </span>
+                                <button type="button" className="btn" onClick={() => addDigestColumns(visibleColumns.map((item) => item.key))}>
+                                  Отметить найденные
+                                </button>
+                                <button type="button" className="btn" onClick={() => setColumns(DEFAULT_COLUMNS)}>
+                                  Снять все
+                                </button>
+                              </div>
+                              <div className="mailFieldPickList" role="listbox" aria-multiselectable="true" aria-label="Поля письма">
+                                {visibleColumns.map((item) => {
+                                  const on = columns.includes(item.key);
+                                  return (
+                                    <label key={item.key} className={`mailFieldOpt ${on ? "mailFieldOptOn" : ""}`}>
+                                      <input type="checkbox" checked={on} onChange={() => toggleDigestColumn(item.key)} />
+                                      <span>{item.label}</span>
+                                      <small>{item.hint}</small>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="mailFormRow">
+                          <div className="mailFormLab">
+                            Комментарий<span className="mailFormHint">Текст перед таблицей</span>
+                          </div>
+                          <div className="mailFormCtrl">
+                            <textarea
+                              className="mailDigestDesc"
+                              rows={2}
+                              value={letterNote}
+                              onChange={(e) => setLetterNote(e.target.value)}
+                              placeholder="Необязательный текст перед таблицей изменений"
+                            />
+                          </div>
+                        </div>
+                      </>
                     ) : null}
-                  </div>
+                    <div className="mailFormRow">
+                      <div className="mailFormLab">Предпросмотр</div>
+                      <div className="mailFormCtrl">
+                        <button
+                          className="btn"
+                          disabled={previewM.isPending || (source === "plan" && origins.length === 0)}
+                          onClick={() => previewM.mutate({})}
+                        >
+                          Собрать письмо
+                        </button>
+                        {previewM.error ? <div className="error">{String(previewM.error.message || previewM.error)}</div> : null}
+                      </div>
+                    </div>
+                  </>
                 ) : null}
 
                 {wizardTab === "when" ? (
-                  <div className="mailWizardBody">
-                    <div>
-                      <strong>Отправка</strong>
-                      <div className="muted adminHint">Время указывается по Москве (MSK). На паузе расписание этого варианта не срабатывает.</div>
-                    </div>
-
-                    <div className="mailPeriodGrid">
-                      <button
-                        type="button"
-                        className={`mailChoiceCard ${scheduleMode === "manual" ? "mailChoiceCardOn" : ""}`}
-                        onClick={() => setScheduleMode("manual")}
-                      >
-                        <span className="mailChoiceTitle">Только вручную</span>
-                        <span className="muted">Кнопка «Отправить» внизу экрана</span>
-                      </button>
-                      <button
-                        type="button"
-                        className={`mailChoiceCard ${scheduleMode === "daily" || scheduleMode === "weekly" || scheduleMode === "monthly" ? "mailChoiceCardOn" : ""}`}
-                        onClick={() => setScheduleMode(scheduleMode === "daily" || scheduleMode === "weekly" || scheduleMode === "monthly" ? scheduleMode : "daily")}
-                      >
-                        <span className="mailChoiceTitle">По расписанию</span>
-                        <span className="muted">День, неделя или месяц</span>
-                      </button>
-                      <button
-                        type="button"
-                        className={`mailChoiceCard ${scheduleMode === "trigger" ? "mailChoiceCardOn" : ""}`}
-                        onClick={() => setScheduleMode("trigger")}
-                      >
-                        <span className="mailChoiceTitle">По триггеру</span>
-                        <span className="muted">Для буксировок — сразу после фиксации плана</span>
-                      </button>
-                    </div>
-
-                    {scheduleMode === "trigger" ? (
-                      <div className="muted adminHint">
-                        {source === "tows"
-                          ? "Письмо уйдёт само, когда в РМ «Буксировки» зафиксируют план. Получатели берутся из шага «Кому»."
-                          : "Триггер для изменений плана ТО пока не подключён. Для этого источника используйте расписание."}
+                  <>
+                    <div className="mailFormRow">
+                      <div className="mailFormLab">
+                        Отправка<span className="mailFormHint">Время по Москве</span>
                       </div>
-                    ) : null}
-
-                    {scheduleMode === "daily" || scheduleMode === "weekly" || scheduleMode === "monthly" ? (
-                      <>
-                        <div className="mailSeg" role="tablist" aria-label="Периодичность">
-                          {(
-                            [
-                              ["daily", "День"],
-                              ["weekly", "Неделя"],
-                              ["monthly", "Месяц"]
-                            ] as const
-                          ).map(([id, label]) => (
-                            <button
-                              key={id}
-                              type="button"
-                              className={`mailSegBtn ${scheduleMode === id ? "mailSegBtnOn" : ""}`}
-                              onClick={() => setScheduleMode(id)}
-                            >
-                              {label}
-                            </button>
-                          ))}
+                      <div className="mailFormCtrl">
+                        <div className="mailSegCompact">
+                          <button type="button" className={scheduleMode === "manual" ? "mailSegCompactOn" : ""} onClick={() => setScheduleMode("manual")}>
+                            Вручную
+                          </button>
+                          <button
+                            type="button"
+                            className={scheduleMode === "daily" || scheduleMode === "weekly" || scheduleMode === "monthly" ? "mailSegCompactOn" : ""}
+                            onClick={() => setScheduleMode(scheduleMode === "daily" || scheduleMode === "weekly" || scheduleMode === "monthly" ? scheduleMode : "daily")}
+                          >
+                            По расписанию
+                          </button>
+                          <button type="button" className={scheduleMode === "trigger" ? "mailSegCompactOn" : ""} onClick={() => setScheduleMode("trigger")}>
+                            По триггеру
+                          </button>
                         </div>
-
-                        {scheduleMode === "weekly" ? (
-                          <div className="mailWeekdays">
-                            {WEEKDAYS.map((d) => (
+                        {scheduleMode === "trigger" ? (
+                          <div className="muted">
+                            {source === "tows"
+                              ? "Письмо уйдёт само, когда в РМ «Буксировки» зафиксируют план."
+                              : "Триггер для изменений плана ТО пока не подключён. Для этого источника используйте расписание."}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                    {scheduleMode === "daily" || scheduleMode === "weekly" || scheduleMode === "monthly" ? (
+                      <div className="mailFormRow">
+                        <div className="mailFormLab">Периодичность</div>
+                        <div className="mailFormCtrl">
+                          <div className="mailSegCompact">
+                            {(
+                              [
+                                ["daily", "День"],
+                                ["weekly", "Неделя"],
+                                ["monthly", "Месяц"]
+                              ] as const
+                            ).map(([id, label]) => (
                               <button
-                                key={d.id}
+                                key={id}
                                 type="button"
-                                className={`mailWeekday ${weekdays.includes(d.id) ? "mailWeekdayOn" : ""}`}
-                                onClick={() =>
-                                  setWeekdays((prev) =>
-                                    prev.includes(d.id) ? prev.filter((x) => x !== d.id) : [...prev, d.id].sort((a, b) => a - b)
-                                  )
-                                }
+                                className={scheduleMode === id ? "mailSegCompactOn" : ""}
+                                onClick={() => setScheduleMode(id)}
                               >
-                                {d.label}
+                                {label}
                               </button>
                             ))}
                           </div>
-                        ) : null}
-
-                        {scheduleMode === "monthly" ? (
+                          {scheduleMode === "weekly" ? (
+                            <div className="mailWeekdays">
+                              {WEEKDAYS.map((d) => (
+                                <button
+                                  key={d.id}
+                                  type="button"
+                                  className={`mailWeekday ${weekdays.includes(d.id) ? "mailWeekdayOn" : ""}`}
+                                  onClick={() =>
+                                    setWeekdays((prev) =>
+                                      prev.includes(d.id) ? prev.filter((x) => x !== d.id) : [...prev, d.id].sort((a, b) => a - b)
+                                    )
+                                  }
+                                >
+                                  {d.label}
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
+                          {scheduleMode === "monthly" ? (
+                            <label className="adminField">
+                              <span className="muted">Число месяца</span>
+                              <DraftNumberInput min={1} max={28} value={monthDay} onChange={setMonthDay} />
+                            </label>
+                          ) : null}
                           <label className="adminField">
-                            <span className="muted">Число месяца</span>
-                            <DraftNumberInput min={1} max={28} value={monthDay} onChange={setMonthDay} />
+                            <span className="muted">Время (МСК)</span>
+                            <input type="time" value={scheduleTime} onChange={(e) => setScheduleTime(e.target.value || "09:00")} />
                           </label>
-                        ) : null}
-
-                        <label className="adminField">
-                          <span className="muted">Время (МСК)</span>
-                          <input type="time" value={scheduleTime} onChange={(e) => setScheduleTime(e.target.value || "09:00")} />
-                        </label>
-                      </>
+                        </div>
+                      </div>
                     ) : null}
-
-                    <SwitchToggle
-                      checked={isActive}
-                      onChange={(next) => {
-                        setIsActive(next);
-                        toggleActiveM.mutate(next);
-                      }}
-                      label={isActive ? "Вариант активен" : "Вариант на паузе"}
-                      hint="На паузе письма по расписанию этого варианта не уходят"
-                    />
-                  </div>
+                    <div className="mailFormRow">
+                      <div className="mailFormLab">Состояние</div>
+                      <div className="mailFormCtrl">
+                        <SwitchToggle
+                          checked={isActive}
+                          onChange={(next) => {
+                            setIsActive(next);
+                            toggleActiveM.mutate(next);
+                          }}
+                          label={isActive ? "Вариант активен" : "Вариант на паузе"}
+                          hint="На паузе письма по расписанию этого варианта не уходят"
+                        />
+                      </div>
+                    </div>
+                  </>
                 ) : null}
 
                 {wizardTab === "who" ? (
-                  <div className="mailWizardBody">
-                    <div>
-                      <strong>Получатели</strong>
-                      <div className="muted adminHint">Список только для этого варианта. Можно отправить письмо только себе.</div>
+                  <div className="mailFormRow">
+                    <div className="mailFormLab">
+                      Получатели<span className="mailFormHint">Только для этого варианта</span>
                     </div>
-
-                    <div className="mailChipRow">
-                      {recipients.length ? (
-                        recipients.map((email) => (
-                          <span key={email} className="mailChip">
-                            {email}
-                            <button
-                              type="button"
-                              className="mailChipRemove"
-                              aria-label={`Удалить ${email}`}
-                              onClick={() => setRecipients((prev) => prev.filter((x) => x !== email))}
-                            >
-                              ×
-                            </button>
-                          </span>
-                        ))
-                      ) : (
-                        <span className="muted">Пока никого нет — добавьте адрес ниже.</span>
-                      )}
-                    </div>
-
-                    <div className="adminFormRow adminFormRowWrap">
-                      <label className="adminField adminFieldGrow">
-                        <span className="muted">Email</span>
+                    <div className="mailFormCtrl">
+                      <div className="mailChipRow">
+                        {recipients.length ? (
+                          recipients.map((email) => (
+                            <span key={email} className="mailChip">
+                              {email}
+                              <button
+                                type="button"
+                                className="mailChipRemove"
+                                aria-label={`Удалить ${email}`}
+                                onClick={() => setRecipients((prev) => prev.filter((x) => x !== email))}
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))
+                        ) : (
+                          <span className="muted">Пока никого нет — добавьте адрес ниже.</span>
+                        )}
+                      </div>
+                      <div className="adminFormRow adminFormRowWrap">
                         <input
+                          className="evInput"
                           value={emailDraft}
                           onChange={(e) => setEmailDraft(e.target.value)}
                           onKeyDown={(e) => {
@@ -1627,14 +1416,186 @@ export function MailDigestView() {
                           }}
                           placeholder="name@company.com"
                         />
-                      </label>
-                      <button className="btn" type="button" onClick={addRecipient} disabled={!isEmail(emailDraft)}>
-                        Добавить
-                      </button>
+                        <button className="btn" type="button" onClick={addRecipient} disabled={!isEmail(emailDraft)}>
+                          Добавить
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ) : null}
               </section>
+
+              {previewReady ? (
+                <section className="mailPanel mailHistPanel">
+                  <strong>Что войдёт в письмо</strong>
+                  {source === "plan" && previewRows.length ? (
+                    <>
+                      <div className="mailPeriodRow">
+                        <input
+                          className="evInput"
+                          value={pickQuery}
+                          onChange={(e) => setPickQuery(e.target.value)}
+                          placeholder="Найти борт, работы или автора"
+                        />
+                        <div className="mailSegCompact">
+                          {KIND_PICK.map((kind) => {
+                            const on = digestKindFullySelected(previewRows, rowSelected, kind.id);
+                            const count = previewRows.filter((row) => row.kind === kind.id).length;
+                            if (!count) return null;
+                            return (
+                              <button
+                                key={kind.id}
+                                type="button"
+                                className={on ? "mailSegCompactOn" : ""}
+                                onClick={() => refreshLetterForSelection(setDigestSelectionByKind(previewRows, rowSelected, kind.id, !on))}
+                              >
+                                {kind.label} · {count}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      {!mineOnly && previewActors.length > 1 ? (
+                        <div className="mailSegCompact">
+                          <button
+                            type="button"
+                            className={actorFilter == null ? "mailSegCompactOn" : ""}
+                            onClick={() => {
+                              setActorFilter(null);
+                              previewM.mutate({ actors: null, keepActors: true });
+                            }}
+                          >
+                            Все авторы
+                          </button>
+                          {previewActors.map((actor) => {
+                            const on = actorFilter == null || actorFilter.some((item) => item.toLowerCase() === actor.toLowerCase());
+                            return (
+                              <button
+                                key={actor}
+                                type="button"
+                                className={on ? "mailSegCompactOn" : ""}
+                                onClick={() => {
+                                  const current = actorFilter ?? previewActors;
+                                  const next = current.some((item) => item.toLowerCase() === actor.toLowerCase())
+                                    ? current.filter((item) => item.toLowerCase() !== actor.toLowerCase())
+                                    : [...current, actor];
+                                  const normalized = next.length === previewActors.length ? null : next;
+                                  setActorFilter(normalized);
+                                  previewM.mutate({ actors: normalized, keepActors: true });
+                                }}
+                              >
+                                {actor}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                      <div className="mailDigestPickWrap">
+                        <table className="mailDigestPickTable">
+                          <thead>
+                            <tr>
+                              <th>
+                                <input
+                                  type="checkbox"
+                                  checked={allVisibleSelected}
+                                  aria-label="Выделить все"
+                                  onChange={(e) =>
+                                    refreshLetterForSelection(setDigestSelectionAll(visiblePreviewRows, e.target.checked, rowSelected))
+                                  }
+                                />
+                              </th>
+                              <th>Тип</th>
+                              <th>Источник</th>
+                              <th>Борт</th>
+                              <th>Работы</th>
+                              <th>Изменение</th>
+                              <th>Когда</th>
+                              <th>Кто</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {visiblePreviewRows.length === 0 ? (
+                              <tr>
+                                <td colSpan={8} className="muted">
+                                  По этому запросу событий нет.
+                                </td>
+                              </tr>
+                            ) : null}
+                            {visiblePreviewRows.map((row) => (
+                              <tr key={row.eventId} className={rowSelected[row.eventId] ? "" : "mailDigestPickOff"}>
+                                <td>
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(rowSelected[row.eventId])}
+                                    aria-label={`Включить ${row.aircraftName} ${row.title}`}
+                                    onChange={(e) => refreshLetterForSelection({ ...rowSelected, [row.eventId]: e.target.checked })}
+                                  />
+                                </td>
+                                <td>
+                                  <span className={`mailDigestKind mailDigestKind_${row.kind}`}>
+                                    {KIND_PICK.find((k) => k.id === row.kind)?.label ?? row.kind}
+                                  </span>
+                                </td>
+                                <td>{DIGEST_ORIGINS.find((item) => item.id === row.origin)?.title ?? "Ручные"}</td>
+                                <td>
+                                  <b>{row.aircraftName}</b>
+                                  {row.aircraftTypeName ? <div className="muted">{row.aircraftTypeName}</div> : null}
+                                </td>
+                                <td>{row.title || "—"}</td>
+                                <td>
+                                  {row.detail}
+                                  {row.previous ? <div className="muted">ранее {row.previous}</div> : null}
+                                </td>
+                                <td>{row.changedAt ? formatMsk(row.changedAt) : "—"}</td>
+                                <td className="muted">{row.actors.join(", ") || "—"}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  ) : null}
+                  <div className="mailWizardFooterLeft">
+                    <div className="muted">Превью письма — так его увидят получатели. Можно править прямо здесь.</div>
+                    {htmlDirty ? (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => {
+                          setHtmlDirty(false);
+                          setDraftHtml(previewHtml);
+                          setDraftText(previewText);
+                          setTextDirty(false);
+                        }}
+                      >
+                        Вернуть автоматическое письмо
+                      </button>
+                    ) : null}
+                  </div>
+                  {outgoing.html || previewHtml ? (
+                    <div
+                      ref={letterRef}
+                      className="mailLetterEdit"
+                      contentEditable
+                      role="textbox"
+                      aria-multiline="true"
+                      aria-label="Превью письма"
+                      suppressContentEditableWarning
+                      onInput={(e) => {
+                        setHtmlDirty(true);
+                        setDraftHtml(e.currentTarget.innerHTML);
+                        setDraftText(e.currentTarget.innerText);
+                        setTextDirty(false);
+                      }}
+                    />
+                  ) : (
+                    <div className="muted">
+                      {source === "tows" ? previewText || "Нет зафиксированного реестра за выбранный период." : "За период нет строк для таблицы."}
+                    </div>
+                  )}
+                  {htmlDirty ? <div className="muted">Письмо изменено: получатели увидят эту версию.</div> : null}
+                </section>
+              ) : null}
 
               <footer className="mailWizardFooter">
                 <div className="mailWizardFooterLeft">
@@ -1666,22 +1627,12 @@ export function MailDigestView() {
                     </span>
                   ) : null}
                   {sendM.error ? <span className="error">{String(sendM.error.message || sendM.error)}</span> : null}
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={sendM.isPending || !smtpReady}
-                    onClick={() => setSendMenu((v) => !v)}
-                  >
+                  <button type="button" className="btn" disabled={sendM.isPending || !smtpReady} onClick={() => setSendMenu((v) => !v)}>
                     Отправить
                   </button>
                   {sendMenu ? (
                     <div className="mailSendMenu" role="menu">
-                      <button
-                        type="button"
-                        role="menuitem"
-                        disabled={sendM.isPending || !myEmail}
-                        onClick={() => sendM.mutate("self")}
-                      >
+                      <button type="button" role="menuitem" disabled={sendM.isPending || !myEmail} onClick={() => sendM.mutate("self")}>
                         Только себе{myEmail ? ` (${myEmail})` : ""}
                       </button>
                       <button type="button" role="menuitem" disabled={sendM.isPending || !recipients.length} onClick={() => sendM.mutate("all")}>
@@ -1693,7 +1644,7 @@ export function MailDigestView() {
               </footer>
             </>
           ) : null}
-        </>
+        </div>
       )}
     </div>
   );

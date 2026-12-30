@@ -34,7 +34,7 @@ import {
   CHANGE_REASON_REQUIRED_MESSAGE,
   changeReasonBlocksSave,
   changeReasonRequest,
-  eventDiffNeedsChangeReason,
+  eventDraftNeedsChangeReason,
   isChangeReasonError
 } from "../../lib/eventChangeReason";
 import { ChangeReasonFields, useChangeReasons } from "./ChangeReasonFields";
@@ -918,6 +918,7 @@ export function GanttEventsTable(props: {
   aircraftTypes: AircraftTypeRef[];
   operators: Array<{ id: string; code?: string | null; name: string }>;
   onOpenEvent: (eventId: string) => void;
+  parkedDirtyEventIds?: ReadonlySet<string>;
   settingsOpen: boolean;
   onSettingsOpenChange: (open: boolean) => void;
   selectedIds?: string[];
@@ -1394,8 +1395,7 @@ export function GanttEventsTable(props: {
     try {
       validateDraft(draft);
       setLocalError(null);
-      const diffsNow = computeDiff(original, draft);
-      if (activeSandbox || !eventDiffNeedsChangeReason(diffsNow)) {
+      if (activeSandbox || !eventDraftNeedsChangeReason(original, draft)) {
         saveM.mutate();
         return;
       }
@@ -1408,10 +1408,9 @@ export function GanttEventsTable(props: {
   const saveM = useMutation({
     mutationFn: async () => {
       if (!draft || !original) throw new Error("Нет черновика");
-      const diffRows = computeDiff(original, draft);
       if (
         !activeSandbox &&
-        eventDiffNeedsChangeReason(diffRows) &&
+        eventDraftNeedsChangeReason(original, draft) &&
         changeReasonBlocksSave({
           optional: false,
           loading: changeReasonsQ.isPending && !changeReasonsQ.data,
@@ -2242,11 +2241,13 @@ export function GanttEventsTable(props: {
               sortedEvents.map((ev) => {
                 const isEditing = editingId === ev.id && draft;
                 const isSelected = selectedIdSet.has(ev.id);
+                const isParkedDirty = Boolean(props.parkedDirtyEventIds?.has(ev.id));
                 const meta = resolveAircraftMeta(ev, isEditing ? draft : null);
                 const rowClass = [
                   isEditing ? "ganttTableRowEditing" : "",
                   isEditing && isDirty ? "ganttTableRowDirty" : "",
-                  !isEditing && isSelected ? "ganttTableRowSelected" : ""
+                  !isEditing && isSelected ? "ganttTableRowSelected" : "",
+                  isParkedDirty ? "ganttTableRowParkedDraft" : ""
                 ]
                   .filter(Boolean)
                   .join(" ");

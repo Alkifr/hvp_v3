@@ -78,6 +78,48 @@ test("dates, board and cancellation require a change reason", () => {
   );
 });
 
+test("fact equal to the operational plan does not require a change reason", () => {
+  assert.equal(
+    eventDraftNeedsChangeReason(draft, {
+      ...draft,
+      actualStartAtLocal: draft.startAtLocal,
+      actualEndAtLocal: draft.endAtLocal
+    }),
+    false
+  );
+  assert.equal(
+    eventDraftNeedsChangeReason(
+      { ...draft, actualStartAtLocal: "2026-11-10T14:00", actualEndAtLocal: "2026-11-12T15:00" },
+      { ...draft, actualStartAtLocal: draft.startAtLocal, actualEndAtLocal: draft.endAtLocal }
+    ),
+    false
+  );
+  assert.equal(
+    eventDraftNeedsChangeReason(draft, {
+      ...draft,
+      actualStartAtLocal: "2026-11-10T14:00",
+      actualEndAtLocal: draft.endAtLocal
+    }),
+    true
+  );
+  assert.equal(
+    eventDraftNeedsChangeReason(
+      { ...draft, actualStartAtLocal: draft.startAtLocal, actualEndAtLocal: draft.endAtLocal },
+      { ...draft, actualStartAtLocal: "2026-11-10T14:00", actualEndAtLocal: draft.endAtLocal }
+    ),
+    true
+  );
+  assert.equal(
+    eventDraftNeedsChangeReason(draft, {
+      ...draft,
+      startAtLocal: "2026-11-10T14:00",
+      actualStartAtLocal: "2026-11-10T14:00",
+      actualEndAtLocal: draft.endAtLocal
+    }),
+    true
+  );
+});
+
 test("a diagram move needs a reason only for dates or displace", () => {
   const start = "2026-11-10T10:00:00.000Z";
   const end = "2026-11-12T10:00:00.000Z";

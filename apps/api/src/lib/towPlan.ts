@@ -1,4 +1,4 @@
-import { APRON_STAND_LABEL, durationMs, formatDurationLabel, formatMskDateTime } from "./towReport.js";
+import { APRON_STAND_LABEL, durationMs, fillsStandOccupancy, formatDurationLabel, formatMskDateTime } from "./towReport.js";
 import { towIntersectsPeriod } from "./towSchedule.js";
 
 export type TowPlanPlacement = {
@@ -223,7 +223,12 @@ export function buildTowPlanRows(events: TowPlanEvent[], from: Date, to: Date): 
         toStand: text(tow.toLabel),
         towStartAt: tow.startAt.toISOString(),
         towEndAt: tow.endAt.toISOString(),
-        standOccupancy: formatDurationLabel(durationMs(tow.startAt, occupancyEnd)),
+        standOccupancy: fillsStandOccupancy({
+          hasTow: true,
+          toStand: text(tow.toLabel)
+        })
+          ? formatDurationLabel(durationMs(tow.startAt, occupancyEnd))
+          : "",
         placementId: text(tow.placementId) || span.placementId
       });
     }

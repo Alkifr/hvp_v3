@@ -882,7 +882,12 @@ export const towsRoutes: FastifyPluginAsync = async (app) => {
       .object({
         sendId: zUuid,
         recipients: z.array(z.string().trim().email().max(200)).max(50).optional(),
-        target: z.enum(["self", "list"]).optional()
+        target: z.enum(["self", "list"]).optional(),
+        subjectTemplate: z.string().trim().max(300).optional(),
+        bodyTemplate: z.string().trim().max(4000).optional(),
+        subject: z.string().trim().max(300).optional(),
+        html: z.string().max(500_000).optional(),
+        text: z.string().max(200_000).optional()
       })
       .parse(req.body ?? {});
     const target = body.target ?? "list";
@@ -916,7 +921,12 @@ export const towsRoutes: FastifyPluginAsync = async (app) => {
       smtp: settings,
       target: target === "self" ? "self" : "all",
       actorEmail: getActor(req),
-      variantName: "Буксировки"
+      variantName: "Буксировки",
+      subjectTemplate: body.subjectTemplate,
+      bodyTemplate: body.bodyTemplate,
+      subject: body.subject,
+      html: body.html,
+      text: body.text
     });
     if (!result.ok) throw app.httpErrors.badRequest(result.error || "Не удалось отправить письмо");
     return { ok: true as const, recipients: result.recipients, subject: result.subject, rows: result.rows, sendId: existing.id };

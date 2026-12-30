@@ -141,7 +141,8 @@ export function SingleSelectDropdown(props: {
     const atTop = el.scrollTop <= 0;
     const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
     if ((atTop && e.deltaY < 0) || (atBottom && e.deltaY > 0)) {
-      e.preventDefault();
+      e.stopPropagation();
+      return;
     }
     e.stopPropagation();
   };

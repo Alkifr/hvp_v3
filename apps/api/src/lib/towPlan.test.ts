@@ -83,7 +83,7 @@ test("plan keeps an event without a tow in the window and keys an intersecting t
   assert.equal(assigned?.id, "tow-1");
   assert.equal(assigned?.fromStand, "МС");
   assert.equal(assigned?.toStand, "B2");
-  assert.ok(assigned?.standOccupancy);
+  assert.equal(assigned?.standOccupancy, "");
   assert.equal(assigned?.eventStartMsk.includes("17.11.2026"), true);
   assert.deepEqual(assigned?.standOptions, ["МС", "A1"]);
   assert.equal(assigned?.skipped, false);
@@ -270,4 +270,6 @@ test("two tows inside the window become two rows", () => {
     to
   );
   assert.deepEqual(rows.map((row) => row.towId), ["in", "out"]);
+  assert.equal(rows.find((row) => row.towId === "in")?.standOccupancy, "");
+  assert.ok(rows.find((row) => row.towId === "out")?.standOccupancy);
 });

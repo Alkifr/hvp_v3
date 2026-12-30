@@ -69,6 +69,30 @@ export function towDirectionLabel(direction: TowDirection): string {
   return "";
 }
 
+function isApronStandLabel(label: string | null | undefined): boolean {
+  const value = text(label).toLowerCase().replace(/ё/g, "е");
+  return value === "мс" || value === "mc";
+}
+
+/**
+ * Колонка «занятие МС» нужна, когда борт после движения встаёт на перрон.
+ * Стоянка в ангаре и закатка на место в ангаре колонку не заполняют.
+ */
+export function fillsStandOccupancy(input: {
+  hasTow: boolean;
+  direction?: string | null;
+  directionLabel?: string | null;
+  toStand?: string | null;
+}): boolean {
+  if (!input.hasTow) return false;
+  const direction = text(input.direction).toUpperCase();
+  const label = text(input.directionLabel).toLowerCase().replace(/ё/g, "е");
+  if (direction === "IN" || label === "закатка") return false;
+  if (direction === "OUT" || label === "выкатка") return true;
+  const toStand = text(input.toStand);
+  return Boolean(toStand) && isApronStandLabel(toStand);
+}
+
 function near(a: Date, b: Date): boolean {
   return Math.abs(a.getTime() - b.getTime()) <= MATCH_SLACK_MS;
 }
@@ -283,7 +307,9 @@ export function buildTowReportRow(src: TowReportSource): TowReportRow {
     occupancyEndAt: src.occupancyEndAt ? src.occupancyEndAt.toISOString() : "",
     occupancyEndMsk: formatMskDateTime(occupancyEnd),
     inferredOccupancyEndAt: slotEnd.toISOString(),
-    standOccupancy: `${formatMskDateTime(src.startAt)} - ${formatMskDateTime(occupancyEnd)}`,
+    standOccupancy: fillsStandOccupancy({ hasTow: true, direction, toStand })
+      ? `${formatMskDateTime(src.startAt)} - ${formatMskDateTime(occupancyEnd)}`
+      : "",
     standOccupancyMinutes: occupancyMs == null ? null : Math.round(occupancyMs / 60_000),
     notes: text(src.notes) || (direction === "IN" || direction === "OUT" ? "Требуется буксировочная бригада" : ""),
     toSlotEndAt: slotEnd.toISOString(),

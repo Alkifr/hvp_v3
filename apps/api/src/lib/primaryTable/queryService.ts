@@ -97,7 +97,7 @@ function sortRows(rows: Array<Record<string, unknown>>, sort: PrimarySort[]): vo
   });
 }
 
-const EVENT_INCLUDE = {
+export const EVENT_INCLUDE = {
   aircraft: { include: { operator: true, type: true } },
   eventType: true,
   hangar: true,

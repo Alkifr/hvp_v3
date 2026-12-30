@@ -12,6 +12,7 @@ import {
   peersOnPage,
   personnelQueryLive,
   setLiveOpenEventId,
+  setLiveOpenEventIds,
   signalVisible,
   type CachedEventRow,
   type LiveSignal
@@ -71,6 +72,21 @@ test("topic map invalidates plan queries and leaves personnel archives", () => {
     otherCard.invalidate.some((key) => key[0] === "event-tows" && key[1] === "e2"),
     false
   );
+  const parkedCards = liveQueryPlan(signal({ topic: "events", scope: "prod", ids: ["e1", "e3"] }), ["e2", "e3"]);
+  assert.deepEqual(
+    parkedCards.invalidate.filter((key) => key[0] === "event-history" || key[0] === "event-tows"),
+    [
+      ["event-history", "e3"],
+      ["event-tows", "e3"]
+    ]
+  );
+  setLiveOpenEventIds(["e2", "e3"]);
+  const fromStore = liveQueryPlan(signal({ topic: "tows", scope: "prod", ids: ["e2"] }));
+  assert.equal(
+    fromStore.invalidate.some((key) => key[0] === "event-tows" && key[1] === "e2"),
+    true
+  );
+  setLiveOpenEventIds([]);
   calls.length = 0;
   invalidateLiveSignal(qc, signal({ topic: "tows", scope: "prod" }));
   assert.ok(calls.some((call) => (call as { queryKey: string[] }).queryKey[0] === "tows-registry"));

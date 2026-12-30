@@ -110,7 +110,41 @@ test("registry sheet keeps an event without a tow and fills the visible note", (
   assert.equal(rows[0]?.notes, "ВС на МС");
   assert.equal(rows[0]?.positionComment, "конфигурация");
   assert.equal(rows[1]?.notes, "Требуется буксировочная бригада");
+  assert.equal(rows[0]?.standOccupancy, "");
+  assert.equal(rows[1]?.standOccupancy, "");
   assert.equal(rows.some((row) => row.eventId === "skip"), false);
+});
+
+test("выкатка в реестре сохраняет занятие МС", () => {
+  const rows = composeRegistrySheet(
+    [
+      plan({
+        id: "tow-out",
+        eventId: "e2",
+        towId: "tow-out",
+        tailNumber: "RA-2",
+        eventTitle: "ТО",
+        eventType: "ТО",
+        hangarNumber: "Ангар 1",
+        parkedStand: "MC-1",
+        fromStand: "MC-1",
+        toStand: "МС",
+        towStartAt: "2026-11-01T15:00:00.000Z"
+      })
+    ],
+    [report({
+      id: "tow-out",
+      eventId: "e2",
+      direction: "OUT",
+      directionLabel: "Выкатка",
+      fromStand: "MC-1",
+      toStand: "МС",
+      fromLabel: "MC-1",
+      toLabel: "МС",
+      standOccupancy: "01.11.2026 18:00 - 02.11.2026 08:00"
+    })]
+  );
+  assert.equal(rows[0]?.standOccupancy, "01.11.2026 18:00 - 02.11.2026 08:00");
 });
 
 test("каждая буксировка одного события держит свою позицию", () => {

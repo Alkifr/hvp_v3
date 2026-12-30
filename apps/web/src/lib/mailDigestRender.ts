@@ -1,3 +1,5 @@
+import { matchesSmartSearch } from "./smartSearch";
+
 export type DigestRenderKind = "added" | "moved" | "cancelled";
 
 export type DigestRenderRow = {
@@ -12,6 +14,8 @@ export type DigestRenderRow = {
   detail: string;
   period: string;
   previous: string;
+  cells?: Record<string, string>;
+  columnLabels?: Record<string, string>;
 };
 
 const KIND_STYLE = {
@@ -32,7 +36,16 @@ const COLUMN_LABEL: Record<string, string> = {
   title: "Работы",
   detail: "Изменение",
   period: "Период",
-  previous: "Ранее"
+  previous: "Ранее",
+  "digest.kind": "Тип изменения",
+  "digest.detail": "Изменение",
+  "digest.previous": "Ранее",
+  "digest.period": "Период",
+  level: "Уровень",
+  lineBase: "L/B",
+  layoutId: "Вариант",
+  allowOverlap: "Нахлёст",
+  comment: "Комментарий"
 };
 
 function escapeHtml(s: string): string {
@@ -64,9 +77,16 @@ function cellText(row: DigestRenderRow, key: string): string {
     case "period":
       return row.period;
     case "previous":
+    case "digest.previous":
       return row.previous;
+    case "digest.kind":
+      return KIND_STYLE[row.kind].label;
+    case "digest.detail":
+      return row.detail;
+    case "digest.period":
+      return row.period;
     default:
-      return "";
+      return row.cells?.[key] ?? "";
   }
 }
 
@@ -129,7 +149,7 @@ export function renderDigestLetter(rows: DigestRenderRow[], columns: string[]): 
     const headCells = cols
       .map(
         (key) =>
-          `<th style="padding:8px 10px;text-align:left;background:#f3f4f6;border:1px solid #e5e7eb;">${escapeHtml(COLUMN_LABEL[key] ?? key)}</th>`
+          `<th style="padding:8px 10px;text-align:left;background:#f3f4f6;border:1px solid #e5e7eb;">${escapeHtml(rows[0]?.columnLabels?.[key] ?? COLUMN_LABEL[key] ?? key)}</th>`
       )
       .join("\n      ");
     sections.push(`
@@ -151,11 +171,11 @@ ${bodyRows}
   }
 
   const legend = `
-<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 16px;font-family:Segoe UI,Arial,sans-serif;font-size:12px;">
+<table class="letterLegend" role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:separate;border-spacing:4px 0;margin:8px 0 8px 12px;font-family:Segoe UI,Arial,sans-serif;font-size:11px;line-height:1.2;width:auto;">
   <tr>
-    <td style="padding:4px 10px;background:${KIND_STYLE.added.bg};color:${KIND_STYLE.added.fg};border:1px solid ${KIND_STYLE.added.border};">Добавлено</td>
-    <td style="padding:4px 10px;background:${KIND_STYLE.moved.bg};color:${KIND_STYLE.moved.fg};border:1px solid ${KIND_STYLE.moved.border};">Перенос</td>
-    <td style="padding:4px 10px;background:${KIND_STYLE.cancelled.bg};color:${KIND_STYLE.cancelled.fg};border:1px solid ${KIND_STYLE.cancelled.border};">Отменено</td>
+    <td style="width:68px;padding:2px 4px;text-align:center;white-space:nowrap;background:${KIND_STYLE.added.bg};color:${KIND_STYLE.added.fg};border:1px solid ${KIND_STYLE.added.border};">Добавлено</td>
+    <td style="width:68px;padding:2px 4px;text-align:center;white-space:nowrap;background:${KIND_STYLE.moved.bg};color:${KIND_STYLE.moved.fg};border:1px solid ${KIND_STYLE.moved.border};">Перенос</td>
+    <td style="width:68px;padding:2px 4px;text-align:center;white-space:nowrap;background:${KIND_STYLE.cancelled.bg};color:${KIND_STYLE.cancelled.fg};border:1px solid ${KIND_STYLE.cancelled.border};">Отменено</td>
   </tr>
 </table>`;
 
@@ -180,10 +200,8 @@ export function digestRowMatchesQuery(
   },
   query: string
 ): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  return [row.aircraftName, row.aircraftTypeName, row.title, row.detail, row.originLabel ?? "", ...row.actors]
-    .join(" ")
-    .toLowerCase()
-    .includes(q);
+  return matchesSmartSearch(
+    [row.aircraftName, row.aircraftTypeName, row.title, row.detail, row.originLabel ?? "", ...row.actors].join(" "),
+    query
+  );
 }

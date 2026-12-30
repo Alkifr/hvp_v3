@@ -1,3 +1,5 @@
+import { PRIMARY_TABLE_COLUMN_BY_KEY, PRIMARY_TABLE_COLUMNS } from "./primaryTable/columnCatalog.generated.js";
+
 export const DIGEST_COLUMN_CATALOG = [
   { key: "kind", label: "Тип изменения", hint: "Добавлено, перенос или отменено" },
   { key: "operator", label: "Оператор", hint: "Колонка; блоки письма по-прежнему группируются по оператору" },
@@ -11,7 +13,15 @@ export const DIGEST_COLUMN_CATALOG = [
   { key: "previous", label: "Ранее", hint: "Предыдущие даты" }
 ] as const;
 
-export type DigestColumnKey = (typeof DIGEST_COLUMN_CATALOG)[number]["key"];
+export const DIGEST_EXTRA_COLUMNS = [
+  { key: "level", label: "Уровень", hint: "Уровень планирования" },
+  { key: "lineBase", label: "L/B", hint: "Контур ТО" },
+  { key: "layoutId", label: "Вариант", hint: "Вариант расстановки" },
+  { key: "allowOverlap", label: "Нахлёст", hint: "Разрешён ли нахлёст" },
+  { key: "comment", label: "Комментарий", hint: "Комментарий события" }
+] as const;
+
+export type DigestColumnKey = string;
 
 export const DIGEST_COLUMN_KEYS = DIGEST_COLUMN_CATALOG.map((c) => c.key) as [
   DigestColumnKey,
@@ -27,8 +37,22 @@ export const DEFAULT_DIGEST_COLUMNS: DigestColumnKey[] = [
   "previous"
 ];
 
-const KEY_SET = new Set<string>(DIGEST_COLUMN_KEYS);
-const LABEL_BY_KEY = new Map<string, string>(DIGEST_COLUMN_CATALOG.map((c) => [c.key, c.label]));
+const KEY_SET = new Set<string>([
+  ...DIGEST_COLUMN_KEYS,
+  ...DIGEST_EXTRA_COLUMNS.map((c) => c.key),
+  "digest.kind",
+  "digest.detail",
+  "digest.previous",
+  "digest.period"
+]);
+const LABEL_BY_KEY = new Map<string, string>([
+  ...DIGEST_COLUMN_CATALOG.map((c) => [c.key, c.label] as const),
+  ...DIGEST_EXTRA_COLUMNS.map((c) => [c.key, c.label] as const),
+  ["digest.kind", "Тип изменения"],
+  ["digest.detail", "Изменение"],
+  ["digest.previous", "Ранее"],
+  ["digest.period", "Период"]
+]);
 
 export const DIGEST_KIND_LABEL = {
   added: "Добавлено",
@@ -36,21 +60,48 @@ export const DIGEST_KIND_LABEL = {
   moved: "Перенос"
 } as const;
 
+const DIGEST_KEY_ALIAS: Record<string, string> = {
+  "digest.kind": "kind",
+  "digest.detail": "detail",
+  "digest.previous": "previous",
+  "digest.period": "period"
+};
+
+export function isDigestColumnKey(key: string): boolean {
+  return KEY_SET.has(key) || PRIMARY_TABLE_COLUMN_BY_KEY.has(key);
+}
+
+export function canonicalDigestColumn(key: string): string {
+  return DIGEST_KEY_ALIAS[key] ?? key;
+}
+
+export function digestLetterColumnCatalog() {
+  return [
+    ...DIGEST_COLUMN_CATALOG,
+    ...DIGEST_EXTRA_COLUMNS,
+    ...PRIMARY_TABLE_COLUMNS.map((column) => ({
+      key: column.key,
+      label: column.label,
+      hint: column.path
+    }))
+  ];
+}
+
 export function parseDigestColumns(raw: unknown): DigestColumnKey[] {
   if (!Array.isArray(raw)) return [...DEFAULT_DIGEST_COLUMNS];
   const out: DigestColumnKey[] = [];
   const seen = new Set<string>();
   for (const item of raw) {
     const key = String(item ?? "").trim();
-    if (!KEY_SET.has(key) || seen.has(key)) continue;
+    if (!isDigestColumnKey(key) || seen.has(key)) continue;
     seen.add(key);
-    out.push(key as DigestColumnKey);
+    out.push(key);
   }
   return out.length ? out : [...DEFAULT_DIGEST_COLUMNS];
 }
 
 export function digestColumnLabel(key: string): string {
-  return LABEL_BY_KEY.get(key) ?? key;
+  return LABEL_BY_KEY.get(key) ?? PRIMARY_TABLE_COLUMN_BY_KEY.get(key)?.label ?? key;
 }
 
 /** Бортовой номер как название. Серийный номер — это код, его сюда не подставляем. */
@@ -91,10 +142,12 @@ export type DigestRowCells = {
   detail: string;
   period: string;
   previous: string;
+  cells?: Record<string, string>;
 };
 
 export function digestCellText(row: DigestRowCells, key: string): string {
-  switch (key) {
+  const canon = canonicalDigestColumn(key);
+  switch (canon) {
     case "kind":
       return DIGEST_KIND_LABEL[row.kind] ?? row.kind;
     case "operator":
@@ -116,6 +169,6 @@ export function digestCellText(row: DigestRowCells, key: string): string {
     case "previous":
       return row.previous;
     default:
-      return "";
+      return row.cells?.[key] ?? row.cells?.[canon] ?? "";
   }
 }

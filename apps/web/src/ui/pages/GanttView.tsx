@@ -1,12 +1,29 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 import * as XLSX from "xlsx";
 
-import { apiDelete, apiGet, apiPatch, apiPost, getActiveSandboxId } from "../../lib/api";
-import { LIVE_EVENT, draftTouchedBySignal, setLiveOpenEventId, EVENTS_LIST_STALE_MS, type LiveSignal } from "../../lib/liveSync";
+import { apiDelete, apiGet, apiPatch, apiPost, getActiveSandboxId, setActiveSandboxId } from "../../lib/api";
+import { LIVE_EVENT, draftTouchedBySignal, setLiveOpenEventIds, EVENTS_LIST_STALE_MS, type LiveSignal } from "../../lib/liveSync";
+import {
+  closeParkedConfirmMessage,
+  collapsedUnsavedLabel,
+  eventEditorSessionKey,
+  findParkedByEventId,
+  findParkedNewSession,
+  localEditorSessionKey,
+  markParkedRemoteHint,
+  parkEditorSession,
+  parkedDirtyEventIds,
+  parkedEventIds,
+  sandboxSwitchConfirmMessage,
+  takeParkedSession,
+  unsavedEditorCount,
+  type GanttEditorSession,
+  type LaborDraftMap
+} from "../../lib/ganttEditorSessions";
 import { reportPresenceAction } from "../../lib/presence";
 import { ChangeReasonFields, useChangeReasons } from "../components/ChangeReasonFields";
 import { isValidDateInput, isValidDateTimeLocal } from "../../lib/dateInput";
@@ -67,6 +84,7 @@ import { planEdgeTows, type EdgePlacement } from "../../lib/edgeTowPlan";
 import { parseGanttViewShare, syncGanttViewHash } from "../../lib/viewShareUrl";
 import {
   parseAircraftRowSort,
+  pickPlacementForAircraftRowSort,
   sortAircraftEventsByHangarStand,
   type AircraftRowSort,
   type AircraftRowSortEvent
@@ -132,6 +150,8 @@ import { SingleSelectDropdown } from "../components/SingleSelectDropdown";
 import { useActiveSandbox } from "../components/SandboxSwitcher";
 import { ToolbarPopover } from "../components/ToolbarPopover";
 import { SwitchToggle } from "../components/SwitchToggle";
+import { FieldPicker } from "../components/FieldPicker";
+import { buildGanttTableColumns, extraPrimaryFieldKeys, type PrimaryCatalogField } from "../../lib/ganttTableColumns";
 import {
   clipRange,
   EMPTY_GANTT_VIRT,
@@ -756,6 +776,221 @@ type GanttFilters = {
 
 type GanttFilterKey = keyof GanttFilters;
 
+type ExtraFilter = {
+  key: string;
+  selected: string[];
+  from: string;
+  to: string;
+  text: string;
+  bool: string[];
+};
+
+type ExtraControlKind = "bool" | "number" | "date" | "list" | "text";
+
+const GANTT_DIAGRAM_FIELDS: PrimaryCatalogField[] = [
+  { key: "gantt.level", label: "Уровень", group: "Поля диаграммы", excelColumn: "—", type: "string" },
+  { key: "gantt.layout", label: "Вариант расстановки", group: "Поля диаграммы", excelColumn: "—", type: "string" },
+  { key: "gantt.overlap", label: "Нахлёст", group: "Поля диаграммы", excelColumn: "—", type: "boolean" },
+  { key: "gantt.lb", label: "Контур L/B", group: "Поля диаграммы", excelColumn: "—", type: "string" }
+];
+
+const PINNED_FILTER_KEYS = new Set(["primary.af", "primary.h", "primary.g", "primary.k", "primary.ah", "primary.ai"]);
+
+const TOOLBAR_ROW_HEIGHT = 58;
+const MAX_TOOLBAR_ROWS = 8;
+
+function toolbarRowId(index: number): string {
+  return `row${index}`;
+}
+
+const DEFAULT_TILE_ROWS = [
+  ["reset", "copy", "create", "dnd", "view", "inds", "period", "hangar", "aircraft-type", "aircraft", "event-type", "workshop", "status"],
+  ["cursor", "add-field"]
+];
+
+const FIXED_TILE_IDS = new Set(DEFAULT_TILE_ROWS.flat());
+
+function tileRowsFrom(stored: unknown): unknown[][] {
+  const source = stored && typeof stored === "object" ? stored as Record<string, unknown> : {};
+  if (Array.isArray(source.rows)) return source.rows.filter((row): row is string[] => Array.isArray(row));
+  const legacy = [source.top, source.middle ?? source.bottom, Array.isArray(source.middle) ? source.bottom : []]
+    .filter((row): row is unknown[] => Array.isArray(row));
+  return legacy.length ? legacy : DEFAULT_TILE_ROWS;
+}
+
+function normalizeTileRows(stored: unknown, extraKeys: string[]): string[][] {
+  const rows = tileRowsFrom(stored).map(() => [] as string[]);
+  while (rows.length < 2) rows.push([]);
+  const seen = new Set<string>();
+  tileRowsFrom(stored).forEach((list, index) => {
+    for (const raw of list) {
+      if (typeof raw !== "string" || seen.has(raw)) continue;
+      const extraKey = raw.startsWith("extra:") ? raw.slice(6) : "";
+      if (!(extraKey ? extraKeys.includes(extraKey) : FIXED_TILE_IDS.has(raw))) continue;
+      rows[Math.min(index, rows.length - 1)].push(raw);
+      seen.add(raw);
+    }
+  });
+  for (const id of [...DEFAULT_TILE_ROWS.flat(), ...extraKeys.map((key) => `extra:${key}`)]) {
+    if (seen.has(id)) continue;
+    const home = DEFAULT_TILE_ROWS.findIndex((row) => row.includes(id));
+    rows[home >= 0 ? home : 1].push(id);
+  }
+  return rows;
+}
+
+function resizeTileRows(rows: string[][], count: number): string[][] {
+  const next = rows.slice(0, count).map((row) => [...row]);
+  while (next.length < count) next.push([]);
+  for (const id of rows.slice(count).flat()) next[count - 1].push(id);
+  return next;
+}
+
+function occupiedTileRows(rows: string[][]): number {
+  let last = 0;
+  rows.forEach((row, index) => {
+    if (row.length) last = index;
+  });
+  return last + 1;
+}
+
+function moveToolbarTile(rows: string[][], dragId: string, targetRow: number, targetIndex: number): string[][] {
+  const next = rows.map((row) => row.filter((id) => id !== dragId));
+  const row = Math.max(0, Math.min(targetRow, next.length - 1));
+  next[row].splice(Math.max(0, Math.min(targetIndex, next[row].length)), 0, dragId);
+  return next.every((ids, index) => ids.join("|") === rows[index].join("|")) ? rows : next;
+}
+
+const SHORT_FIELD_GROUP: Record<string, string> = {
+  "Плановая трудоемкость WP согласно MPS": "MPS",
+  "Фактическая трудоемкость WP (завершенное)": "Факт WP",
+  "Фиксированная стоимость WP (План)": "Стоимость план",
+  "T&M (План)": "T&M план",
+  "Трудоемкость на обеспечение доступа (План)": "Доступ план",
+  "Трудоемкость на NRC (План)": "NRC план",
+  "Трудоемкость на ADD (План)": "ADD план",
+  "Фиксированная стоимость (Факт)": "Стоимость факт",
+  "T&M (Факт)": "T&M факт",
+  "Фактические данные NRC (Факт)": "NRC факт",
+  "Фактические данные ADD (Факт)": "ADD факт",
+  "Трудоемкость (Бюджет)": "Бюджет",
+  "Фактическая трудоемкость по подразделениям": "Подразд."
+};
+
+const AMBIGUOUS_FIELD_LABELS = new Set([
+  "ME",
+  "AV",
+  "INT",
+  "NDT",
+  "SHOP",
+  "CabRep",
+  "TOTAL",
+  "MAIN",
+  "NRC",
+  "Статус",
+  "Прирост %",
+  "Без учета SHOP",
+  "С учетом SHOP"
+]);
+
+function catalogFieldTitle(field: PrimaryCatalogField | undefined, fallback: string): string {
+  if (!field) return fallback;
+  const label = field.label || field.key;
+  const group = field.group ?? "";
+  if (AMBIGUOUS_FIELD_LABELS.has(label) && SHORT_FIELD_GROUP[group]) return `${SHORT_FIELD_GROUP[group]} · ${label}`;
+  return label;
+}
+
+function extraControlKind(field: PrimaryCatalogField | undefined, uniqueCount: number): ExtraControlKind {
+  const type = field?.type ?? "string";
+  if (type === "boolean") return "bool";
+  if (type === "number" || type === "integer" || type === "percent") return "number";
+  if (type === "date" || type === "datetime") return "date";
+  if (uniqueCount > 0 && uniqueCount <= 12) return "list";
+  return "text";
+}
+
+function extraFilterActive(kind: ExtraControlKind, ef: ExtraFilter): boolean {
+  if (kind === "list") return ef.selected.length > 0;
+  if (kind === "bool") return ef.bool.length > 0;
+  if (kind === "text") return Boolean(ef.text.trim());
+  return Boolean(ef.from || ef.to);
+}
+
+function isoDatePrefix(value: unknown): string {
+  if (value == null || value === "") return "";
+  if (typeof value === "string") {
+    const iso = /^(\d{4}-\d{2}-\d{2})/.exec(value.trim());
+    if (iso) return iso[1] ?? "";
+    const ru = /^(\d{1,2})\.(\d{1,2})\.(\d{4})/.exec(value.trim());
+    if (ru) return `${ru[3]}-${ru[2]!.padStart(2, "0")}-${ru[1]!.padStart(2, "0")}`;
+  }
+  const date = value instanceof Date ? value : new Date(String(value));
+  if (!Number.isFinite(date.getTime())) return "";
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(date.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/** Сырое значение поля события: primary-table, иначе нативные реквизиты диаграммы. */
+function eventFieldRaw(ev: EventRow, key: string, primaryByEventId: Map<string, Record<string, unknown>>): unknown {
+  const row = primaryByEventId.get(ev.id);
+  if (row && key in row && row[key] != null && row[key] !== "") return row[key];
+  if (key === "gantt.level") return ev.level ?? "";
+  if (key === "gantt.layout") return ev.layout?.name ?? "";
+  if (key === "gantt.overlap") return Boolean(ev.allowOverlap);
+  if (key === "gantt.lb") return eventLineBase(ev);
+  if (key === "primary.g") return ev.aircraft?.tailNumber ?? "";
+  if (key === "primary.h") return ev.aircraft?.type?.name ?? "";
+  if (key === "primary.e") return ev.aircraft?.operator?.name ?? "";
+  if (key === "primary.k") return ev.eventType?.name ?? "";
+  if (key === "primary.af") return ev.hangar?.name || "Без ангара";
+  if (key === "primary.ah") return ev.workshop?.name ?? "";
+  if (key === "primary.ai") return ev.status ?? "";
+  if (key === "primary.ag") return ev.reservation?.stand?.code ?? "";
+  if (key === "primary.gi") return ev.deadlineAt ?? "";
+  if (key === "primary.y" || key === "primary.x") return ev.startAt;
+  if (key === "primary.z" || key === "primary.aa") return ev.endAt;
+  return row?.[key];
+}
+
+function displayFieldValue(raw: unknown, kind: ExtraControlKind): string {
+  if (raw == null || raw === "") return "";
+  if (typeof raw === "boolean" || kind === "bool") return raw === true || raw === "true" || raw === "Да" ? "Да" : "Нет";
+  if (kind === "date") return isoDatePrefix(raw);
+  return String(raw);
+}
+
+function matchesExtraFilter(
+  ev: EventRow,
+  ef: ExtraFilter,
+  kind: ExtraControlKind,
+  primaryByEventId: Map<string, Record<string, unknown>>
+): boolean {
+  if (!extraFilterActive(kind, ef)) return true;
+  const raw = eventFieldRaw(ev, ef.key, primaryByEventId);
+  if (kind === "list") return ef.selected.includes(displayFieldValue(raw, "text"));
+  if (kind === "bool") {
+    const label = raw === true || raw === "true" || raw === "Да" ? "Да" : raw === false || raw === "false" || raw === "Нет" ? "Нет" : "";
+    return ef.bool.includes(label);
+  }
+  if (kind === "text") return String(raw ?? "").toLocaleLowerCase("ru").includes(ef.text.trim().toLocaleLowerCase("ru"));
+  if (raw == null || raw === "") return false;
+  if (kind === "number") {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return false;
+    if (ef.from !== "" && n < Number(ef.from)) return false;
+    if (ef.to !== "" && n > Number(ef.to)) return false;
+    return true;
+  }
+  const d = isoDatePrefix(raw);
+  if (!d) return false;
+  if (ef.from && d < ef.from) return false;
+  if (ef.to && d > ef.to) return false;
+  return true;
+}
+
 const APRON_STAND_LABEL = "МС";
 
 type TowKind = "IN" | "OUT" | "TRANSFER";
@@ -957,6 +1192,8 @@ type EditorDraft = {
   placements: PlacementDraft[];
   baseUpdatedAt?: string;
 };
+
+type ParkedEditorSession = GanttEditorSession<EditorDraft, TowDraftRow>;
 
 function aircraftDraftFromEvent(ev: EventRow): Pick<EditorDraft, "aircraftId" | "virtualOperatorId" | "virtualTypeId"> {
   const aircraftId = String((ev.aircraft as { id?: string } | null | undefined)?.id ?? (ev as { aircraftId?: string }).aircraftId ?? "");
@@ -1812,14 +2049,14 @@ function sortEventPlacements(placements: EventPlacementRow[]): EventPlacementRow
 
 function aircraftRowSortKey(
   ev: EventRow,
-  hangarById?: Map<string, { name: string; code: string; station?: string }>
+  hangarById?: Map<string, { name: string; code: string; station?: string }>,
+  hangarSortMetaById?: ReadonlyMap<string, { name: string; isApron?: boolean }>
 ): AircraftRowSortEvent {
   const placements = ev.placements?.length ? sortEventPlacements(ev.placements) : [];
-  const placed = placements.find((placement) => {
-    if ((placement.origin ?? "MANUAL") === "AUTO_GAP") return false;
-    return Boolean(placement.hangarId || placement.hangar?.id || placement.hangar?.name);
-  });
-  const hangarId = String(placed?.hangarId ?? placed?.hangar?.id ?? ev.hangar?.id ?? "").trim();
+  const placed = pickPlacementForAircraftRowSort(placements, hangarSortMetaById);
+  const hangarId = String(
+    placed?.hangarId ?? placed?.hangar?.id ?? placed?.layout?.hangarId ?? ev.hangar?.id ?? ""
+  ).trim();
   const meta = hangarId ? hangarById?.get(hangarId) : undefined;
   const hangarName = meta?.name ?? placed?.hangar?.name ?? ev.hangar?.name ?? "";
   return {
@@ -2195,8 +2432,8 @@ function Drawer(props: {
  * Плавающая карточка события (VS Code tool window / Chakra FloatingPanel):
  * — modeless: план остаётся доступен;
  * — drag за заголовок;
- * — свернуть → компактная полоса в правой половине экрана;
- * — один экземпляр: при свёрнутом новая карточка не открывается.
+ * — свернуть → карточка уходит в стопку справа внизу, план снова кликабелен;
+ * — одновременно развёрнута одна карточка, свёрнутых черновиков может быть несколько.
  *
  * Верх до перетаскивания задаёт CSS (top: 4vh). Нельзя фиксировать его из
  * ResizeObserver: max-height в vh меняется вместе с окном, наблюдатель
@@ -2408,6 +2645,83 @@ function FloatingEditorPanel(props: {
   );
 }
 
+function ParkedEditorStack(props: {
+  sessions: Array<{
+    key: string;
+    summary: string;
+    unsavedCount: number;
+    saveError: string | null;
+  }>;
+  beneathModal?: boolean;
+  onRestore: (key: string) => void;
+  onClose: (key: string) => void;
+}) {
+  if (props.sessions.length === 0) return null;
+  return createPortal(
+    <div
+      className={`floatingEditorStack${props.beneathModal ? " floatingEditorBeneathModal" : ""}`}
+      style={props.beneathModal ? { zIndex: 40 } : undefined}
+    >
+      {props.sessions.map((session) => {
+        const dirty = session.unsavedCount > 0;
+        const failed = Boolean(session.saveError);
+        return (
+          <div
+            key={session.key}
+            className={`floatingEditor floatingEditorCollapsed${dirty ? " floatingEditorCollapsedDirty" : ""}${
+              failed ? " floatingEditorCollapsedError" : ""
+            }`}
+            role="dialog"
+            aria-label={session.summary}
+          >
+            <button
+              type="button"
+              className="floatingEditorCollapsedMain"
+              onClick={() => props.onRestore(session.key)}
+              title="Развернуть карточку"
+            >
+              <span className="floatingEditorCollapsedTitle">{session.summary}</span>
+              {failed ? (
+                <span className="floatingEditorCollapsedBadge floatingEditorCollapsedBadgeError">
+                  Ошибка сохранения
+                  {session.saveError ? ` · ${session.saveError}` : ""}
+                </span>
+              ) : dirty ? (
+                <span className="floatingEditorCollapsedBadge">{collapsedUnsavedLabel(session.unsavedCount)}</span>
+              ) : null}
+            </button>
+            <div className="floatingEditorCollapsedActions">
+              <button
+                type="button"
+                className="drawerCloseBtn"
+                onClick={() => props.onRestore(session.key)}
+                aria-label="Развернуть"
+                title="Развернуть"
+              >
+                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                  <path d="M4 12l6-6 6 6" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="drawerCloseBtn"
+                onClick={() => props.onClose(session.key)}
+                aria-label="Закрыть"
+                title="Закрыть"
+              >
+                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                  <path d="M5 5l10 10M15 5L5 15" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        );
+      })}
+    </div>,
+    document.body
+  );
+}
+
 /** Подсказка блока карточки: «?» рядом с заголовком; панель через portal, чтобы не обрезалась overflow. */
 function EvCardHelp(props: { label: string; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -2598,6 +2912,7 @@ export function GanttView() {
   const bottomScrollRef = useRef<HTMLDivElement | null>(null);
   const ganttFiltersStickyRef = useRef<HTMLDivElement | null>(null);
   const ganttPageMainRef = useRef<HTMLDivElement | null>(null);
+  const addFieldBtnRef = useRef<HTMLButtonElement | null>(null);
   const ganttHeaderRowRef = useRef<HTMLDivElement | null>(null);
   const ganttStickyFooterRef = useRef<HTMLDivElement | null>(null);
   const paneLeftRef = useRef(0);
@@ -2761,10 +3076,65 @@ export function GanttView() {
   );
   const [filterLineBases, setFilterLineBases] = useState<LineBase[]>(() => parseStoredLineBases(savedUi));
 
+  const [extraFilters, setExtraFilters] = useState<ExtraFilter[]>(() => {
+    const arr = savedUi?.extraFilters;
+    if (Array.isArray(arr)) return arr.map((x: any) => ({
+      key: String(x.key ?? ""),
+      selected: Array.isArray(x.selected) ? x.selected.map(String) : [],
+      from: String(x.from ?? ""),
+      to: String(x.to ?? ""),
+      text: String(x.text ?? ""),
+      bool: Array.isArray(x.bool) ? x.bool.map(String) : [],
+    }));
+    return [];
+  });
+  const [indsOpen, setIndsOpen] = useState<boolean>(() => savedUi?.indsOpen !== false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [toolbarEditing, setToolbarEditing] = useState(false);
+  const [toolbarHeight, setToolbarHeight] = useState<number | null>(() => {
+    const n = Number(savedUi?.toolbarHeight);
+    return Number.isFinite(n) && n >= 60 ? n : null;
+  });
+  const [draggingTileId, setDraggingTileId] = useState<string | null>(null);
+  const [tileDrop, setTileDrop] = useState<{ row: number; index: number } | null>(null);
+  const [tileGhost, setTileGhost] = useState<{ x: number; y: number; label: string } | null>(null);
+  const [tileRows, setTileRows] = useState<string[][]>(() =>
+    normalizeTileRows(savedUi?.tileOrder, (savedUi?.extraFilters ?? []).map((x: any) => String(x?.key ?? "")).filter(Boolean))
+  );
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const tileDragRef = useRef<{ id: string; pointerId: number; startX: number; startY: number; active: boolean } | null>(null);
+  const tileDropRef = useRef<{ row: number; index: number } | null>(null);
+  const toolbarResizeRef = useRef<{ startY: number; startH: number } | null>(null);
+
   const aircraftTypesQ = useQuery({
     queryKey: ["ref", "aircraft-types"],
     queryFn: () => apiGet<AircraftTypeRef[]>("/api/ref/aircraft-types")
   });
+
+  const extraTileKeyList = extraFilters.map((filter) => filter.key).join("\0");
+  useEffect(() => {
+    const keys = extraTileKeyList ? extraTileKeyList.split("\0") : [];
+    setTileRows((rows) => normalizeTileRows({ rows }, keys));
+  }, [extraTileKeyList]);
+
+  const catalogQ = useQuery({
+    queryKey: ["analytics", "primary-table", "meta"],
+    queryFn: () => apiGet<{ ok: true; fields: PrimaryCatalogField[] }>("/api/analytics/primary-table/meta").then((r) => r.fields),
+    staleTime: 600_000,
+  });
+
+  const pickerFields = useMemo(() => {
+    const seen = new Set<string>();
+    const fields: PrimaryCatalogField[] = [];
+    for (const field of [...(catalogQ.data ?? []), ...GANTT_DIAGRAM_FIELDS]) {
+      if (seen.has(field.key)) continue;
+      seen.add(field.key);
+      fields.push(field);
+    }
+    return fields;
+  }, [catalogQ.data]);
+
+  const fieldByKey = useMemo(() => new Map(pickerFields.map((field) => [field.key, field])), [pickerFields]);
 
   const operatorsQ = useQuery({
     queryKey: ["ref", "operators"],
@@ -2915,6 +3285,8 @@ export function GanttView() {
     setFilterPlanningKinds([]);
     setFilterLineBases([]);
     setSelectedHangarIds([]);
+    setExtraFilters([]);
+    setToolbarHeight(null);
     setDndHangarIds([]);
     setDndLayoutIds([]);
     setDndZoneOnly(false);
@@ -3136,6 +3508,10 @@ export function GanttView() {
       filterStatusIds,
       filterPlanningKinds,
       filterLineBases,
+      extraFilters,
+      tileOrder: { rows: tileRows },
+      indsOpen,
+      toolbarHeight,
       ganttLabelWidth,
       fitWidth,
       showAllPlacementLinks,
@@ -3186,6 +3562,10 @@ export function GanttView() {
     dndProbeAircraftTypeId,
     showCancelledOnGantt,
     showGanttNotes,
+    extraFilters,
+    tileRows,
+    indsOpen,
+    toolbarHeight,
   ]);
 
   useEffect(() => {
@@ -3214,6 +3594,7 @@ export function GanttView() {
       showGanttGrid,
       showCancelledOnGantt,
       showGanttNotes,
+      extraFilters,
       sandboxId: activeSandboxId
     });
   }, [
@@ -3241,10 +3622,78 @@ export function GanttView() {
     showGanttGrid,
     showCancelledOnGantt,
     showGanttNotes,
+    extraFilters,
     activeSandboxId
   ]);
 
   const events = q.data ?? EMPTY_EVENTS
+
+  // Ключи primary.* для extra-фильтров (не нативные)
+  const extraFilterKeys = useMemo(
+    () => extraFilters.map((ef) => ef.key).filter((k) => k.startsWith("primary.")),
+    [extraFilters]
+  );
+
+  const extraPrimaryKeys = useMemo(
+    () => extraPrimaryFieldKeys(extraFilterKeys),
+    [extraFilterKeys]
+  );
+
+  const eventIdsForPrimary = useMemo(() => events.map((e) => e.id), [events]);
+
+  const primaryQ = useQuery({
+    queryKey: ["analytics", "primary-table", "gantt-filters", from.toISOString(), to.toISOString(), extraPrimaryKeys, eventIdsForPrimary],
+    enabled: extraPrimaryKeys.length > 0 && eventIdsForPrimary.length > 0,
+    queryFn: () =>
+      apiPost<{ ok: true; rows: Array<Record<string, unknown>> }>("/api/analytics/primary-table/query", {
+        from: from.toISOString(),
+        to: to.toISOString(),
+        fields: extraPrimaryKeys,
+        eventIds: eventIdsForPrimary,
+        limit: Math.min(2000, Math.max(eventIdsForPrimary.length, 1)),
+        rawDates: true
+      }),
+    staleTime: 30_000,
+  });
+
+  const primaryByEventId = useMemo(() => {
+    const map = new Map<string, Record<string, unknown>>();
+    for (const row of primaryQ.data?.rows ?? []) {
+      const id = typeof row.eventId === "string" ? row.eventId : typeof row.__eventId === "string" ? row.__eventId : null;
+      if (id) map.set(id, row);
+    }
+    return map;
+  }, [primaryQ.data?.rows]);
+
+  const extraUniqueCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const ef of extraFilters) {
+      const values = new Set<string>();
+      for (const ev of events) {
+        const text = displayFieldValue(eventFieldRaw(ev, ef.key, primaryByEventId), "text");
+        if (text) values.add(text);
+      }
+      counts.set(ef.key, values.size);
+    }
+    return counts;
+  }, [extraFilters, events, primaryByEventId]);
+
+  const extraKindByKey = useMemo(() => {
+    const kinds = new Map<string, ExtraControlKind>();
+    for (const ef of extraFilters) {
+      kinds.set(ef.key, extraControlKind(fieldByKey.get(ef.key), extraUniqueCounts.get(ef.key) ?? 0));
+    }
+    return kinds;
+  }, [extraFilters, fieldByKey, extraUniqueCounts]);
+
+  const eventPassesExtraFilters = useCallback((ev: EventRow, skipKey?: string) => {
+    for (const ef of extraFilters) {
+      if (ef.key === skipKey) continue;
+      if (!matchesExtraFilter(ev, ef, extraKindByKey.get(ef.key) ?? "text", primaryByEventId)) return false;
+    }
+    return true;
+  }, [extraFilters, extraKindByKey, primaryByEventId]);
+
   const overlapEventIds = useMemo(() => {
     const ids = new Set<string>();
     for (const ev of events) {
@@ -3280,6 +3729,7 @@ export function GanttView() {
     const lineBaseSet = new Set<LineBase>();
 
     for (const e of events) {
+      if (!eventPassesExtraFilters(e)) continue;
       if (eventMatchesGanttFilters(e, ganttFilters, "hangarIds")) {
         for (const id of eventHangarIds(e)) if (id) hangarIdSet.add(id);
       }
@@ -3368,7 +3818,7 @@ export function GanttView() {
             .map(({ id, label }) => ({ id, label }));
 
     return { hangars, operators, aircraftTypes, aircraft, eventTypes, workshops, statuses, planningKinds: planningKindSet, lineBases: lineBaseSet };
-  }, [events, ganttFilters, hangarsQ.data, operatorsQ.data, aircraftTypesQ.data, aircraftQ.data, eventTypesQ.data, workshopsQ.data, statusCatalog, selectableStatusOptions]);
+  }, [events, ganttFilters, eventPassesExtraFilters, hangarsQ.data, operatorsQ.data, aircraftTypesQ.data, aircraftQ.data, eventTypesQ.data, workshopsQ.data, statusCatalog, selectableStatusOptions]);
 
   useEffect(() => {
     if (events.length === 0) return;
@@ -4051,10 +4501,25 @@ export function GanttView() {
 
   // редактор
   const [editorOpen, setEditorOpen] = useState(false);
-  const [editorCollapsed, setEditorCollapsed] = useState(false);
   const [draft, setDraft] = useState<EditorDraft | null>(null);
   const [remoteHint, setRemoteHint] = useState(false);
   const [original, setOriginal] = useState<EditorDraft | null>(null);
+  const [parkedSessions, setParkedSessions] = useState<ParkedEditorSession[]>([]);
+  const [activeSessionKey, setActiveSessionKey] = useState<string | null>(null);
+  const [laborRestoreDraft, setLaborRestoreDraft] = useState<LaborDraftMap | null>(null);
+  const [sessionSaveError, setSessionSaveError] = useState<string | null>(null);
+  const parkedSessionsRef = useRef(parkedSessions);
+  parkedSessionsRef.current = parkedSessions;
+  const editorOpenRef = useRef(editorOpen);
+  editorOpenRef.current = editorOpen;
+  const activeSessionKeyRef = useRef(activeSessionKey);
+  activeSessionKeyRef.current = activeSessionKey;
+  const editorNonceRef = useRef(0);
+  const restoringEditorRef = useRef(false);
+  const parkActiveEditorRef = useRef<() => boolean>(() => false);
+  const restoreParkedEditorRef = useRef<(key: string) => boolean>(() => false);
+  const closeActiveEditorRef = useRef<() => void>(() => {});
+  const originalRef = useRef<EditorDraft | null>(null);
   // режим копирования: когда включён, клик по событию открывает редактор с предзаполненной
   // копией, а сохранение создаёт НОВОЕ событие (draft.id остаётся пустым)
   const [copySelectMode, setCopySelectMode] = useState(false);
@@ -4194,21 +4659,56 @@ export function GanttView() {
   towBaselineRef.current = towBaseline;
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  originalRef.current = original;
+  const laborDirtyRef = useRef(laborDirty);
+  laborDirtyRef.current = laborDirty;
+  const laborRestoreDraftRef = useRef(laborRestoreDraft);
+  laborRestoreDraftRef.current = laborRestoreDraft;
+  const sessionSaveErrorRef = useRef(sessionSaveError);
+  sessionSaveErrorRef.current = sessionSaveError;
+  const remoteHintRef = useRef(remoteHint);
+  remoteHintRef.current = remoteHint;
+  const copyFromTitleRef = useRef(copyFromTitle);
+  copyFromTitleRef.current = copyFromTitle;
+  const changeReasonIdsRef = useRef(changeReasonIds);
+  changeReasonIdsRef.current = changeReasonIds;
+  const confirmOpenRef = useRef(false);
+  confirmOpenRef.current = confirmOpen;
+  const editorSummaryRef = useRef("");
+  editorSummaryRef.current = editorSummary;
   useEffect(() => {
-    if (!editorOpen) return;
-    reportPresenceAction(draft?.id ? `event:${draft.id}` : "event:", "gantt");
-  }, [editorOpen, draft?.id]);
+    const parkedId = parkedSessions.find((session) => session.eventId && session.unsavedCount > 0)?.eventId;
+    if (editorOpen) {
+      reportPresenceAction(draft?.id ? `event:${draft.id}` : "event:", "gantt");
+      return;
+    }
+    if (parkedId) reportPresenceAction(`event:${parkedId}`, "gantt");
+  }, [editorOpen, draft?.id, parkedSessions]);
   useEffect(() => {
-    setLiveOpenEventId(editorOpen && draft?.id ? draft.id : null);
-    return () => setLiveOpenEventId(null);
-  }, [editorOpen, draft?.id]);
+    const ids = [
+      ...(editorOpen && draft?.id ? [draft.id] : []),
+      ...parkedEventIds(parkedSessions)
+    ];
+    setLiveOpenEventIds(ids);
+    return () => setLiveOpenEventIds([]);
+  }, [editorOpen, draft?.id, parkedSessions]);
   useEffect(() => {
     const onLive = (event: Event) => {
       const signal = (event as CustomEvent<LiveSignal>).detail;
-      const id = draftRef.current?.id;
       const userId = me?.id as string | undefined;
-      if (!signal || !id || !userId) return;
-      if (draftTouchedBySignal(signal, id, { sandboxId: getActiveSandboxId(), userId })) setRemoteHint(true);
+      if (!signal || !userId) return;
+      const viewer = { sandboxId: getActiveSandboxId(), userId };
+      const id = draftRef.current?.id;
+      if (id && draftTouchedBySignal(signal, id, viewer)) setRemoteHint(true);
+      setParkedSessions((current) => {
+        let next = current;
+        for (const session of current) {
+          if (session.eventId && draftTouchedBySignal(signal, session.eventId, viewer)) {
+            next = markParkedRemoteHint(next, session.eventId);
+          }
+        }
+        return next;
+      });
     };
     window.addEventListener(LIVE_EVENT, onLive);
     return () => window.removeEventListener(LIVE_EVENT, onLive);
@@ -4235,8 +4735,13 @@ export function GanttView() {
   };
   const onLaborDirtyChange = useCallback((dirty: boolean) => setLaborDirty(dirty), []);
   useEffect(() => {
+    if (restoringEditorRef.current) {
+      restoringEditorRef.current = false;
+      return;
+    }
     setLaborPinnedId(null);
     setLaborDirty(false);
+    setLaborRestoreDraft(null);
   }, [draft?.id]);
   useEffect(() => {
     if (draft?.id && openSections.includes("labor")) setLaborPinnedId(draft.id);
@@ -4245,9 +4750,18 @@ export function GanttView() {
   const [editorFeedbackEpoch, setEditorFeedbackEpoch] = useState(0);
   const bumpEditorFeedbackReset = () => setEditorFeedbackEpoch((n) => n + 1);
 
+  const nextLocalSessionKey = (kind: "new" | "copy") => {
+    editorNonceRef.current += 1;
+    return localEditorSessionKey(kind, editorNonceRef.current);
+  };
+
   const openEditorForNew = () => {
     if (!canEditEventsEffective) return;
-    if (editorOpen && editorCollapsed) return;
+    const parkedNew = findParkedNewSession(parkedSessionsRef.current);
+    if (parkedNew && !editorOpenRef.current) {
+      restoreParkedEditorRef.current(parkedNew.key);
+      return;
+    }
     takeEditorSection();
     towLockRef.current = null;
     seedTowRows([]);
@@ -4305,13 +4819,25 @@ export function GanttView() {
     setChangeReason("");
       setChangeReasonIds([]);
     setCopyFromTitle(null);
-    setEditorCollapsed(false);
     setEditorOpen(true);
     setRemoteHint(false);
+    setSessionSaveError(null);
+    setLaborRestoreDraft(null);
+    setActiveSessionKey(nextLocalSessionKey("new"));
   };
 
-  const openEditorForExisting = (ev: EventRow) => {
-    if (editorOpen && editorCollapsed) return;
+  const openEditorForExisting = (ev: EventRow, opts?: { reload?: boolean }) => {
+    if (!opts?.reload && editorOpenRef.current && draftRef.current?.id === ev.id) {
+      takeEditorSection();
+      return;
+    }
+    if (!opts?.reload) {
+      const parked = findParkedByEventId(parkedSessionsRef.current, ev.id);
+      if (parked) {
+        restoreParkedEditorRef.current(parked.key);
+        return;
+      }
+    }
     takeEditorSection();
     towLockRef.current = null;
     seedTowRows(ev.towSegments ?? []);
@@ -4360,16 +4886,17 @@ export function GanttView() {
     setChangeReason("");
       setChangeReasonIds([]);
     setCopyFromTitle(null);
-    setEditorCollapsed(false);
     setEditorOpen(true);
     setRemoteHint(false);
+    setSessionSaveError(null);
+    setLaborRestoreDraft(null);
+    setActiveSessionKey(eventEditorSessionKey(ev.id));
   };
 
   // Открыть редактор в режиме копирования выбранного события:
   // все данные переносятся, id НЕ копируется (draft.id = undefined),
   // статус сбрасывается в PLANNED, к названию добавляется « (копия)»
   const openEditorForCopy = (ev: EventRow) => {
-    if (editorOpen && editorCollapsed) return;
     takeEditorSection();
     towLockRef.current = null;
     seedTowRows(ev.towSegments ?? []);
@@ -4420,21 +4947,21 @@ export function GanttView() {
     setCopyFromTitle(ev.title);
     setCopySelectMode(false);
     setRemoteHint(false);
-    setEditorCollapsed(false);
     setEditorOpen(true);
+    setSessionSaveError(null);
+    setLaborRestoreDraft(null);
+    setActiveSessionKey(nextLocalSessionKey("copy"));
   };
 
   // Унифицированный выбор события: в обычном режиме — редактирование,
   // в режиме копирования — открытие мастера копии.
   const pickEvent = (ev: EventRow) => {
-    if (editorOpen && editorCollapsed) return;
     const fullEvent = events.find((candidate) => candidate.id === ev.id) ?? ev;
     if (copySelectMode) openEditorForCopy(fullEvent);
     else openEditorForExisting(fullEvent);
   };
 
   const openEventOnSection = (ev: EventRow, section: EditorSection) => {
-    if (editorOpen && editorCollapsed) return;
     if (editorOpen && draft?.id === ev.id) {
       revealSection(section);
       return;
@@ -4781,7 +5308,12 @@ export function GanttView() {
   };
 
   const eventUnsavedCount = computeDraftDiff(original, draft).length;
-  const cardUnsavedCount = eventUnsavedCount + (draft?.id && laborDirty ? 1 : 0) + (towDirty ? 1 : 0);
+  const cardUnsavedCount = unsavedEditorCount({
+    eventDiffCount: eventUnsavedCount,
+    laborDirty,
+    towDirty,
+    hasEventId: Boolean(draft?.id)
+  });
   const canSaveCard = canEditEventsEffective || Boolean(draft?.id && canPlanLabor);
 
   const requestSaveWithReason = () => {
@@ -5221,6 +5753,8 @@ export function GanttView() {
       setChangeReason("");
       setChangeReasonIds([]);
       setCopyFromTitle(null);
+      setSessionSaveError(null);
+      if (savedId) setActiveSessionKey(eventEditorSessionKey(savedId));
       void qc.invalidateQueries({ queryKey: ["events", from.toISOString(), to.toISOString()] });
       void qc.invalidateQueries({ queryKey: ["analytics", "primary-table"] });
       void qc.invalidateQueries({ queryKey: ["tows-plan"] });
@@ -5238,6 +5772,7 @@ export function GanttView() {
         return;
       }
       const message = String(coded.message ?? "");
+      setSessionSaveError(message || "Не удалось сохранить событие");
       if (isChangeReasonError(message)) {
         setPendingSave("event");
         setConfirmOpen(true);
@@ -5251,18 +5786,127 @@ export function GanttView() {
       return await apiDelete(`/api/events/${draft.id}`);
     },
     onSuccess: () => {
-      setEditorOpen(false);
-      setEditorCollapsed(false);
-      setDraft(null);
-      setOriginal(null);
-      setCopyFromTitle(null);
-      setChangeReason("");
-      setChangeReasonIds([]);
+      closeActiveEditorRef.current();
       void qc.invalidateQueries({ queryKey: ["events", from.toISOString(), to.toISOString()] });
       void qc.invalidateQueries({ queryKey: ["sandboxes"] });
       void qc.invalidateQueries({ queryKey: ["admin", "sandboxes"] });
     }
   });
+
+  const closeActiveEditor = () => {
+    bumpEditorFeedbackReset();
+    setEditorOpen(false);
+    setDraft(null);
+    setOriginal(null);
+    setCopyFromTitle(null);
+    setShareHint(null);
+    setChangeReason("");
+    setChangeReasonIds([]);
+    setRemoteHint(false);
+    setSessionSaveError(null);
+    setLaborRestoreDraft(null);
+    setActiveSessionKey(null);
+    setLaborDirty(false);
+    setLaborPinnedId(null);
+  };
+  closeActiveEditorRef.current = closeActiveEditor;
+
+  const captureActiveSession = (): ParkedEditorSession | null => {
+    const currentDraft = draftRef.current;
+    const currentOriginal = originalRef.current;
+    const key = activeSessionKeyRef.current;
+    if (!currentDraft || !currentOriginal || !key || !editorOpenRef.current) return null;
+    const laborDraft = laborRef.current?.getDraft() ?? laborRestoreDraftRef.current;
+    const laborIsDirty = laborRef.current ? laborRef.current.isDirty() : laborDirtyRef.current;
+    const saveError =
+      (saveEventM.error ? String((saveEventM.error as { message?: string }).message ?? "") : "") ||
+      sessionSaveErrorRef.current;
+    return {
+      key,
+      eventId: currentDraft.id ?? null,
+      draft: currentDraft,
+      original: currentOriginal,
+      towRows: towRowsRef.current,
+      towBaseline: towBaselineRef.current,
+      changeReason: changeReasonRef.current,
+      changeReasonIds: changeReasonIdsRef.current,
+      copyFromTitle: copyFromTitleRef.current,
+      remoteHint: remoteHintRef.current,
+      saveError: saveError || null,
+      laborDraft,
+      laborDirty: laborIsDirty,
+      unsavedCount: unsavedEditorCount({
+        eventDiffCount: computeDraftDiff(currentOriginal, currentDraft).length,
+        laborDirty: laborIsDirty,
+        towDirty: towDraftDirty(towRowsRef.current, towBaselineRef.current),
+        hasEventId: Boolean(currentDraft.id)
+      }),
+      summary: editorSummaryRef.current || "Карточка события"
+    };
+  };
+
+  const parkActiveEditor = () => {
+    if (confirmOpenRef.current) return false;
+    const session = captureActiveSession();
+    if (!session) return false;
+    setParkedSessions((current) => parkEditorSession(current, session));
+    closeActiveEditor();
+    return true;
+  };
+  parkActiveEditorRef.current = parkActiveEditor;
+
+  const applyParkedSession = (session: ParkedEditorSession) => {
+    restoringEditorRef.current = true;
+    towLockRef.current = session.eventId ?? "new";
+    setDraft(session.draft);
+    setOriginal(session.original);
+    setTowRows(session.towRows);
+    setTowBaseline(session.towBaseline);
+    setEditingTowId(null);
+    setEdgeTowNotice("");
+    setTowFormError("");
+    setChangeReason(session.changeReason);
+    setChangeReasonIds(session.changeReasonIds);
+    setCopyFromTitle(session.copyFromTitle);
+    setRemoteHint(session.remoteHint);
+    setSessionSaveError(session.saveError);
+    setLaborRestoreDraft(session.laborDraft);
+    setLaborDirty(session.laborDirty);
+    setLaborPinnedId(session.eventId && openSections.includes("labor") ? session.eventId : null);
+    setActiveSessionKey(session.key);
+    setEditorOpen(true);
+    bumpEditorFeedbackReset();
+  };
+
+  const restoreParkedEditor = (key: string) => {
+    const taken = takeParkedSession(parkedSessionsRef.current, key);
+    if (!taken.session) return false;
+    const current = editorOpenRef.current ? captureActiveSession() : null;
+    setParkedSessions(current ? parkEditorSession(taken.parked, current) : taken.parked);
+    applyParkedSession(taken.session);
+    return true;
+  };
+  restoreParkedEditorRef.current = restoreParkedEditor;
+
+  const closeParkedEditor = (key: string) => {
+    const session = parkedSessionsRef.current.find((item) => item.key === key);
+    if (!session) return;
+    if (session.unsavedCount > 0 && !window.confirm(closeParkedConfirmMessage(session.summary, session.unsavedCount))) {
+      return;
+    }
+    setParkedSessions((current) => current.filter((item) => item.key !== key));
+  };
+
+  const dirtyEditorSessionCount = () => {
+    const parkedDirty = parkedSessionsRef.current.filter((item) => item.unsavedCount > 0).length;
+    const current = editorOpenRef.current ? captureActiveSession() : null;
+    return parkedDirty + (current && current.unsavedCount > 0 ? 1 : 0);
+  };
+
+  const clearAllEditorSessions = () => {
+    setParkedSessions([]);
+    closeActiveEditor();
+  };
 
   const towNormsQ = useQuery({
     queryKey: ["ref", "tow-norms"],
@@ -5306,6 +5950,13 @@ export function GanttView() {
     prevSandboxIdRef.current = activeSandboxId;
     if (prev === undefined) return;
     if (prev === activeSandboxId) return;
+    const dirtyCount = dirtyEditorSessionCount();
+    if (dirtyCount > 0 && !window.confirm(sandboxSwitchConfirmMessage(dirtyCount))) {
+      prevSandboxIdRef.current = prev;
+      setActiveSandboxId(prev ?? null);
+      return;
+    }
+    clearAllEditorSessions();
     setDndEnabled(false);
     setDndZoneOnly(false);
     setDndCatalogMode("all");
@@ -5902,9 +6553,9 @@ export function GanttView() {
 
     const prevUserSelect = document.body.style.userSelect;
     document.body.style.userSelect = "none";
-    window.addEventListener("pointermove", onMove, { passive: true });
-    window.addEventListener("pointerup", onUp, { passive: true });
-    window.addEventListener("pointercancel", onUp, { passive: true });
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
 
     return () => {
       stopAutoScroll();
@@ -6275,6 +6926,7 @@ export function GanttView() {
 
     const visible = events
       .filter((e) => {
+        if (!eventPassesExtraFilters(e)) return false;
         if (
           dndProbeHangarIds &&
           eventMatchesGanttFilters(e, ganttFilters, "hangarIds") &&
@@ -6606,7 +7258,8 @@ export function GanttView() {
     hangarStandSort,
     showCancelledOnGantt,
     spaceHoldsQ.data,
-    selectedHangarIds
+    selectedHangarIds,
+    eventPassesExtraFilters
   ]);
 
   // чтобы DnD-логика могла читать строки без "used before declaration"
@@ -6685,6 +7338,7 @@ export function GanttView() {
 
   /** Выбранное событие для связок: открытая карточка с id. */
   const selectedPlacementEventId = editorOpen && draft?.id ? draft.id : null;
+  const parkedDirtyIds = useMemo(() => new Set(parkedDirtyEventIds(parkedSessions)), [parkedSessions]);
 
   const visiblePlacementLinks = useMemo(() => {
     if (showAllPlacementLinks) return placementLinks;
@@ -6714,9 +7368,48 @@ export function GanttView() {
     return m;
   }, [groupMode, events, hangarMetaById]);
 
+  const extraOptionsByKey = useMemo(() => {
+    const options = new Map<string, Array<{ id: string; label: string }>>();
+    for (const ef of extraFilters) {
+      if (extraKindByKey.get(ef.key) !== "list") continue;
+      const values = new Set<string>();
+      for (const ev of events) {
+        if (!eventPassesExtraFilters(ev, ef.key)) continue;
+        if (!eventMatchesGanttFilters(ev, ganttFilters)) continue;
+        const text = displayFieldValue(eventFieldRaw(ev, ef.key, primaryByEventId), "text");
+        if (text) values.add(text);
+      }
+      options.set(
+        ef.key,
+        Array.from(values)
+          .sort((a, b) => a.localeCompare(b, "ru"))
+          .map((value) => ({ id: value, label: value }))
+      );
+    }
+    return options;
+  }, [extraFilters, extraKindByKey, events, ganttFilters, primaryByEventId, eventPassesExtraFilters]);
+
+  useEffect(() => {
+    // Пока значения каталога не загрузились, не сбрасываем уже выбранное.
+    if (extraPrimaryKeys.length > 0 && !primaryQ.data) return;
+    if (events.length === 0) return;
+    setExtraFilters((arr) => {
+      let changed = false;
+      const next = arr.map((ef) => {
+        if (extraKindByKey.get(ef.key) !== "list" || ef.selected.length === 0) return ef;
+        const available = new Set((extraOptionsByKey.get(ef.key) ?? []).map((option) => option.id));
+        const selected = ef.selected.filter((value) => available.has(value));
+        if (selected.length === ef.selected.length) return ef;
+        changed = true;
+        return { ...ef, selected };
+      });
+      return changed ? next : arr;
+    });
+  }, [events.length, extraKindByKey, extraOptionsByKey, extraPrimaryKeys.length, primaryQ.data]);
+
   const exportEvents = useMemo(() => {
-    return events.filter((e) => eventMatchesGanttFilters(e, ganttFilters));
-  }, [events, ganttFilters]);
+    return events.filter((e) => eventMatchesGanttFilters(e, ganttFilters) && eventPassesExtraFilters(e));
+  }, [events, ganttFilters, eventPassesExtraFilters]);
 
   useEffect(() => {
     const visible = new Set(exportEvents.map((e) => e.id));
@@ -6856,9 +7549,14 @@ export function GanttView() {
   }, [groupMode, exportEvents, ganttDisplayMode, showCancelledOnGantt]);
 
   const aircraftRows = useMemo(() => {
+    const hangarSortMetaById = new Map(
+      [...hangarMetaById.entries()].map(([id, meta]) => [id, { name: meta.name, isApron: apronHangarIds.has(id) }])
+    );
     const orderedEvents =
       aircraftRowSort === "hangar-stand"
-        ? sortAircraftEventsByHangarStand(visibleEvents, (ev) => aircraftRowSortKey(ev, hangarMetaById))
+        ? sortAircraftEventsByHangarStand(visibleEvents, (ev) =>
+            aircraftRowSortKey(ev, hangarMetaById, hangarSortMetaById)
+          )
         : visibleEvents;
     return [
       ...orderedEvents.map((ev) => {
@@ -6875,7 +7573,7 @@ export function GanttView() {
       }),
       ...cancelledAircraftRows
     ];
-  }, [visibleEvents, cancelledAircraftRows, hangarMetaById, preferAxisCodes, aircraftRowSort]);
+  }, [visibleEvents, cancelledAircraftRows, hangarMetaById, apronHangarIds, preferAxisCodes, aircraftRowSort]);
 
   const ganttDiagramRows = groupMode === "AIRCRAFT" ? aircraftRows : hangarStandRows;
   const ganttRowHeights = useMemo(
@@ -7152,23 +7850,14 @@ export function GanttView() {
 
   const applyRangePreset = (direction: "past" | "future", daysCount: number) => {
     const today = dayjs();
-    const todayValue = today.format("YYYY-MM-DD");
     if (direction === "past") {
       const rf = today.subtract(daysCount, "day").format("YYYY-MM-DD");
       setRangeFromInput(rf);
       setRangeFromApplied(rf);
-      if (dayjs(rangeToApplied).isBefore(dayjs(rf))) {
-        setRangeToInput(todayValue);
-        setRangeToApplied(todayValue);
-      }
     } else {
       const rt = today.add(daysCount, "day").format("YYYY-MM-DD");
       setRangeToInput(rt);
       setRangeToApplied(rt);
-      if (dayjs(rangeFromApplied).isAfter(dayjs(rt))) {
-        setRangeFromInput(todayValue);
-        setRangeFromApplied(todayValue);
-      }
     }
     setRangeError(null);
   };
@@ -7202,6 +7891,160 @@ export function GanttView() {
 
   const periodChipLabel = `${dayjs.utc(rangeFromApplied).format("DD.MM.YY")} – ${dayjs.utc(rangeToApplied).format("DD.MM.YY")}`;
 
+  const iconFilterCount =
+    filterPlanningKinds.length +
+    filterLineBases.length +
+    (showCancelledOnGantt ? 0 : 1) +
+    (showGanttNotes ? 1 : 0);
+
+  const tileLabel = (id: string) => {
+    const labels: Record<string, string> = {
+      reset: "Сброс",
+      copy: "Копия",
+      create: "Создать",
+      dnd: "DnD",
+      view: "Вид",
+      inds: "Иконки",
+      period: "Период",
+      hangar: "Ангар",
+      "aircraft-type": "Тип ВС",
+      aircraft: "Борт",
+      "event-type": "Тип события",
+      workshop: "Цех",
+      status: "Статус",
+      cursor: "Курсор",
+      "add-field": "+ Поле"
+    };
+    if (labels[id]) return labels[id];
+    if (id.startsWith("extra:")) return catalogFieldTitle(fieldByKey.get(id.slice(6)), id.slice(6));
+    return "Фильтр";
+  };
+
+  const toolbarMinHeight = () => {
+    const toolbar = toolbarRef.current;
+    if (!toolbar) return 60;
+    const content = Array.from(toolbar.querySelectorAll<HTMLElement>(".ganttToolbarRow"))
+      .slice(0, occupiedTileRows(tileRows))
+      .reduce((sum, el) => sum + el.getBoundingClientRect().height, 0);
+    const style = getComputedStyle(toolbar);
+    return Math.ceil(content + (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0) + 4);
+  };
+
+  const setTileDropTarget = (row: number, index: number) => {
+    const current = tileDropRef.current;
+    if (current?.row === row && current.index === index) return;
+    const next = { row, index };
+    tileDropRef.current = next;
+    setTileDrop(next);
+  };
+
+  const tileDropAt = (clientX: number, clientY: number, dragId: string) => {
+    const toolbar = toolbarRef.current;
+    if (!toolbar) return null;
+    const rows = Array.from(toolbar.querySelectorAll<HTMLElement>(".ganttToolbarRow"));
+    const rowEl = rows.find((el) => {
+      const rect = el.getBoundingClientRect();
+      return clientY >= rect.top - 12 && clientY <= rect.bottom + 12;
+    }) ?? rows[clientY < (rows[0]?.getBoundingClientRect().bottom ?? 0) ? 0 : rows.length - 1];
+    if (!rowEl) return null;
+    const row = Math.max(0, rows.indexOf(rowEl));
+    const tiles = Array.from(rowEl.querySelectorAll<HTMLElement>(":scope > [data-tile]"))
+      .filter((el) => el.dataset.tile !== dragId);
+    const line = tiles.filter((el) => {
+      const rect = el.getBoundingClientRect();
+      return clientY >= rect.top - 8 && clientY <= rect.bottom + 8;
+    });
+    const candidates = line.length ? line : tiles;
+    let localIndex = candidates.length;
+    for (let i = 0; i < candidates.length; i++) {
+      const rect = candidates[i].getBoundingClientRect();
+      if (clientX < rect.left + rect.width / 2) {
+        localIndex = i;
+        break;
+      }
+    }
+    const target = candidates[Math.min(localIndex, Math.max(candidates.length - 1, 0))];
+    const index = !target ? 0 : tiles.indexOf(target) + (localIndex === candidates.length ? 1 : 0);
+    return { row, index };
+  };
+
+  const finishTileDrag = (commit: boolean) => {
+    const drag = tileDragRef.current;
+    const target = tileDropRef.current;
+    tileDragRef.current = null;
+    tileDropRef.current = null;
+    setDraggingTileId(null);
+    setTileDrop(null);
+    setTileGhost(null);
+    if (commit && drag?.active && target) {
+      setTileRows((rows) => moveToolbarTile(rows, drag.id, target.row, target.index));
+    }
+  };
+
+  const onTilePointerDown = (id: string) => (e: ReactPointerEvent<HTMLElement>) => {
+    if (!toolbarEditing || e.button !== 0) return;
+    const handle = e.currentTarget;
+    const target = e.target as HTMLElement;
+    const interactive = target.closest("button, input, select, textarea, a, .msdRoot, .ssdRoot");
+    if (interactive && interactive !== handle) return;
+    tileDragRef.current = { id, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, active: false };
+    handle.setPointerCapture(e.pointerId);
+  };
+
+  const onTilePointerMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const drag = tileDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const moved = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
+    if (!drag.active && moved < 5) return;
+    if (!drag.active) {
+      drag.active = true;
+      setDraggingTileId(drag.id);
+    }
+    e.preventDefault();
+    setTileGhost({ x: e.clientX + 14, y: e.clientY + 16, label: tileLabel(drag.id) });
+    const target = tileDropAt(e.clientX, e.clientY, drag.id);
+    if (target) setTileDropTarget(target.row, target.index);
+  };
+
+  const onTilePointerUp = (e: ReactPointerEvent<HTMLElement>) => {
+    const drag = tileDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (drag.active) e.preventDefault();
+    finishTileDrag(true);
+  };
+
+  const tileProps = (id: string) =>
+    toolbarEditing
+      ? {
+          onPointerDown: onTilePointerDown(id),
+          onPointerMove: onTilePointerMove,
+          onPointerUp: onTilePointerUp,
+          onPointerCancel: () => finishTileDrag(false)
+        }
+      : {};
+
+  const onResizePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!toolbarEditing || !toolbarRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    toolbarResizeRef.current = { startY: e.clientY, startH: toolbarRef.current.getBoundingClientRect().height };
+    const onMove = (ev: PointerEvent) => {
+      const start = toolbarResizeRef.current;
+      if (!start) return;
+      const next = Math.round(start.startH + ev.clientY - start.startY);
+      const rowCount = Math.max(occupiedTileRows(tileRows), Math.min(MAX_TOOLBAR_ROWS, Math.round(next / TOOLBAR_ROW_HEIGHT)));
+      setTileRows((rows) => rows.length === rowCount ? rows : resizeTileRows(rows, rowCount));
+      setToolbarHeight(Math.max(toolbarMinHeight(), next));
+    };
+    const onUp = () => {
+      toolbarResizeRef.current = null;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
   const activeFilterSummaryParts = useMemo(() => {
     const pick = (title: string, ids: string[], options: Array<{ id: string; label: string }>, maxNames = 2) => {
       if (!ids.length) return null;
@@ -7223,6 +8066,16 @@ export function GanttView() {
         ? `Планирование: ${filterPlanningKinds.map((k) => (k === "PLANNED" ? "плановые" : "внеплановые")).join(", ")}`
         : null,
       filterLineBases.length ? `L/B: ${filterLineBases.map((k) => LINE_BASE_LABEL[k]).join(", ")}` : null,
+      ...extraFilters.flatMap((ef) => {
+        const kind = extraKindByKey.get(ef.key) ?? "text";
+        if (!extraFilterActive(kind, ef)) return [];
+        const title = catalogFieldTitle(fieldByKey.get(ef.key), ef.key);
+        if (kind === "list") return [`${title}: ${ef.selected.slice(0, 2).join(", ")}${ef.selected.length > 2 ? ` +${ef.selected.length - 2}` : ""}`];
+        if (kind === "bool") return [`${title}: ${ef.bool.join(", ")}`];
+        if (kind === "text") return [`${title}: ${ef.text.trim()}`];
+        const bits = [ef.from ? `от ${ef.from}` : "", ef.to ? `до ${ef.to}` : ""].filter(Boolean);
+        return [`${title}: ${bits.join(" ")}`];
+      }),
       showCancelledOnGantt ? null : "без отмененных"
     ].filter((x): x is string => Boolean(x));
   }, [
@@ -7236,6 +8089,9 @@ export function GanttView() {
     filterPlanningKinds,
     filterLineBases,
     smartFilterOptions,
+    extraFilters,
+    extraKindByKey,
+    fieldByKey,
     showCancelledOnGantt
   ]);
 
@@ -7250,6 +8106,7 @@ export function GanttView() {
     if (filterStatusIds.length) n += 1;
     if (filterPlanningKinds.length) n += 1;
     if (filterLineBases.length) n += 1;
+    n += extraFilters.filter((ef) => extraFilterActive(extraKindByKey.get(ef.key) ?? "text", ef)).length;
     return n;
   }, [
     selectedHangarIds,
@@ -7260,7 +8117,9 @@ export function GanttView() {
     filterWorkshopIds,
     filterStatusIds,
     filterPlanningKinds,
-    filterLineBases
+    filterLineBases,
+    extraFilters,
+    extraKindByKey
   ]);
 
   const ganttHeaderMetaParts = useMemo(() => {
@@ -7525,6 +8384,7 @@ export function GanttView() {
     showGanttNotes,
     editorOpen,
     draft?.id,
+    parkedSessions,
     dndActive,
     dndHoverKey,
     ptrDrag,
@@ -7568,9 +8428,482 @@ export function GanttView() {
     const id = draft?.id;
     if (!id) return;
     const ev = await apiGet<EventRow>(`/api/events/${encodeURIComponent(id)}`);
-    openEditorForExisting(ev);
+    openEditorForExisting(ev, { reload: true });
     setRemoteHint(false);
+    setSessionSaveError(null);
   };
+
+  const tileSlot = (row: number, index: number) =>
+    toolbarEditing && draggingTileId && tileDrop?.row === row && tileDrop.index === index ? (
+      <div className="ganttTileSlot" aria-hidden="true">
+        <span>Сюда</span>
+      </div>
+    ) : null;
+
+  const renderOrderedTiles = (row: number, ids: string[]) => {
+    const nodes: ReactNode[] = [];
+    let visibleIndex = 0;
+    for (const id of ids) {
+      const node = tileById.get(id);
+      if (!node) continue;
+      nodes.push(<Fragment key={`${row}-slot-${visibleIndex}`}>{tileSlot(row, visibleIndex)}</Fragment>);
+      nodes.push(<Fragment key={id}>{node}</Fragment>);
+      visibleIndex += 1;
+    }
+    nodes.push(<Fragment key={`${row}-slot-end`}>{tileSlot(row, visibleIndex)}</Fragment>);
+    return nodes;
+  };
+
+  const tileById = new Map<string, ReactNode>([
+    ["reset", (
+      <button
+        data-tile="reset"
+        {...tileProps("reset")}
+        className={`btn ganttIconBtn${draggingTileId === "reset" ? " ganttTileDragging" : ""}`}
+        onClick={resetFilters}
+        title="Очистить фильтры и сбросить период"
+        aria-label="Сбросить фильтры и период"
+      >
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M4 10a6 6 0 0 1 10.2-4.3" />
+          <path d="M14 2v4h-4" />
+          <path d="M16 10a6 6 0 0 1-10.2 4.3" />
+          <path d="M6 18v-4h4" />
+        </svg>
+      </button>
+    )],
+    ["copy", (
+      <button
+        type="button"
+        data-tile="copy"
+        {...tileProps("copy")}
+        className={`btn ganttIconBtn${copySelectMode ? " btnCopyActive" : ""}${draggingTileId === "copy" ? " ganttTileDragging" : ""}`}
+        onClick={() => setCopySelectMode((v) => !v)}
+        disabled={!canEditEventsEffective || panelView !== "DIAGRAM"}
+        title={
+          !canEditEventsEffective
+            ? "Просмотрщик может смотреть события, но не создавать копии"
+            : panelView !== "DIAGRAM"
+            ? "Копирование доступно в режиме диаграммы"
+            : copySelectMode
+            ? "Нажмите на событие в диаграмме. Esc — отмена."
+            : "Выбрать существующее событие и создать его копию"
+        }
+        aria-pressed={copySelectMode}
+        aria-label={copySelectMode ? "Отменить копирование события" : "Скопировать событие"}
+      >
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="10" height="12" rx="2" />
+          <path d="M7 17h8a2 2 0 0 0 2-2V7" />
+        </svg>
+      </button>
+    )],
+    ["create", (
+      <button
+        data-tile="create"
+        {...tileProps("create")}
+        className={`btn btnPrimary ganttIconBtn${draggingTileId === "create" ? " ganttTileDragging" : ""}`}
+        onClick={openEditorForNew}
+        disabled={!canEditEventsEffective}
+        title={!canEditEventsEffective ? "Недостаточно прав для создания события" : undefined}
+        aria-label="Создать событие"
+      >
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M10 4v12" />
+          <path d="M4 10h12" />
+        </svg>
+      </button>
+    )],
+    ["dnd", (
+      <button
+        type="button"
+        data-tile="dnd"
+        {...tileProps("dnd")}
+        className={`btn ganttIconBtn${dndEnabled ? " ganttIconBtnDndActive" : ""}${draggingTileId === "dnd" ? " ganttTileDragging" : ""}`}
+        aria-pressed={dndEnabled}
+        aria-label={dndEnabled ? "Drag&Drop включён" : "Drag&Drop выключен"}
+        title={
+          !canDnd
+            ? activeSandbox
+              ? "Drag&Drop доступен владельцу или редактору песочницы"
+              : "Drag&Drop доступен только ADMIN / PLANNER"
+            : dndEnabled
+            ? "Drag&Drop включён — нажмите, чтобы заблокировать перетаскивание"
+            : "Включить Drag&Drop"
+        }
+        disabled={!canDnd}
+        onClick={() => {
+          if (!canDnd) return;
+          const v = !dndEnabled;
+          setDndEnabled(v);
+          if (v) {
+            setPanelView("DIAGRAM");
+            if (groupMode !== "HANGAR_STAND") setGroupMode("HANGAR_STAND");
+          } else {
+            setSelectedDndEventIds([]);
+            setPtrDrag(null);
+          }
+        }}
+      >
+        {dndEnabled ? (
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="4" y="10" width="12" height="8" rx="2" />
+            <path d="M7 10V7a3 3 0 0 1 6 0" />
+          </svg>
+        ) : (
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="4" y="10" width="12" height="8" rx="2" />
+            <path d="M7 10V7a3 3 0 0 1 6 0v3" />
+          </svg>
+        )}
+      </button>
+    )],
+    ["view", (
+      <div data-tile="view" {...tileProps("view")} className={draggingTileId === "view" ? "ganttTileDragging" : undefined}>
+        <div className="ganttViewToggle" role="group" aria-label="Режим отображения плана">
+          <button
+            type="button"
+            className={`ganttViewToggleBtn${panelView === "DIAGRAM" ? " ganttViewToggleBtnActive" : ""}`}
+            aria-pressed={panelView === "DIAGRAM"}
+            onClick={() => setPanelView("DIAGRAM")}
+          >
+            Диаграмма
+          </button>
+          <button
+            type="button"
+            className={`ganttViewToggleBtn${panelView === "TABLE" ? " ganttViewToggleBtnActive" : ""}`}
+            aria-pressed={panelView === "TABLE"}
+            onClick={() => {
+              setCopySelectMode(false);
+              setPanelView("TABLE");
+            }}
+          >
+            Таблица
+          </button>
+        </div>
+      </div>
+    )],
+    ["inds", (
+      <div data-tile="inds" {...tileProps("inds")} className={`indsBlock${draggingTileId === "inds" ? " ganttTileDragging" : ""}`}>
+        <div className={`tgIndicatorRow${indsOpen ? "" : " indsRowHidden"}`} aria-label="Быстрые фильтры планирования и L/B">
+          <div className="tgIndicatorCluster">
+            <div className="tgIndicatorGroup" role="group" aria-label="Вид планирования">
+              <FilterIndicator
+                label="П"
+                title={PLANNING_KIND_LABEL.PLANNED}
+                tone="plan"
+                active={filterPlanningKinds.includes("PLANNED")}
+                disabled={events.length > 0 && !smartFilterOptions.planningKinds.has("PLANNED") && !filterPlanningKinds.includes("PLANNED")}
+                onClick={() => setFilterPlanningKinds((list) => toggleIncluded(list, "PLANNED"))}
+              />
+              <FilterIndicator
+                label="В"
+                title={PLANNING_KIND_LABEL.UNPLANNED}
+                tone="unplan"
+                active={filterPlanningKinds.includes("UNPLANNED")}
+                disabled={events.length > 0 && !smartFilterOptions.planningKinds.has("UNPLANNED") && !filterPlanningKinds.includes("UNPLANNED")}
+                onClick={() => setFilterPlanningKinds((list) => toggleIncluded(list, "UNPLANNED"))}
+              />
+            </div>
+          </div>
+          <div className="tgIndicatorCluster">
+            <div className="tgIndicatorGroup" role="group" aria-label="Контур L/B">
+              <FilterIndicator
+                label="L"
+                title={LINE_BASE_LABEL.LINE}
+                tone="line"
+                active={filterLineBases.includes("LINE")}
+                disabled={events.length > 0 && !smartFilterOptions.lineBases.has("LINE") && !filterLineBases.includes("LINE")}
+                onClick={() => setFilterLineBases((list) => toggleIncluded(list, "LINE"))}
+              />
+              <FilterIndicator
+                label="B"
+                title={LINE_BASE_LABEL.BASE}
+                tone="base"
+                active={filterLineBases.includes("BASE")}
+                disabled={events.length > 0 && !smartFilterOptions.lineBases.has("BASE") && !filterLineBases.includes("BASE")}
+                onClick={() => setFilterLineBases((list) => toggleIncluded(list, "BASE"))}
+              />
+            </div>
+          </div>
+          {panelView === "DIAGRAM" ? (
+            <>
+              <div className="tgIndicatorCluster">
+                <div className="tgIndicatorGroup" role="group" aria-label="Группировка строк">
+                  <FilterIndicator
+                    icon={<IndicatorGlyph name="aircraft" />}
+                    title="Группировка: борт / событие"
+                    tone="aircraft"
+                    active={groupMode === "AIRCRAFT"}
+                    onClick={() => {
+                      if (groupMode === "AIRCRAFT") return;
+                      setGroupMode("AIRCRAFT");
+                      setSelectedDndEventIds([]);
+                      setPtrDrag(null);
+                    }}
+                  />
+                  <FilterIndicator
+                    icon={<IndicatorGlyph name="hangar" />}
+                    title="Группировка: ангар / место"
+                    tone="hangar"
+                    active={groupMode === "HANGAR_STAND"}
+                    onClick={() => {
+                      if (groupMode === "HANGAR_STAND") return;
+                      setGroupMode("HANGAR_STAND");
+                    }}
+                  />
+                </div>
+              </div>
+              {groupMode === "AIRCRAFT" ? (
+                <div className="tgIndicatorCluster">
+                  <div className="tgIndicatorGroup" role="group" aria-label="Порядок строк борт / событие">
+                    <FilterIndicator
+                      icon={<IndicatorGlyph name="standsort" />}
+                      title="Порядок: ангар, место стоянки, затем дата и время начала ТО"
+                      tone="standsort"
+                      active={aircraftRowSort === "hangar-stand"}
+                      onClick={() => setAircraftRowSort("hangar-stand")}
+                    />
+                    <FilterIndicator
+                      icon={<IndicatorGlyph name="timesort" />}
+                      title="Порядок: по дате и времени начала ТО"
+                      tone="timesort"
+                      active={aircraftRowSort === "time"}
+                      onClick={() => setAircraftRowSort("time")}
+                    />
+                  </div>
+                </div>
+              ) : null}
+              <div className="tgIndicatorCluster">
+                <div className="tgIndicatorGroup" role="group" aria-label="Отображение графика">
+                  <FilterIndicator
+                    icon={<IndicatorGlyph name="current" />}
+                    title="Текущий график: факт подменяет план, если факт заполнен"
+                    tone="current"
+                    active={ganttDisplayMode === "CURRENT"}
+                    onClick={() => setGanttDisplayMode("CURRENT")}
+                  />
+                  <FilterIndicator
+                    icon={<IndicatorGlyph name="planfact" />}
+                    title="План-факт: план и факт двумя полосами"
+                    tone="planfact"
+                    active={ganttDisplayMode === "PLAN_FACT"}
+                    onClick={() => setGanttDisplayMode("PLAN_FACT")}
+                  />
+                </div>
+              </div>
+              <div className="tgIndicatorCluster">
+                <div className="tgIndicatorGroup" role="group" aria-label="Отмененные события">
+                  <FilterIndicator
+                    icon={<IndicatorGlyph name="cancelled" />}
+                    title="Отмененные события выводятся отдельной строкой «Отменено»"
+                    tone="cancelled"
+                    active={showCancelledOnGantt}
+                    onClick={() => setShowCancelledOnGantt((shown) => !shown)}
+                  />
+                </div>
+              </div>
+              <div className="tgIndicatorCluster">
+                <div className="tgIndicatorGroup" role="group" aria-label="Примечание на диаграмме">
+                  <FilterIndicator
+                    icon={<IndicatorGlyph name="notes" />}
+                    title="Показать примечание под баром для событий, которые ещё не завершены и не отменены"
+                    tone="notes"
+                    active={showGanttNotes}
+                    onClick={() => setShowGanttNotes((shown) => !shown)}
+                  />
+                </div>
+              </div>
+            </>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          className={`indsToggle${indsOpen ? "" : " closed"}`}
+          aria-expanded={indsOpen}
+          aria-label={indsOpen ? "Скрыть фильтры-иконки" : "Показать фильтры-иконки"}
+          onClick={() => setIndsOpen((v) => !v)}
+        >
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 5l5 5-5 5"/></svg>
+          {!indsOpen && iconFilterCount > 0 ? <span className="indsBadge">{iconFilterCount}</span> : null}
+        </button>
+      </div>
+    )],
+    ["period", (
+      <div data-tile="period" {...tileProps("period")} className={`ganttPeriodTile${draggingTileId === "period" ? " ganttTileDragging" : ""}`}>
+        <span className="tgFieldLabel">период</span>
+        <ToolbarPopover label={periodChipLabel} title="Период диаграммы" panelClassName="tbPopoverPeriod">
+          <div className="tbPopoverPeriodBody">
+            <div className="tgPresets" role="group" aria-label="Быстрый выбор прошедшего периода">
+              {pastRangePresets.map((p) => (
+                <button key={p.label} className="btn btnGhost" type="button"
+                  onClick={() => applyRangePreset("past", p.days)} title={`${p.label} к дате «с»`}>{p.label}</button>
+              ))}
+            </div>
+            <div className="tbPopoverPeriodDates">
+              <label className="tgField"><span className="tgFieldLabel">c</span>
+                <input type="date" value={rangeFromInput} onChange={(e) => setRangeFromInput(e.target.value)}
+                  onBlur={applyManualRange} onKeyDown={(e) => { if (e.key === "Enter") applyManualRange(); }} style={{ width: 150 }} />
+              </label>
+              <label className="tgField"><span className="tgFieldLabel">по</span>
+                <input type="date" value={rangeToInput} onChange={(e) => setRangeToInput(e.target.value)}
+                  onBlur={applyManualRange} onKeyDown={(e) => { if (e.key === "Enter") applyManualRange(); }} style={{ width: 150 }} />
+              </label>
+            </div>
+            <div className="tgPresets tgPresetsFuture" role="group" aria-label="Быстрый выбор будущего периода">
+              {futureRangePresets.map((p) => (
+                <button key={p.label} className="btn btnGhost" type="button"
+                  onClick={() => applyRangePreset("future", p.days)} title={`${p.label} к дате «по»`}>{p.label}</button>
+              ))}
+            </div>
+          </div>
+        </ToolbarPopover>
+      </div>
+    )],
+    ...(
+      [
+        ["hangar", "Ангар", smartFilterOptions.hangars, selectedHangarIds, setSelectedHangarIds, "Найти ангар"],
+        ["aircraft-type", "Тип ВС", smartFilterOptions.aircraftTypes, filterAircraftTypeIds, setFilterAircraftTypeIds, "Найти тип ВС"],
+        ["aircraft", "Борт", smartFilterOptions.aircraft, filterAircraftIds, setFilterAircraftIds, "Найти борт"],
+        ["event-type", "Тип события", smartFilterOptions.eventTypes, filterEventTypeIds, setFilterEventTypeIds, "Найти тип события"],
+        ["workshop", "Цех", smartFilterOptions.workshops, filterWorkshopIds, setFilterWorkshopIds, "Найти цех"],
+        ["status", "Статус", smartFilterOptions.statuses, filterStatusIds, setFilterStatusIds, "Найти статус"]
+      ] as const
+    ).map(([id, title, options, value, onChange, searchPlaceholder]) => [
+      id,
+      (
+        <label
+          data-tile={id}
+          {...tileProps(id)}
+          className={`tgField ganttPinnedField${value.length ? " tgFieldActive" : ""}${draggingTileId === id ? " ganttTileDragging" : ""}`}
+        >
+          <span className="tgFieldLabel">{title}</span>
+          <MultiSelectDropdown options={options} value={value}
+            onChange={onChange} placeholder="все" width={128} maxHeight={320} searchable
+            searchPlaceholder={searchPlaceholder} compact portal containIn={toolbarRef.current} />
+        </label>
+      )
+    ] as const),
+    ["cursor", panelView === "DIAGRAM" ? (
+      <div
+        data-tile="cursor"
+        {...tileProps("cursor")}
+        className={`ganttCursorReadoutGroup${draggingTileId === "cursor" ? " ganttTileDragging" : ""}`}
+        title="Точка курсора на диаграмме. Клавиша R ставит синюю линию в эту точку; повторное R рядом с линией убирает её.">
+        <output className={`ganttCursorReadout${hoverCursorLabel ? " ganttCursorReadoutLive" : ""}`}>
+          {hoverCursorLabel || "—"}
+        </output>
+        {markerLabel ? (
+          <button type="button" className="ganttCursorMarkBtn"
+            title={`Убрать синюю линию (${markerLabel}). Либо нажмите R рядом с ней.`}
+            aria-label="Убрать синюю линию" onClick={() => setMarkerAtMs(null)}>R ×</button>
+        ) : null}
+      </div>
+    ) : null],
+    ["add-field", (
+      <div {...tileProps("add-field")} data-tile="add-field" className={`ganttExtraField ganttAddField${draggingTileId === "add-field" ? " ganttTileDragging" : ""}`}>
+        <span className="ganttExtraFieldLabel">доп</span>
+        <button type="button" className="ganttAddFieldBtn" ref={addFieldBtnRef}
+          title="Добавить фильтр по любому реквизиту"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => setPickerOpen((v) => !v)}>+ Поле</button>
+        {pickerOpen ? (
+          <FieldPicker
+            fields={pickerFields}
+            pinnedKeys={PINNED_FILTER_KEYS}
+            extraKeys={extraFilters.map((x) => x.key)}
+            onToggle={(key, isPinned) => {
+              if (isPinned) { setPickerOpen(false); return; }
+              setExtraFilters((arr) => {
+                const exists = arr.some((x) => x.key === key);
+                if (exists) return arr.filter((x) => x.key !== key);
+                return [...arr, { key, selected: [], from: "", to: "", text: "", bool: [] }];
+              });
+            }}
+            onClose={() => setPickerOpen(false)}
+            anchorEl={addFieldBtnRef.current}
+            containIn={toolbarRef.current}
+          />
+        ) : null}
+      </div>
+    )],
+    ...extraFilters.map((ef) => {
+      const field = fieldByKey.get(ef.key);
+      const label = catalogFieldTitle(field, ef.key);
+      const kind = extraKindByKey.get(ef.key) ?? "text";
+      const isActive = extraFilterActive(kind, ef);
+      const key = ef.key;
+      const drag = tileProps(`extra:${key}`);
+      const remove = (
+        <button type="button" className="ganttExtraFieldRemove" title="Убрать поле"
+          onClick={() => setExtraFilters((arr) => arr.filter((x) => x.key !== key))}>×</button>
+      );
+      let node: ReactNode;
+      if (kind === "bool") {
+        node = (
+          <div {...drag} data-tile={`extra:${key}`} className={`ganttExtraField${isActive ? " tgFieldActive" : ""}${draggingTileId === `extra:${key}` ? " ganttTileDragging" : ""}`}>
+            <span className="ganttExtraFieldLabel"><span>{label}</span>{remove}</span>
+            <div className="ganttExtraFieldBools">
+              {["Да", "Нет"].map((v) => (
+                <FilterIndicator key={v}
+                  label={v === "Да" ? "Д" : "Н"}
+                  title={v}
+                  tone={v === "Да" ? "line" : "plan"}
+                  active={ef.bool.includes(v)}
+                  onClick={() => setExtraFilters((arr) => arr.map((x) => x.key === key
+                    ? { ...x, bool: x.bool.includes(v) ? x.bool.filter((b) => b !== v) : x.bool.concat(v) }
+                    : x))}
+                />
+              ))}
+            </div>
+          </div>
+        );
+      } else if (kind === "number" || kind === "date") {
+        const date = kind === "date";
+        node = (
+          <div {...drag} data-tile={`extra:${key}`} className={`ganttExtraField${isActive ? " tgFieldActive" : ""}${draggingTileId === `extra:${key}` ? " ganttTileDragging" : ""}`}>
+            <span className="ganttExtraFieldLabel"><span>{label}</span>{remove}</span>
+            <div className="ganttExtraFieldRange">
+              <input type={date ? "date" : "number"}
+                placeholder={date ? "с" : "от"} value={ef.from}
+                onChange={(e) => setExtraFilters((arr) => arr.map((x) => x.key === key ? { ...x, from: e.target.value } : x))} />
+              <input type={date ? "date" : "number"}
+                placeholder={date ? "по" : "до"} value={ef.to}
+                onChange={(e) => setExtraFilters((arr) => arr.map((x) => x.key === key ? { ...x, to: e.target.value } : x))} />
+            </div>
+          </div>
+        );
+      } else if (kind === "list") {
+        node = (
+          <div {...drag} data-tile={`extra:${key}`} className={`ganttExtraField${isActive ? " tgFieldActive" : ""}${draggingTileId === `extra:${key}` ? " ganttTileDragging" : ""}`}>
+            <span className="ganttExtraFieldLabel"><span>{label}</span>{remove}</span>
+            <MultiSelectDropdown
+              options={extraOptionsByKey.get(key) ?? []}
+              value={ef.selected}
+              onChange={(selected) => setExtraFilters((arr) => arr.map((x) => x.key === key ? { ...x, selected } : x))}
+              placeholder="все"
+              width={128}
+              maxHeight={320}
+              searchable
+              searchPlaceholder="Найти"
+              compact
+              portal
+              containIn={toolbarRef.current}
+            />
+          </div>
+        );
+      } else {
+        node = (
+          <div {...drag} data-tile={`extra:${key}`} className={`ganttExtraField${isActive ? " tgFieldActive" : ""}${draggingTileId === `extra:${key}` ? " ganttTileDragging" : ""}`}>
+            <span className="ganttExtraFieldLabel"><span>{label}</span>{remove}</span>
+            <input className="ganttExtraFieldText" type="text" placeholder="содержит" value={ef.text}
+              onChange={(e) => setExtraFilters((arr) => arr.map((x) => x.key === key ? { ...x, text: e.target.value } : x))} />
+          </div>
+        );
+      }
+      return [`extra:${key}`, node] as const;
+    })
+  ]);
 
   return (
     <div className="ganttPage">
@@ -7631,6 +8964,19 @@ export function GanttView() {
             </button>
             <button
               type="button"
+              className={`btn ganttLayoutLockBtn${toolbarEditing ? " unlocked" : ""}`}
+              onClick={() => setToolbarEditing((v) => !v)}
+              title={toolbarEditing ? "Заблокировать компоновку" : "Разблокировать изменение компоновки"}
+              aria-label={toolbarEditing ? "Заблокировать компоновку" : "Разблокировать изменение компоновки"}
+            >
+              {toolbarEditing ? (
+                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="3.5" y="9" width="13" height="9" rx="1.5"/><path d="M6.5 9V6a3.5 3.5 0 0 1 7 0v3"/><circle cx="10" cy="13" r="1.2"/></svg>
+              ) : (
+                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="3.5" y="9" width="13" height="9" rx="1.5"/><path d="M6.5 9V6a3.5 3.5 0 0 1 7 0"/><circle cx="10" cy="13" r="1.2"/><path d="M10 14.2v2.3"/></svg>
+              )}
+            </button>
+            <button
+              type="button"
               className="btn ganttIconBtn"
               onClick={exportTableXlsx}
               disabled={reportRows.length === 0}
@@ -7682,450 +9028,25 @@ export function GanttView() {
         </div>
 
         {ganttToolbarOpen ? (
-        <div className={`ganttToolbar${dndEnabled ? " ganttToolbarDnd" : ""}`}>
-          <div className="ganttToolbarRow">
-            <div className="ganttToolbarGroup ganttToolbarActionsGroup">
-              <button
-                className="btn ganttIconBtn"
-                onClick={resetFilters}
-                title="Очистить фильтры и сбросить период"
-                aria-label="Сбросить фильтры и период"
-              >
-                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M4 10a6 6 0 0 1 10.2-4.3" />
-                  <path d="M14 2v4h-4" />
-                  <path d="M16 10a6 6 0 0 1-10.2 4.3" />
-                  <path d="M6 18v-4h4" />
-                </svg>
-              </button>
-                  <button
-                    type="button"
-                    className={`btn ganttIconBtn${copySelectMode ? " btnCopyActive" : ""}`}
-                    onClick={() => setCopySelectMode((v) => !v)}
-                    disabled={!canEditEventsEffective || panelView !== "DIAGRAM"}
-                    title={
-                      !canEditEventsEffective
-                        ? "Просмотрщик может смотреть события, но не создавать копии"
-                        : panelView !== "DIAGRAM"
-                        ? "Копирование доступно в режиме диаграммы"
-                        : copySelectMode
-                        ? "Нажмите на событие в диаграмме. Esc — отмена."
-                        : "Выбрать существующее событие и создать его копию"
-                    }
-                    aria-pressed={copySelectMode}
-                    aria-label={copySelectMode ? "Отменить копирование события" : "Скопировать событие"}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <rect x="3" y="3" width="10" height="12" rx="2" />
-                      <path d="M7 17h8a2 2 0 0 0 2-2V7" />
-                    </svg>
-                  </button>
-                  <button
-                    className="btn btnPrimary ganttIconBtn"
-                    onClick={openEditorForNew}
-                    disabled={!canEditEventsEffective}
-                    title={!canEditEventsEffective ? "Недостаточно прав для создания события" : undefined}
-                    aria-label="Создать событие"
-                  >
-                    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M10 4v12" />
-                      <path d="M4 10h12" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn ganttIconBtn${dndEnabled ? " ganttIconBtnDndActive" : ""}`}
-                    aria-pressed={dndEnabled}
-                    aria-label={dndEnabled ? "Drag&Drop включён" : "Drag&Drop выключен"}
-                    title={
-                      !canDnd
-                        ? activeSandbox
-                          ? "Drag&Drop доступен владельцу или редактору песочницы"
-                          : "Drag&Drop доступен только ADMIN / PLANNER"
-                        : dndEnabled
-                        ? "Drag&Drop включён — нажмите, чтобы заблокировать перетаскивание"
-                        : "Включить Drag&Drop"
-                    }
-                    disabled={!canDnd}
-                    onClick={() => {
-                      if (!canDnd) return;
-                      const v = !dndEnabled;
-                      setDndEnabled(v);
-                      if (v) {
-                        setPanelView("DIAGRAM");
-                        if (groupMode !== "HANGAR_STAND") setGroupMode("HANGAR_STAND");
-                      } else {
-                        setSelectedDndEventIds([]);
-                        setPtrDrag(null);
-                      }
-                    }}
-                  >
-                    {dndEnabled ? (
-                      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <rect x="4" y="10" width="12" height="8" rx="2" />
-                        <path d="M7 10V7a3 3 0 0 1 6 0" />
-                      </svg>
-                    ) : (
-                      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <rect x="4" y="10" width="12" height="8" rx="2" />
-                        <path d="M7 10V7a3 3 0 0 1 6 0v3" />
-                      </svg>
-                    )}
-                  </button>
+        <div
+          ref={toolbarRef}
+          className={`ganttToolbar${dndEnabled ? " ganttToolbarDnd" : ""}${toolbarEditing ? " ganttToolbarEditing" : ""}${draggingTileId ? " ganttToolbarDragging" : ""}`}
+          style={toolbarHeight != null ? { minHeight: toolbarHeight } : undefined}
+        >
+          {tileRows.map((ids, index) => (
+            <div key={toolbarRowId(index)} className={`ganttToolbarRow${index === tileRows.length - 1 ? " ganttToolbarRowLast" : ""}`}>
+              {renderOrderedTiles(index, ids)}
             </div>
-
-            <div className="ganttToolbarGroup">
-              <span className="tgLabel">Вид</span>
-              <div className="ganttViewToggle" role="group" aria-label="Режим отображения плана">
-                <button
-                  type="button"
-                  className={`ganttViewToggleBtn${panelView === "DIAGRAM" ? " ganttViewToggleBtnActive" : ""}`}
-                  aria-pressed={panelView === "DIAGRAM"}
-                  onClick={() => setPanelView("DIAGRAM")}
-                >
-                  Диаграмма
-                </button>
-                <button
-                  type="button"
-                  className={`ganttViewToggleBtn${panelView === "TABLE" ? " ganttViewToggleBtnActive" : ""}`}
-                  aria-pressed={panelView === "TABLE"}
-                  onClick={() => {
-                    setCopySelectMode(false);
-                    setPanelView("TABLE");
-                  }}
-                >
-                  Таблица
-                </button>
-              </div>
-              <div className="tgIndicatorRow" aria-label="Быстрые фильтры планирования и L/B">
-                <div className="tgIndicatorCluster">
-                  <span className="tgIndicatorCaption">План:</span>
-                  <div className="tgIndicatorGroup" role="group" aria-label="Вид планирования">
-                    <FilterIndicator
-                      label="П"
-                      title={PLANNING_KIND_LABEL.PLANNED}
-                      tone="plan"
-                      active={filterPlanningKinds.includes("PLANNED")}
-                      disabled={events.length > 0 && !smartFilterOptions.planningKinds.has("PLANNED") && !filterPlanningKinds.includes("PLANNED")}
-                      onClick={() => setFilterPlanningKinds((list) => toggleIncluded(list, "PLANNED"))}
-                    />
-                    <FilterIndicator
-                      label="В"
-                      title={PLANNING_KIND_LABEL.UNPLANNED}
-                      tone="unplan"
-                      active={filterPlanningKinds.includes("UNPLANNED")}
-                      disabled={events.length > 0 && !smartFilterOptions.planningKinds.has("UNPLANNED") && !filterPlanningKinds.includes("UNPLANNED")}
-                      onClick={() => setFilterPlanningKinds((list) => toggleIncluded(list, "UNPLANNED"))}
-                    />
-                  </div>
-                </div>
-                <div className="tgIndicatorCluster">
-                  <span className="tgIndicatorCaption">L/B:</span>
-                  <div className="tgIndicatorGroup" role="group" aria-label="Контур L/B">
-                    <FilterIndicator
-                      label="L"
-                      title={LINE_BASE_LABEL.LINE}
-                      tone="line"
-                      active={filterLineBases.includes("LINE")}
-                      disabled={events.length > 0 && !smartFilterOptions.lineBases.has("LINE") && !filterLineBases.includes("LINE")}
-                      onClick={() => setFilterLineBases((list) => toggleIncluded(list, "LINE"))}
-                    />
-                    <FilterIndicator
-                      label="B"
-                      title={LINE_BASE_LABEL.BASE}
-                      tone="base"
-                      active={filterLineBases.includes("BASE")}
-                      disabled={events.length > 0 && !smartFilterOptions.lineBases.has("BASE") && !filterLineBases.includes("BASE")}
-                      onClick={() => setFilterLineBases((list) => toggleIncluded(list, "BASE"))}
-                    />
-                  </div>
-                </div>
-                {panelView === "DIAGRAM" ? (
-                  <>
-                    <div className="tgIndicatorCluster">
-                      <span className="tgIndicatorCaption">Групп:</span>
-                      <div className="tgIndicatorGroup" role="group" aria-label="Группировка строк">
-                        <FilterIndicator
-                          icon={<IndicatorGlyph name="aircraft" />}
-                          title="Группировка: борт / событие"
-                          tone="aircraft"
-                          active={groupMode === "AIRCRAFT"}
-                          onClick={() => {
-                            if (groupMode === "AIRCRAFT") return;
-                            setGroupMode("AIRCRAFT");
-                            setSelectedDndEventIds([]);
-                            setPtrDrag(null);
-                          }}
-                        />
-                        <FilterIndicator
-                          icon={<IndicatorGlyph name="hangar" />}
-                          title="Группировка: ангар / место"
-                          tone="hangar"
-                          active={groupMode === "HANGAR_STAND"}
-                          onClick={() => {
-                            if (groupMode === "HANGAR_STAND") return;
-                            setGroupMode("HANGAR_STAND");
-                          }}
-                        />
-                      </div>
-                    </div>
-                    {groupMode === "AIRCRAFT" ? (
-                      <div className="tgIndicatorCluster">
-                        <span className="tgIndicatorCaption">Порядок:</span>
-                        <div className="tgIndicatorGroup" role="group" aria-label="Порядок строк борт / событие">
-                          <FilterIndicator
-                            icon={<IndicatorGlyph name="standsort" />}
-                            title="Порядок: ангар, место стоянки, затем дата и время начала ТО"
-                            tone="standsort"
-                            active={aircraftRowSort === "hangar-stand"}
-                            onClick={() => setAircraftRowSort("hangar-stand")}
-                          />
-                          <FilterIndicator
-                            icon={<IndicatorGlyph name="timesort" />}
-                            title="Порядок: по дате и времени начала ТО"
-                            tone="timesort"
-                            active={aircraftRowSort === "time"}
-                            onClick={() => setAircraftRowSort("time")}
-                          />
-                        </div>
-                      </div>
-                    ) : null}
-                    <div className="tgIndicatorCluster">
-                      <span className="tgIndicatorCaption">График:</span>
-                      <div className="tgIndicatorGroup" role="group" aria-label="Отображение графика">
-                        <FilterIndicator
-                          icon={<IndicatorGlyph name="current" />}
-                          title="Текущий график: факт подменяет план, если факт заполнен"
-                          tone="current"
-                          active={ganttDisplayMode === "CURRENT"}
-                          onClick={() => setGanttDisplayMode("CURRENT")}
-                        />
-                        <FilterIndicator
-                          icon={<IndicatorGlyph name="planfact" />}
-                          title="План-факт: план и факт двумя полосами"
-                          tone="planfact"
-                          active={ganttDisplayMode === "PLAN_FACT"}
-                          onClick={() => setGanttDisplayMode("PLAN_FACT")}
-                        />
-                      </div>
-                    </div>
-                    <div className="tgIndicatorCluster">
-                      <span className="tgIndicatorCaption">Отмен:</span>
-                      <div className="tgIndicatorGroup" role="group" aria-label="Отмененные события">
-                        <FilterIndicator
-                          icon={<IndicatorGlyph name="cancelled" />}
-                          title="Отмененные события выводятся отдельной строкой «Отменено»"
-                          tone="cancelled"
-                          active={showCancelledOnGantt}
-                          onClick={() => setShowCancelledOnGantt((shown) => !shown)}
-                        />
-                      </div>
-                    </div>
-                    <div className="tgIndicatorCluster">
-                      <span className="tgIndicatorCaption">Прим:</span>
-                      <div className="tgIndicatorGroup" role="group" aria-label="Примечание на диаграмме">
-                        <FilterIndicator
-                          icon={<IndicatorGlyph name="notes" />}
-                          title="Показать примечание под баром для событий, которые ещё не завершены и не отменены"
-                          tone="notes"
-                          active={showGanttNotes}
-                          onClick={() => setShowGanttNotes((shown) => !shown)}
-                        />
-                      </div>
-                    </div>
-                  </>
-                ) : null}
-              </div>
-            </div>
-          </div>
-
-          <div className="ganttToolbarRow">
-            <div className="ganttToolbarGroup">
-              <span className="tgLabel">Период</span>
-              <ToolbarPopover label={periodChipLabel} title="Период диаграммы" panelClassName="tbPopoverPeriod">
-                <div className="tbPopoverPeriodBody">
-                  <div className="tgPresets" role="group" aria-label="Быстрый выбор прошедшего периода">
-                    {pastRangePresets.map((p) => (
-                      <button
-                        key={p.label}
-                        className="btn btnGhost"
-                        type="button"
-                        onClick={() => applyRangePreset("past", p.days)}
-                        title={`${p.label} до сегодняшнего дня`}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="tbPopoverPeriodDates">
-                    <label className="tgField">
-                      <span className="tgFieldLabel">c</span>
-                      <input
-                        type="date"
-                        value={rangeFromInput}
-                        onChange={(e) => setRangeFromInput(e.target.value)}
-                        onBlur={applyManualRange}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") applyManualRange();
-                        }}
-                        style={{ width: 150 }}
-                      />
-                    </label>
-                    <label className="tgField">
-                      <span className="tgFieldLabel">по</span>
-                      <input
-                        type="date"
-                        value={rangeToInput}
-                        onChange={(e) => setRangeToInput(e.target.value)}
-                        onBlur={applyManualRange}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") applyManualRange();
-                        }}
-                        style={{ width: 150 }}
-                      />
-                    </label>
-                  </div>
-                  <div className="tgPresets tgPresetsFuture" role="group" aria-label="Быстрый выбор будущего периода">
-                    {futureRangePresets.map((p) => (
-                      <button
-                        key={p.label}
-                        className="btn btnGhost"
-                        type="button"
-                        onClick={() => applyRangePreset("future", p.days)}
-                        title={`${p.label} от сегодняшнего дня`}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </ToolbarPopover>
-            </div>
-
-            <div className="ganttToolbarGroup">
-              <span className="tgLabel">Фильтры</span>
-              <label className={`tgField${selectedHangarIds.length ? " tgFieldActive" : ""}`}>
-                <span className="tgFieldLabel">Ангар</span>
-                <MultiSelectDropdown
-                  options={smartFilterOptions.hangars}
-                  value={selectedHangarIds}
-                  onChange={setSelectedHangarIds}
-                  placeholder="все"
-                  autoWidth
-                  maxHeight={320}
-                  searchable
-                  searchPlaceholder="Найти ангар"
-                  compact
-                />
-              </label>
-              <label className={`tgField${filterOperatorIds.length ? " tgFieldActive" : ""}`}>
-                <span className="tgFieldLabel">Оператор</span>
-                <MultiSelectDropdown
-                  options={smartFilterOptions.operators}
-                  value={filterOperatorIds}
-                  onChange={setFilterOperatorIds}
-                  placeholder="все"
-                  autoWidth
-                  maxHeight={360}
-                  searchable
-                  searchPlaceholder="Найти оператора"
-                  compact
-                />
-              </label>
-              <label className={`tgField${filterAircraftTypeIds.length ? " tgFieldActive" : ""}`}>
-                <span className="tgFieldLabel">Тип ВС</span>
-                <MultiSelectDropdown
-                  options={smartFilterOptions.aircraftTypes}
-                  value={filterAircraftTypeIds}
-                  onChange={setFilterAircraftTypeIds}
-                  placeholder="все"
-                  autoWidth
-                  maxHeight={360}
-                  searchable
-                  searchPlaceholder="Найти тип ВС"
-                  compact
-                />
-              </label>
-              <label className={`tgField${filterAircraftIds.length ? " tgFieldActive" : ""}`}>
-                <span className="tgFieldLabel">Борт</span>
-                <MultiSelectDropdown
-                  options={smartFilterOptions.aircraft}
-                  value={filterAircraftIds}
-                  onChange={setFilterAircraftIds}
-                  placeholder="все"
-                  autoWidth
-                  maxHeight={360}
-                  searchable
-                  searchPlaceholder="Найти борт"
-                  compact
-                />
-              </label>
-              <label className={`tgField${filterEventTypeIds.length ? " tgFieldActive" : ""}`}>
-                <span className="tgFieldLabel">Тип события</span>
-                <MultiSelectDropdown
-                  options={smartFilterOptions.eventTypes}
-                  value={filterEventTypeIds}
-                  onChange={setFilterEventTypeIds}
-                  placeholder="все"
-                  autoWidth
-                  maxHeight={320}
-                  searchable
-                  searchPlaceholder="Найти тип события"
-                  compact
-                />
-              </label>
-              <label className={`tgField${filterWorkshopIds.length ? " tgFieldActive" : ""}`}>
-                <span className="tgFieldLabel">Цех</span>
-                <MultiSelectDropdown
-                  options={smartFilterOptions.workshops}
-                  value={filterWorkshopIds}
-                  onChange={setFilterWorkshopIds}
-                  placeholder="все"
-                  autoWidth
-                  maxHeight={320}
-                  searchable
-                  searchPlaceholder="Найти цех"
-                  compact
-                />
-              </label>
-              <label className={`tgField${filterStatusIds.length ? " tgFieldActive" : ""}`}>
-                <span className="tgFieldLabel">Статус</span>
-                <MultiSelectDropdown
-                  options={smartFilterOptions.statuses}
-                  value={filterStatusIds}
-                  onChange={setFilterStatusIds}
-                  placeholder="все"
-                  autoWidth
-                  maxHeight={360}
-                  searchable
-                  searchPlaceholder="Найти статус"
-                  compact
-                />
-              </label>
-            </div>
-            {panelView === "DIAGRAM" ? (
-              <div
-                className="ganttToolbarGroup ganttCursorReadoutGroup"
-                title="Точка курсора на диаграмме. Клавиша R ставит синюю линию в эту точку; повторное R рядом с линией убирает её."
-              >
-                <span className="tgLabel">Курсор</span>
-                <output className={`ganttCursorReadout${hoverCursorLabel ? " ganttCursorReadoutLive" : ""}`}>
-                  {hoverCursorLabel || "—"}
-                </output>
-                {markerLabel ? (
-                  <button
-                    type="button"
-                    className="ganttCursorMarkBtn"
-                    title={`Убрать синюю линию (${markerLabel}). Либо нажмите R рядом с ней.`}
-                    aria-label="Убрать синюю линию"
-                    onClick={() => setMarkerAtMs(null)}
-                  >
-                    R ×
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
+          ))}
+          {tileGhost ? createPortal(
+            <div className="ganttTileGhost" style={{ left: tileGhost.x, top: tileGhost.y }}>{tileGhost.label}</div>,
+            document.body
+          ) : null}
+          <div
+            className="ganttToolbarResizeHandle"
+            title="Изменить размер области тулбара"
+            onPointerDown={onResizePointerDown}
+          />
         </div>
         ) : null}
 
@@ -8479,6 +9400,7 @@ export function GanttView() {
             hangars={hangarsQ.data ?? []}
             aircraftTypes={aircraftTypesQ.data ?? []}
             operators={(operatorsQ.data ?? []).map((o) => ({ id: o.id, code: o.code, name: o.name }))}
+            parkedDirtyEventIds={parkedDirtyIds}
             onOpenEvent={(eventId) => {
               const ev = events.find((e) => e.id === eventId);
               if (ev) openEditorForExisting(ev);
@@ -8847,6 +9769,7 @@ export function GanttView() {
                           const exitTargetStartAt = exitTargetIsFact && ev.actualStartAt ? ev.actualStartAt : displayPeriod.startAt;
                           const exitTargetEndAt = exitTargetIsFact && ev.actualEndAt ? ev.actualEndAt : displayPeriod.endAt;
                           const isEditorFocused = editorOpen && Boolean(draft?.id) && draft!.id === ev.id;
+                          const isParkedDirty = parkedDirtyIds.has(ev.id);
                           const warnTexts = barWarningTexts(ev, statusCatalog, overlapEventIds.has(ev.id));
                           const openWarnings = (event: ReactMouseEvent<HTMLSpanElement>) => {
                             event.stopPropagation();
@@ -8856,7 +9779,7 @@ export function GanttView() {
                           return (
                             <Fragment key={ev.segmentKey ?? ev.id}>
                               <div
-                                className={`bar${ganttDisplayMode === "PLAN_FACT" ? " barPlanFactPlan" : ""}${displayPeriod.source === "Факт" ? " barCurrentFact" : ""}${outsideHangar ? " barOutsideHangar" : ""}${isEditorFocused ? " barEditing" : ""}`}
+                                className={`bar${ganttDisplayMode === "PLAN_FACT" ? " barPlanFactPlan" : ""}${displayPeriod.source === "Факт" ? " barCurrentFact" : ""}${outsideHangar ? " barOutsideHangar" : ""}${isEditorFocused ? " barEditing" : ""}${isParkedDirty ? " barParkedDirty" : ""}`}
                                 style={{
                                   left: toPaneX(x),
                                   width: w,
@@ -9084,6 +10007,7 @@ export function GanttView() {
                           const exitTargetStartAt = exitTargetIsFact && ev.actualStartAt ? ev.actualStartAt : displayPeriod.startAt;
                           const exitTargetEndAt = exitTargetIsFact && ev.actualEndAt ? ev.actualEndAt : displayPeriod.endAt;
                           const isEditorFocused = editorOpen && Boolean(draft?.id) && draft!.id === ev.id;
+                          const isParkedDirty = parkedDirtyIds.has(ev.id);
                           const isPlacementDimmed = Boolean(selectedPlacementEventId) && ev.id !== selectedPlacementEventId;
                           const isDndSelected = dndActive && selectedDndEventIds.includes(ev.id);
                           const isDndBumpHover = dndActive && dndHoverBarIds.includes(ev.id) && dndHoverIntent === "bump";
@@ -9106,7 +10030,7 @@ export function GanttView() {
                           return (
                             <Fragment key={ev.segmentKey ?? ev.id}>
                               <div
-                              className={`bar${ganttDisplayMode === "PLAN_FACT" ? " barPlanFactPlan" : ""}${displayPeriod.source === "Факт" ? " barCurrentFact" : ""}${ev.placementOrigin === "AUTO_GAP" ? " barAutoGap" : ""}${isEditorFocused ? " barEditing" : ""}${isPlacementDimmed ? " barDimmed" : ""}`}
+                              className={`bar${ganttDisplayMode === "PLAN_FACT" ? " barPlanFactPlan" : ""}${displayPeriod.source === "Факт" ? " barCurrentFact" : ""}${ev.placementOrigin === "AUTO_GAP" ? " barAutoGap" : ""}${isEditorFocused ? " barEditing" : ""}${isParkedDirty ? " barParkedDirty" : ""}${isPlacementDimmed ? " barDimmed" : ""}`}
                               style={{
                                 left: toPaneX(x),
                                 width: w,
@@ -9338,10 +10262,21 @@ export function GanttView() {
       }}
       />
 
+      <ParkedEditorStack
+        sessions={parkedSessions}
+        beneathModal={confirmOpen || legendOpen || Boolean(reasonFixAuditId)}
+        onRestore={(key) => {
+          restoreParkedEditor(key);
+        }}
+        onClose={closeParkedEditor}
+      />
+
       <FloatingEditorPanel
         open={editorOpen}
-        collapsed={editorCollapsed}
-        onCollapsedChange={setEditorCollapsed}
+        collapsed={false}
+        onCollapsedChange={(collapsed) => {
+          if (collapsed) parkActiveEditor();
+        }}
         title={
           !canEditEventsEffective
             ? "Просмотр события"
@@ -9354,11 +10289,7 @@ export function GanttView() {
         summary={editorSummary || "Карточка события"}
         beneathModal={confirmOpen || legendOpen || Boolean(reasonFixAuditId)}
         onClose={() => {
-          bumpEditorFeedbackReset();
-          setEditorOpen(false);
-          setEditorCollapsed(false);
-          setCopyFromTitle(null);
-          setShareHint(null);
+          closeActiveEditor();
         }}
         headerActions={
           draft?.id ? (
@@ -9770,7 +10701,7 @@ export function GanttView() {
                         <li>Оперативный период управляет полоской на Гантте и размещением в ангаре.</li>
                         <li>Если у C-check начало оперативного слота позже DeadLine, показывается подсказка. Сохранение при этом не блокируется.</li>
                         <li>Бюджетный период нужен для планового TAT; у внеплановых событий он скрыт.</li>
-                        <li>Фактический период заполняется по ходу работы. Статус «Завершено» ставится автоматически, когда фактическое окончание уже наступило, и снимается, если эта дата ещё впереди.</li>
+                        <li>Фактический период заполняется по ходу работы. Если факт совпадает с оперативным планом, сохранение не спрашивает причину изменения. Статус «Завершено» ставится автоматически, когда фактическое окончание уже наступило, и снимается, если эта дата ещё впереди.</li>
                       </ul>
                     </>
                   }
@@ -10263,7 +11194,7 @@ export function GanttView() {
                       <ul>
                         <li>Сюда удобно писать контекст, особенности работ и внешние согласования.</li>
                         <li>Текст виден всем, у кого есть доступ к карточке события.</li>
-                        <li>Окно «Причина изменения» открывается только при смене дат слота, борта или переводе в «Отменено». DeadLine, ангар и этапы внутри слота сохраняются без причины. В нём выбирают одну или несколько причин из справочника, комментарий можно не заполнять.</li>
+                        <li>Окно «Причина изменения» открывается только при смене дат слота, борта или переводе в «Отменено». Фактический период, совпадающий с оперативным планом, сохраняется без причины. DeadLine, ангар и этапы внутри слота сохраняются без причины. В нём выбирают одну или несколько причин из справочника, комментарий можно не заполнять.</li>
                       </ul>
                     </>
                   }
@@ -10322,6 +11253,7 @@ export function GanttView() {
                     inProgressSortOrder={statusCatalog.find((item) => item.code === "IN_PROGRESS")?.sortOrder}
                     readOnly={!canPlanLabor}
                     onDirtyChange={onLaborDirtyChange}
+                    initialDraft={laborRestoreDraft}
                   />
                 ) : (
                   <div className="muted">{draft.id ? "Загрузка…" : "Трудоёмкость появится после сохранения события."}</div>
@@ -10337,7 +11269,7 @@ export function GanttView() {
                       <p>Журнал правок события: кто, когда и что изменил — включая автостатусы.</p>
                       <ul>
                         <li>Записи сгруппированы по дням. В таблице: реквизит, предыдущая версия и текущая. У первичной записи предыдущая версия пустая, комментарий к правке — отдельная строка.</li>
-                        <li>В рабочем контуре причина указывается при смене дат слота, борта или переводе в «Отменено». DeadLine, ангар и этапы внутри слота сохраняются без причины.</li>
+                        <li>В рабочем контуре причина указывается при смене дат слота, борта или переводе в «Отменено». Фактический период, совпадающий с оперативным планом, сохраняется без причины. DeadLine, ангар и этапы внутри слота сохраняются без причины.</li>
                         <li>Сохранённую причину можно исправить кнопкой «Исправить причину». Слот при этом не меняется, исходная запись остаётся, исправление пишется отдельной строкой.</li>
                         <li>Остальные правки, включая место, статус кроме отмены, примечание, комментарий и трудоёмкость, сохраняются сразу.</li>
                         <li>В песочнице причина не обязательна.</li>
@@ -10444,9 +11376,9 @@ export function GanttView() {
 
             <footer className="evFooter">
               <div className="evFooterInfo">
-                {saveEventM.error || deleteEventM.error ? (
+                {saveEventM.error || deleteEventM.error || sessionSaveError ? (
                   <span className="error">
-                    {String((saveEventM.error ?? deleteEventM.error)?.message ?? "")}
+                    {String((saveEventM.error ?? deleteEventM.error)?.message ?? sessionSaveError ?? "")}
                   </span>
                 ) : saveEventM.isPending ? (
                   <span className="muted">Сохраняем…</span>
@@ -10466,10 +11398,7 @@ export function GanttView() {
                 <button
                   className="btn"
                   onClick={() => {
-                    bumpEditorFeedbackReset();
-                    setEditorOpen(false);
-                    setEditorCollapsed(false);
-                    setCopyFromTitle(null);
+                    closeActiveEditor();
                   }}
                   type="button"
                 >

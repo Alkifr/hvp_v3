@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 export function ToolbarPopover(props: {
   label: ReactNode;
@@ -10,15 +11,42 @@ export function ToolbarPopover(props: {
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const btn = btnRef.current;
+      if (!btn) return;
+      const r = btn.getBoundingClientRect();
+      const panel = panelRef.current;
+      const width = panel?.offsetWidth ?? 340;
+      const height = panel?.offsetHeight ?? 180;
+      const gap = 6;
+      let left = props.align === "right" ? r.right - width : r.left;
+      left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
+      let top = r.bottom + gap;
+      if (top + height > window.innerHeight - 8 && r.top - gap - height > 8) top = r.top - gap - height;
+      setPos({ top, left });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open, props.align, props.children]);
 
   useEffect(() => {
     if (!open) return;
     const onDoc = (e: MouseEvent) => {
-      const el = rootRef.current;
       const target = e.target;
-      if (!el || !(target instanceof Node)) return;
-      if (el.contains(target)) return;
+      if (!(target instanceof Node)) return;
+      if (rootRef.current?.contains(target) || panelRef.current?.contains(target)) return;
       // Список выбора рисуется отдельно от кнопки. Щелчок по нему не должен закрывать панель раньше выбора.
       if (target instanceof Element && target.closest(".ssdPanelPortal, .msdPanel")) return;
       setOpen(false);
@@ -37,6 +65,7 @@ export function ToolbarPopover(props: {
   return (
     <div ref={rootRef} className={`tbPopover${open ? " tbPopoverOpen" : ""}`}>
       <button
+        ref={btnRef}
         type="button"
         className={`btn tbPopoverBtn${props.active ? " tbPopoverBtnActive" : ""}${open ? " tbPopoverBtnOpen" : ""}`}
         aria-expanded={open}
@@ -52,16 +81,21 @@ export function ToolbarPopover(props: {
           ▾
         </span>
       </button>
-      {open ? (
-        <div
-          className={`tbPopoverPanel${props.align === "right" ? " tbPopoverPanelRight" : ""}${
-            props.panelClassName ? ` ${props.panelClassName}` : ""
-          }`}
-          role="dialog"
-        >
-          {props.children}
-        </div>
-      ) : null}
+      {open
+        ? createPortal(
+            <div
+              ref={panelRef}
+              className={`tbPopoverPanel${props.align === "right" ? " tbPopoverPanelRight" : ""}${
+                props.panelClassName ? ` ${props.panelClassName}` : ""
+              }`}
+              style={{ position: "fixed", top: pos?.top ?? -9999, left: pos?.left ?? 8, zIndex: 80 }}
+              role="dialog"
+            >
+              {props.children}
+            </div>,
+            document.body
+          )
+        : null}
     </div>
   );
 }

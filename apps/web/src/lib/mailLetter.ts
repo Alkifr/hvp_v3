@@ -44,12 +44,18 @@ export function composeOutgoingLetter(input: {
   generatedText: string;
   generatedHtml: string;
   textDirty: boolean;
+  htmlDirty?: boolean;
+  draftHtml?: string;
 }): OutgoingLetter {
   const note = input.note.trim();
   const hasGenerated = Boolean(input.generatedText.trim() || input.generatedHtml.trim());
   if (!hasGenerated && !note) return { explicit: false };
   if (!hasGenerated) {
     return { explicit: true, text: note, html: plainLetterHtml(note) };
+  }
+  if (input.htmlDirty && input.draftHtml?.trim()) {
+    const text = prependLetterNote(note, input.draftText || input.generatedText);
+    return { explicit: true, text, html: input.draftHtml };
   }
   if (input.textDirty) {
     const text = prependLetterNote(note, input.draftText);

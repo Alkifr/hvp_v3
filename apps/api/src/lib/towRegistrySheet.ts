@@ -1,6 +1,6 @@
 import type { TowPlanRow } from "./towPlan.js";
 import { registryNoteText, registryPositionText } from "./towRegistryNote.js";
-import { formatMskDateTime, TOW_EXPORT_COLUMNS, type TowReportRow } from "./towReport.js";
+import { fillsStandOccupancy, formatMskDateTime, TOW_EXPORT_COLUMNS, type TowReportRow } from "./towReport.js";
 
 export const REGISTRY_ADDED = "Добавлено";
 export const REGISTRY_UPDATED = "Обновлено";
@@ -112,7 +112,15 @@ function applyPlan(base: TowReportRow, plan: TowPlanRow): TowReportRow {
     positionComment: base.id.startsWith("plan:")
       ? registryPositionText(plan.registryPosition, null)
       : text(base.positionComment),
-    startChangeReason: base.startChangeReason || plan.registryStartReason
+    startChangeReason: base.startChangeReason || plan.registryStartReason,
+    standOccupancy: fillsStandOccupancy({
+      hasTow: Boolean(base.plannedStartAt) && !base.id.startsWith("plan:"),
+      direction: base.direction,
+      directionLabel: base.directionLabel,
+      toStand: base.toStand
+    })
+      ? base.standOccupancy
+      : ""
   };
 }
 

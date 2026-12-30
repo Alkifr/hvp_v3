@@ -1,0 +1,1843 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HVP · План · фильтр по любому полю</title>
+  <style>
+    :root {
+      --ink: #0f172a;
+      --muted: #64748b;
+      --line: rgba(148, 163, 184, 0.35);
+      --paper: #f8fafc;
+      --card: #fff;
+      --blue: #2563eb;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      color: var(--ink);
+      background: var(--paper);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body { overflow: hidden; }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    .app {
+      display: grid;
+      grid-template-columns: 68px 1fr;
+      height: 100dvh;
+    }
+    .nav {
+      background:
+        linear-gradient(180deg, rgba(16, 185, 129, 0.22) 0%, rgba(6, 95, 70, 0.08) 42%, rgba(11, 18, 32, 0.96) 100%),
+        #0b1220;
+      box-shadow: inset -3px 0 0 rgba(52, 211, 153, 0.55);
+      color: #e2e8f0;
+      padding: 10px 6px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      border-right: 1px solid rgba(148, 163, 184, 0.15);
+    }
+    .brand {
+      width: 44px;
+      min-height: 44px;
+      margin: 2px 0 8px;
+      border-radius: 10px;
+      background: linear-gradient(145deg, #0f766e, #1d4ed8);
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1px;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+    }
+    .navBtn {
+      width: 44px;
+      height: 44px;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      color: #cbd5e1;
+      display: grid;
+      place-items: center;
+    }
+    .navBtn.active {
+      background: rgba(37, 99, 235, 0.22);
+      color: #fff;
+      box-shadow: inset 2px 0 0 #60a5fa;
+    }
+    .navBtn svg { width: 22px; height: 22px; }
+    .navGrow { flex: 1; }
+    .content {
+      min-width: 0;
+      min-height: 0;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+    }
+    .page {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-height: 0;
+      height: 100%;
+    }
+    .card {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 14px;
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .title {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .title strong { font-size: 16px; letter-spacing: 0.1px; }
+    .meta {
+      font-size: 12px;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .dot { color: #cbd5e1; font-weight: 700; }
+    .actions { display: flex; gap: 8px; align-items: center; }
+    .btn {
+      border: 1px solid rgba(148, 163, 184, 0.6);
+      background: #fff;
+      padding: 10px 12px;
+      border-radius: 12px;
+    }
+    .iconBtn {
+      width: 38px;
+      height: 38px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .iconBtn svg { display: block; }
+    .btnPrimary { background: #2563eb; border-color: #2563eb; color: #fff; }
+    .layoutLock {
+      width: 38px;
+      height: 38px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid rgba(148, 163, 184, 0.6);
+      background: #fff;
+      border-radius: 12px;
+      cursor: pointer;
+    }
+    .layoutLock.unlocked { background: #eff6ff; border-color: #2563eb; }
+    .layoutLock svg { display: block; }
+    .toolbar {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 8px 10px 28px;
+      border-radius: 12px;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+      position: relative;
+      min-height: 60px;
+    }
+    .toolbar.editing {
+      border-style: dashed;
+      border-color: rgba(37, 99, 235, 0.4);
+      background: linear-gradient(180deg, #f0f4ff 0%, #f8fafc 100%);
+    }
+    .toolbar.editing .rowTop .group > .btn,
+    .toolbar.editing #indsBlock,
+    .toolbar.editing .rowTop .group > .viewToggle,
+    .toolbar.editing .rowBottom .cursorBox,
+    .toolbar.editing .rowBottom .addField,
+    .toolbar.editing .rowBottom .field {
+      cursor: grab;
+      outline: 1px dashed rgba(37, 99, 235, 0.25);
+      outline-offset: 2px;
+      border-radius: 4px;
+      transition: outline-color 0.15s;
+    }
+    .toolbar.editing .editing-drag {
+      opacity: 0.4;
+      outline-color: transparent;
+    }
+    .toolbar.editing .editing-drop-over {
+      outline: 2px solid #2563eb;
+      outline-offset: 2px;
+    }
+    .dropMarker {
+      position: absolute;
+      z-index: 100;
+      pointer-events: none;
+      width: 3px;
+      border-radius: 2px;
+      background: #2563eb;
+      display: none;
+    }
+    .resizeHandle {
+      position: absolute;
+      right: 8px;
+      bottom: 8px;
+      width: 14px;
+      height: 14px;
+      cursor: nwse-resize;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.15s;
+    }
+    .toolbar.editing .resizeHandle {
+      opacity: 0.6;
+      pointer-events: auto;
+    }
+    .resizeHandle:hover { opacity: 1; }
+    .resizeHandle::after {
+      content: '';
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      width: 10px;
+      height: 10px;
+      border-right: 2px solid #94a3b8;
+      border-bottom: 2px solid #94a3b8;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 10px;
+      align-items: center;
+    }
+    .rowTop { align-items: flex-end; flex-wrap: wrap; }
+    .rowTop .inds { flex-wrap: nowrap; }
+    .filterInline { display: contents; }
+    .rowBottom {
+      align-items: flex-end;
+      justify-content: flex-start;
+    }
+    .row + .row {
+      padding-top: 8px;
+      border-top: 1px solid rgba(148, 163, 184, 0.28);
+    }
+    .group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 0;
+      flex-wrap: wrap;
+    }
+    .group + .group {
+      padding-left: 10px;
+      border-left: 1px solid rgba(148, 163, 184, 0.35);
+    }
+    .tgLabel {
+      font-size: 10px;
+      line-height: 1;
+      font-weight: 600;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: #64748b;
+      padding-right: 2px;
+    }
+    .viewToggle {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      border-radius: 10px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: #fff;
+      gap: 2px;
+    }
+    .viewToggle button {
+      border: 0;
+      background: transparent;
+      color: #475569;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 10px;
+      border-radius: 8px;
+    }
+    .viewToggle button.on { background: #0f172a; color: #fff; }
+    .inds { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .indsBlock { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .cluster { display: inline-flex; align-items: center; gap: 4px; }
+    .indsToggle {
+      position: relative;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      border-radius: 8px;
+      background: #fff;
+      color: #475569;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 auto;
+    }
+    .indsToggle svg { display: block; transition: transform 0.15s ease; }
+    .indsToggle.closed svg { transform: rotate(180deg); }
+    .indsToggle.closed { background: rgba(148, 163, 184, 0.12); }
+    .indsBadge {
+      position: absolute;
+      top: -5px;
+      right: -5px;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: #2563eb;
+      color: #fff;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 16px;
+      text-align: center;
+    }
+    .sqTip {
+      position: fixed;
+      z-index: 80;
+      max-width: min(320px, calc(100vw - 16px));
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: #0f172a;
+      color: #e2e8f0;
+      font-size: 12px;
+      line-height: 1.3;
+      pointer-events: none;
+      box-shadow: 0 8px 20px rgba(2, 6, 23, 0.35);
+    }
+    .sq {
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      border: 1px solid #111827;
+      border-radius: 0;
+      background: #d1d5db;
+      color: #4b5563;
+      font-size: 11px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .sq svg { width: 13px; height: 13px; }
+    .sq.plan.on { background: #fde047; color: #111827; }
+    .sq.unplan.on { background: #fb923c; color: #111827; }
+    .sq.line.on { background: #86efac; color: #14532d; }
+    .sq.base.on { background: #60a5fa; color: #1e3a8a; }
+    .sq.ac.on { background: #7dd3fc; color: #0c4a6e; }
+    .sq.hg.on { background: #c4b5fd; color: #4c1d95; }
+    .sq.sort.on { background: #fdba74; color: #7c2d12; }
+    .sq.time.on { background: #93c5fd; color: #1e3a8a; }
+    .sq.cur.on { background: #93c5fd; color: #1e3a8a; }
+    .sq.pf.on { background: #6ee7b7; color: #064e3b; }
+    .sq.can.on { background: #fca5a5; color: #7f1d1d; }
+    .sq.note.on { background: #fde68a; color: #78350f; }
+    .field {
+      display: inline-flex;
+      flex-direction: column;
+      gap: 1px;
+      line-height: 1;
+      position: relative;
+    }
+    .field.listField { width: 128px; flex: 0 0 128px; }
+    .fieldLabel {
+      font-size: 10px;
+      color: #64748b;
+      text-transform: lowercase;
+      letter-spacing: 0.3px;
+      padding-left: 2px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+    }
+    .fieldLabel span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .field.on .fieldLabel { color: #1d4ed8; font-weight: 600; }
+    .dropBtn, .chip, .range input, .textIn {
+      min-height: 28px;
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      background: #fff;
+      border-radius: 8px;
+      font-size: 12px;
+    }
+    .dropBtn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 5px 8px;
+      width: 100%;
+      min-height: 28px;
+      color: #000;
+    }
+    .dropBtn span:first-child {
+      min-width: 0;
+      flex: 1 1 auto;
+      text-align: left;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .field.on .dropBtn,
+    .field.on .range input,
+    .field.on .textIn {
+      border-color: rgba(37, 99, 235, 0.65);
+      background: #eff6ff;
+      box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.12);
+    }
+    .chev { color: #64748b; font-size: 10px; flex: 0 0 auto; }
+    #periodRoot { position: relative; flex-shrink: 0; }
+    .tbPopoverBtn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      max-width: 220px;
+      min-height: 28px;
+      padding: 5px 8px;
+      font-size: 12px;
+      line-height: 1.2;
+      border-radius: 8px;
+    }
+    .tbPopoverBtnLabel {
+      min-width: 0;
+      flex: 1 1 auto;
+      text-align: left;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .tbPopoverBtnOpen { border-color: rgba(37, 99, 235, 0.55); }
+    .tbPopoverCaret { color: #94a3b8; font-size: 10px; }
+    .tbPopoverPanel {
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0;
+      z-index: 60;
+      min-width: 340px;
+      padding: 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: #fff;
+      box-shadow: 0 14px 36px rgba(15, 23, 42, 0.16);
+    }
+    .tbPopoverPeriodBody { display: grid; gap: 10px; }
+    .tbPopoverPeriodDates { display: flex; flex-wrap: wrap; gap: 10px; }
+    .tgPresets {
+      display: inline-flex;
+      gap: 4px;
+      padding: 2px;
+      border-radius: 10px;
+      background: rgba(148, 163, 184, 0.18);
+    }
+    .tgPresets .btn {
+      padding: 4px 10px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #475569;
+      font-size: 12px;
+    }
+    .periodDates input {
+      width: 150px;
+      padding: 5px 7px;
+      border-radius: 8px;
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      background: #fff;
+      font-size: 12px;
+    }
+    .range { display: inline-flex; gap: 4px; }
+    .range input, .textIn { width: 78px; padding: 4px 6px; }
+    .range input[type="date"] { width: 118px; }
+    .textIn { width: 128px; }
+    .extraGroup {
+      display: contents;
+    }
+    .rowBottom #cursorGroup { align-items: center; }
+    .rowBottom .field,
+    .rowBottom .addField,
+    .rowBottom .count { align-self: flex-end; }
+    .bools { display: inline-flex; gap: 2px; min-height: 28px; align-items: center; }
+    .rm {
+      border: 0;
+      background: transparent;
+      color: #64748b;
+      padding: 0;
+      width: 14px;
+      height: 14px;
+      line-height: 1;
+      font-size: 13px;
+    }
+    .rm:hover { color: #0f172a; }
+    .addField {
+      align-self: flex-end;
+      min-height: 28px;
+      padding: 4px 10px;
+      border-radius: 8px;
+      border: 1px dashed rgba(37, 99, 235, 0.55);
+      background: #fff;
+      color: #1d4ed8;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .addField:hover { background: #eff6ff; }
+    .count {
+      align-self: flex-end;
+      font-size: 12px;
+      color: #64748b;
+      padding-bottom: 6px;
+      white-space: nowrap;
+    }
+    .cursorBox {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 0;
+      width: 22rem;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      background: #f8fafc;
+      color: #94a3b8;
+      font-size: 13px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .menu {
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0;
+      z-index: 40;
+      min-width: 100%;
+      width: max-content;
+      max-width: min(280px, 92vw);
+      background: #fff;
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      border-radius: 10px;
+      box-shadow: 0 12px 30px rgba(2, 6, 23, 0.14);
+      padding: 4px;
+      max-height: 320px;
+      overflow: auto;
+    }
+    .menuHead {
+      display: grid;
+      gap: 4px;
+      padding: 4px;
+      position: sticky;
+      top: -4px;
+      background: #fff;
+      box-shadow: 0 1px 0 rgba(148, 163, 184, 0.22);
+    }
+    .menuActions { display: flex; gap: 4px; }
+    .menuHead button, .optOnly {
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 999px;
+      background: #f8fafc;
+      color: #334155;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 1;
+      padding: 3px 7px;
+    }
+    .menuHead button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .menuHead input {
+      width: 100%;
+      min-height: 26px;
+      padding: 4px 7px;
+      border-radius: 7px;
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      font-size: 12px;
+    }
+    .opt {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 12px;
+      line-height: 1.2;
+    }
+    .opt:hover { background: rgba(148, 163, 184, 0.14); }
+    .opt input { width: 13px; height: 13px; margin: 0; flex: 0 0 auto; }
+    .opt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; }
+    .opt:hover span, .opt:focus-within span { padding-right: 58px; }
+    .menuEmpty { padding: 6px 8px; font-size: 12px; color: #64748b; }
+    .optOnly {
+      position: absolute;
+      right: 4px;
+      top: 2px;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .opt:hover .optOnly, .opt:focus-within .optOnly {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .picker {
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0;
+      right: auto;
+      z-index: 50;
+      width: max-content;
+      min-width: 200px;
+      max-width: 260px;
+      background: #fff;
+      border: 0;
+      border-radius: 10px;
+      box-shadow: 0 12px 30px rgba(2, 6, 23, 0.18);
+      display: flex;
+      flex-direction: column;
+      max-height: 220px;
+    }
+    .pickerHead {
+      padding: 4px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+      position: sticky;
+      top: 0;
+      background: #fff;
+      z-index: 1;
+    }
+    .pickerHead input {
+      width: 100%;
+      min-height: 26px;
+      padding: 4px 7px;
+      border-radius: 7px;
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      font-size: 12px;
+    }
+    .pickerBody { overflow: auto; padding: 0 4px 2px; }
+    .gName {
+      position: sticky;
+      top: 0;
+      background: #fff;
+      padding: 5px 6px 1px;
+      font-size: 10px;
+      font-weight: 700;
+      color: #64748b;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .fItem {
+      display: block;
+      width: 100%;
+      border: 0;
+      background: transparent;
+      text-align: left;
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 12px;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .fItem:hover { background: rgba(148, 163, 184, 0.12); }
+    .fItem.on { color: #1d4ed8; font-weight: 600; }
+    .main {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: auto;
+      background: #f8fafc;
+      border-radius: 14px;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .gantt { min-width: 980px; }
+    .gHead, .gRow { display: flex; }
+    .gHead {
+      position: sticky;
+      top: 0;
+      z-index: 5;
+      background: #fff;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.35);
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+    }
+    .axis {
+      width: 220px;
+      flex: 0 0 220px;
+      padding: 10px 12px;
+      font-size: 13px;
+      font-weight: 700;
+      border-right: 1px solid rgba(148, 163, 184, 0.2);
+      background: #fff;
+    }
+    .scale { flex: 1; min-width: 0; position: relative; height: 44px; }
+    .weeks, .days { display: flex; height: 22px; }
+    .weeks span, .days span {
+      flex: 1;
+      border-left: 1px solid rgba(148, 163, 184, 0.28);
+      font-size: 11px;
+      color: #475569;
+      padding: 3px 0 0 6px;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .days span { text-align: center; padding-left: 0; color: #64748b; }
+    .lab {
+      width: 220px;
+      flex: 0 0 220px;
+      height: 44px;
+      padding: 6px 12px;
+      background: #fff;
+      border-right: 1px solid rgba(148, 163, 184, 0.2);
+      box-shadow: inset 0 -1px 0 rgba(148, 163, 184, 0.2);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .lab b { font-size: 13px; }
+    .lab small { color: #64748b; font-size: 11px; }
+    .lane {
+      flex: 1;
+      min-width: 0;
+      height: 44px;
+      position: relative;
+      box-shadow: inset 0 -1px 0 rgba(148, 163, 184, 0.2);
+      background:
+        repeating-linear-gradient(90deg, transparent 0, transparent calc(100% / 22 - 1px), rgba(148, 163, 184, 0.22) calc(100% / 22 - 1px), rgba(148, 163, 184, 0.22) calc(100% / 22));
+    }
+    .gRow:nth-child(even) .lab,
+    .gRow:nth-child(even) .lane { background-color: #f8fafc; }
+    .bar {
+      position: absolute;
+      top: 10px;
+      height: 24px;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      padding: 0 8px;
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .bar i {
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      height: 4px;
+    }
+    .endLab {
+      position: absolute;
+      top: 13px;
+      height: 18px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      padding: 0 6px;
+      background: rgba(255,255,255,0.94);
+      color: #000;
+      border: 1px solid rgba(100, 116, 139, 0.24);
+      font-size: 11px;
+      font-weight: 800;
+    }
+    .empty {
+      padding: 28px 16px;
+      color: #64748b;
+      text-align: center;
+    }
+    table.events {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      background: #fff;
+    }
+    table.events th, table.events td {
+      border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+      padding: 8px 10px;
+      text-align: left;
+      white-space: nowrap;
+    }
+    table.events th { background: #f8fafc; color: #475569; font-weight: 600; position: sticky; top: 0; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="nav" aria-label="Навигация HVP">
+      <div class="brand">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 11c3-4 6-6 9-6s6 2 9 6"/><path d="M3 11v9h18v-9"/><path d="M8 20v-5h8v5"/></svg>
+        HVP
+      </div>
+      <button class="navBtn active" title="План (Гантт)" aria-label="План (Гантт)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="11" height="3" rx="1"/><rect x="7" y="10.5" width="12" height="3" rx="1"/><rect x="5" y="16" width="9" height="3" rx="1"/></svg>
+      </button>
+      <button class="navBtn" title="Ангар (схема)" aria-label="Ангар (схема)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 11c3-4 6-6 9-6s6 2 9 6"/><path d="M3 11v9h18v-9"/><path d="M8 20v-5h8v5"/></svg>
+      </button>
+      <button class="navBtn" title="Аналитика" aria-label="Аналитика">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V9"/><path d="M10 19V5"/><path d="M16 19v-7"/><path d="M22 19H2"/></svg>
+      </button>
+      <button class="navBtn" title="РМ ИТП" aria-label="РМ ИТП">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 4h9l3 3v13H6z"/><path d="M15 4v4h4"/><path d="M9 12h6M9 16h4"/></svg>
+      </button>
+      <button class="navBtn" title="РМ Буксировки" aria-label="РМ Буксировки">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 15h11l3-4h2"/><circle cx="8" cy="17" r="1.6"/><circle cx="16" cy="17" r="1.6"/><path d="M4 15V9h7"/><path d="M3 6h6l2 3"/></svg>
+      </button>
+      <button class="navBtn" title="РМ Персонал" aria-label="РМ Персонал">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="10" r="2.5"/><path d="M3 20c.6-4 2.8-6 6-6s5.4 2 6 6"/><path d="M14 15c3.8-.8 6.2 1 7 5"/></svg>
+      </button>
+      <button class="navBtn" title="Импорт/План" aria-label="Импорт/План">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2v4.2"/><path d="m9 4.2 3 3 3-3"/><rect x="3" y="9.5" width="18" height="12" rx="1.6"/><path d="M4 15.5h16"/><path d="M9.5 10.4v10.2"/></svg>
+      </button>
+      <button class="navBtn" title="Справочники" aria-label="Справочники">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 0-3 3V4z"/><path d="M8 4v16"/></svg>
+      </button>
+      <div class="navGrow"></div>
+      <button class="navBtn" title="Инструкция" aria-label="Инструкция">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 8h.01"/></svg>
+      </button>
+      <button class="navBtn" title="Профиль" aria-label="Профиль">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3.2"/><path d="M5 19c1-3.4 3.4-5 7-5s6 1.6 7 5"/></svg>
+      </button>
+    </aside>
+
+    <main class="content">
+      <div class="page">
+        <section class="card">
+          <div class="head">
+            <div class="title">
+              <strong>План</strong>
+              <span class="meta" id="headerMeta"></span>
+            </div>
+            <div class="actions">
+              <button class="btn iconBtn" title="Скрыть панель настроек" aria-label="Скрыть панель настроек">
+                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 8l5 5 5-5"/></svg>
+              </button>
+              <button class="btn iconBtn" title="Легенда диаграммы" aria-label="Легенда диаграммы">
+                <svg width="16" height="16" viewBox="0 0 20 20" fill="none"><rect x="3" y="3.5" width="4" height="4" rx="1" fill="#38bdf8"/><rect x="3" y="8.5" width="4" height="4" rx="1" fill="#a78bfa"/><rect x="3" y="13.5" width="4" height="3" rx="1" fill="#f59e0b"/><path d="M9 5.5h8M9 10.5h8M9 15h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+              </button>
+              <button class="btn layoutLock" id="layoutLockBtn" title="Разблокировать изменение компоновки" aria-label="Разблокировать изменение компоновки">
+                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="9" width="13" height="9" rx="1.5"/><path d="M6.5 9V6a3.5 3.5 0 0 1 7 0"/><circle cx="10" cy="13" r="1.2"/><path d="M10 14.2v2.3"/></svg>
+              </button>
+              <button class="btn iconBtn" title="Скачать XLSX" aria-label="Скачать XLSX">
+                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 2h7l4 4v12H5z"/><path d="M12 2v4h4"/><path d="M7 14l2-4M11 14l-2-4M12.5 14h2.5M12.5 10h2.5"/></svg>
+              </button>
+              <button class="btn iconBtn" title="PDF таблицы" aria-label="PDF таблицы">
+                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 2h7l4 4v12H5z"/><path d="M12 2v4h4"/><path d="M7 10h2a1.5 1.5 0 0 1 0 3H7v-3z"/><path d="M11.5 13v-3h1.2a1.5 1.5 0 0 1 0 3h-1.2z"/><path d="M15 13v-3h2"/></svg>
+              </button>
+              <button class="btn iconBtn" title="PDF диаграммы" aria-label="PDF диаграммы">
+                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 3v14h13"/><rect x="6" y="6" width="7" height="2.5" rx="1"/><rect x="9" y="10" width="7" height="2.5" rx="1"/><rect x="6" y="14" width="5" height="2.5" rx="1"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <div class="row rowTop">
+              <div class="group">
+                <button class="btn iconBtn" id="resetBtn" title="Очистить фильтры и сбросить период" aria-label="Сбросить фильтры и период">
+                  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 10a6 6 0 0 1 10.2-4.3"/><path d="M14 2v4h-4"/><path d="M16 10a6 6 0 0 1-10.2 4.3"/><path d="M6 18v-4h4"/></svg>
+                </button>
+                <button class="btn iconBtn" title="Скопировать событие" aria-label="Скопировать событие">
+                  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="10" height="12" rx="2"/><path d="M7 17h8a2 2 0 0 0 2-2V7"/></svg>
+                </button>
+                <button class="btn iconBtn btnPrimary" title="Создать событие" aria-label="Создать событие">
+                  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M10 4v12"/><path d="M4 10h12"/></svg>
+                </button>
+                <button class="btn iconBtn" title="Drag&Drop выключен" aria-label="Drag&Drop выключен">
+                  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="10" width="12" height="8" rx="2"/><path d="M7 10V7a3 3 0 0 1 6 0v3"/></svg>
+                </button>
+                <div class="viewToggle" role="group" aria-label="Режим отображения плана">
+                  <button type="button" class="on" id="viewDiagram">Диаграмма</button>
+                  <button type="button" id="viewTable">Таблица</button>
+                </div>
+                <span id="indsBlock" class="indsBlock">
+                  <div class="inds">
+                    <div class="cluster">
+                      <button class="sq plan" data-plan="П" data-tip="Плановое" aria-label="Плановое">П</button>
+                      <button class="sq unplan" data-plan="В" data-tip="Внеплановое" aria-label="Внеплановое">В</button>
+                    </div>
+                    <div class="cluster">
+                      <button class="sq line" data-lb="L" data-tip="L (Line)" aria-label="L (Line)">L</button>
+                      <button class="sq base" data-lb="B" data-tip="B (Base)" aria-label="B (Base)">B</button>
+                    </div>
+                    <div class="cluster" id="diagramInds">
+                      <button class="sq ac on" data-tip="Группировка: борт / событие" aria-label="Группировка: борт / событие"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg></button>
+                      <button class="sq hg" data-tip="Группировка: ангар / место" aria-label="Группировка: ангар / место"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1.6 7.3C3.2 4.7 5.1 3.3 8 3.3s4.8 1.4 6.4 4"/><path d="M1.6 7.3V13.5h12.8V7.3"/><path d="M6.1 13.5V9.6h3.8v3.9"/></svg></button>
+                    </div>
+                    <div class="cluster" id="orderInds">
+                      <button class="sq sort on" data-tip="Порядок: ангар, место стоянки, затем дата и время начала ТО" aria-label="Порядок: ангар, место стоянки, затем дата и время начала ТО"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.2 4.2h11.6M2.2 8h8.4M2.2 11.8h5.2"/></svg></button>
+                      <button class="sq time" data-tip="Порядок: по дате и времени начала ТО" aria-label="Порядок: по дате и времени начала ТО"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8.2" r="5.4"/><path d="M8 5.4v3.1l2.1 1.3"/></svg></button>
+                    </div>
+                    <div class="cluster" id="graphInds">
+                      <button class="sq cur on" data-tip="Текущий график: факт подменяет план, если факт заполнен" aria-label="Текущий график: факт подменяет план, если факт заполнен"><svg viewBox="0 0 16 16"><rect x="1.4" y="6" width="13.2" height="4" rx="0.6" fill="currentColor"/></svg></button>
+                      <button class="sq pf" data-tip="План-факт: план и факт двумя полосами" aria-label="План-факт: план и факт двумя полосами"><svg viewBox="0 0 16 16"><rect x="1.4" y="2.2" width="13.2" height="3.5" rx="0.5" fill="currentColor"/><rect x="2.8" y="10.3" width="5.5" height="3.5" fill="#16a34a"/><rect x="8.3" y="10.3" width="5.5" height="3.5" fill="#dc2626"/></svg></button>
+                    </div>
+                    <div class="cluster" id="cancelInds">
+                      <button class="sq can on" data-tip="Отмененные события выводятся отдельной строкой «Отменено»" aria-label="Отмененные события выводятся отдельной строкой «Отменено»"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.6" y="5.5" width="12.8" height="5" rx="0.6"/><path d="M3.2 3.3 12.8 12.7"/></svg></button>
+                    </div>
+                    <div class="cluster" id="noteInds">
+                      <button class="sq note" data-tip="Показать примечание под баром для событий, которые ещё не завершены и не отменены" aria-label="Показать примечание под баром для событий, которые ещё не завершены и не отменены"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 2.2h6.1L13 6.1V13.8H3z"/><path d="M9 2.4V6h3.8"/><path d="M5.2 8.4h5.6M5.2 10.8h3.6"/></svg></button>
+                    </div>
+                  </div>
+                  <button type="button" class="indsToggle" id="indsToggle" data-tip="Скрыть фильтры-иконки" aria-label="Скрыть фильтры-иконки" aria-expanded="true">
+                    <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5l5 5-5 5"/></svg>
+                    <span class="indsBadge hidden" id="indsBadge"></span>
+                  </button>
+                </span>
+              </div>
+              <div class="field" id="periodRoot">
+                <span class="fieldLabel"><span>период</span></span>
+                <button class="btn tbPopoverBtn" id="periodBtn" type="button" title="Период диаграммы" aria-expanded="false">
+                  <span class="tbPopoverBtnLabel" id="periodLabel">03.11.26 – 22.11.26</span>
+                  <span class="tbPopoverCaret" aria-hidden="true">▾</span>
+                </button>
+              </div>
+              <div class="filterInline" id="filterGroup"></div>
+            </div>
+
+            <div class="row rowBottom">
+              <div class="group" id="cursorGroup">
+                <div class="cursorBox">—</div>
+              </div>
+              <div class="group extraGroup" id="extraGroup"></div>
+            </div>
+            <div class="resizeHandle" id="resizeHandle" title="Изменить размер области тулбара"></div>
+          </div>
+        </section>
+
+        <section class="main" id="main"></section>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const CATALOG = [{"key": "primary.a", "col": "A", "group": "Идентификация и классификация", "label": "Фюзеляж", "type": "string"}, {"key": "primary.b", "col": "B", "group": "Идентификация и классификация", "label": "Год", "type": "integer"}, {"key": "primary.c", "col": "C", "group": "Идентификация и классификация", "label": "Месяц", "type": "string"}, {"key": "primary.d", "col": "D", "group": "Идентификация и классификация", "label": "Неделя", "type": "string"}, {"key": "primary.e", "col": "E", "group": "Идентификация и классификация", "label": "Заказчик", "type": "string"}, {"key": "primary.f", "col": "F", "group": "Идентификация и классификация", "label": "Выполнение сторонней организацией", "type": "boolean"}, {"key": "primary.g", "col": "G", "group": "Идентификация и классификация", "label": "Номер ВС", "type": "string"}, {"key": "primary.h", "col": "H", "group": "Идентификация и классификация", "label": "Тип ВС", "type": "string"}, {"key": "primary.i", "col": "I", "group": "Идентификация и классификация", "label": "Дата производства", "type": "date"}, {"key": "primary.j", "col": "J", "group": "Идентификация и классификация", "label": "Лет на момент начала ПТО", "type": "number"}, {"key": "primary.k", "col": "K", "group": "Идентификация и классификация", "label": "Форма ТО", "type": "string"}, {"key": "primary.l", "col": "L", "group": "Идентификация и классификация", "label": "Нормализованная форма", "type": "string"}, {"key": "primary.m", "col": "M", "group": "Идентификация и классификация", "label": "Нормализованная форма (подробно)", "type": "string"}, {"key": "primary.n", "col": "N", "group": "Идентификация и классификация", "label": "Станция выполнения ТО", "type": "string"}, {"key": "primary.o", "col": "O", "group": "Идентификация и классификация", "label": "Составная/одиночная фаза", "type": "string"}, {"key": "primary.p", "col": "P", "group": "Идентификация и классификация", "label": "Слот для ТО (плановый/внеплановый)", "type": "string"}, {"key": "primary.q", "col": "Q", "group": "Слот Заказчика (Первоначальный запрос) C-CHECK", "label": "Дата начала слота (План заказчика)", "type": "date"}, {"key": "primary.r", "col": "R", "group": "Слот Заказчика (Первоначальный запрос) C-CHECK", "label": "Дата окончания слота (План заказчика)", "type": "date"}, {"key": "primary.s", "col": "S", "group": "Слот Заказчика (Первоначальный запрос) C-CHECK", "label": "D/L", "type": "string"}, {"key": "primary.t", "col": "T", "group": "Слот Заказчика (Первоначальный запрос) C-CHECK", "label": "Продолжительность слота(Дни)", "type": "number"}, {"key": "primary.u", "col": "U", "group": "Слот Бюджет (Утвержденный слот) C-CHECK", "label": "Дата начала слота (План Бюджет)", "type": "date"}, {"key": "primary.v", "col": "V", "group": "Слот Бюджет (Утвержденный слот) C-CHECK", "label": "Дата окончания слота (План Бюджет)", "type": "date"}, {"key": "primary.w", "col": "W", "group": "Слот Бюджет (Утвержденный слот) C-CHECK", "label": "Продолжительность слота(Дни)", "type": "number"}, {"key": "primary.x", "col": "X", "group": "Слот План (Согласованный слот)", "label": "Время начала слота (План)", "type": "datetime"}, {"key": "primary.y", "col": "Y", "group": "Слот План (Согласованный слот)", "label": "Дата начала слота (План)", "type": "datetime"}, {"key": "primary.z", "col": "Z", "group": "Слот План (Согласованный слот)", "label": "Дата окончания слота (План)", "type": "datetime"}, {"key": "primary.aa", "col": "AA", "group": "Слот План (Согласованный слот)", "label": "Время окончания слота (План)", "type": "datetime"}, {"key": "primary.ab", "col": "AB", "group": "Слот План (Согласованный слот)", "label": "Продолжительность слота (Дни) (План)", "type": "number"}, {"key": "primary.ac", "col": "AC", "group": "Слот План (Согласованный слот)", "label": "Продолжительность слота (Часы) (План)", "type": "number"}, {"key": "primary.ad", "col": "AD", "group": "Слот План (Согласованный слот)", "label": "Статус согласования", "type": "string"}, {"key": "primary.ae", "col": "AE", "group": "Слот План (Согласованный слот)", "label": "Примечание", "type": "string"}, {"key": "primary.af", "col": "AF", "group": "Слот План (Согласованный слот)", "label": "Номер ангара", "type": "string"}, {"key": "primary.ag", "col": "AG", "group": "Слот План (Согласованный слот)", "label": "Номер МС в ангаре", "type": "string"}, {"key": "primary.ah", "col": "AH", "group": "Слот План (Согласованный слот)", "label": "Подразделение", "type": "string"}, {"key": "primary.ai", "col": "AI", "group": "Слот План (Согласованный слот)", "label": "Статус выполнения", "type": "string"}, {"key": "primary.aj", "col": "AJ", "group": "Слот План (Согласованный слот)", "label": "II C-check (Факт)", "type": "boolean"}, {"key": "primary.ak", "col": "AK", "group": "Слот Факт (Фактический слот)", "label": "Время начала слота (Факт)", "type": "datetime"}, {"key": "primary.al", "col": "AL", "group": "Слот Факт (Фактический слот)", "label": "Дата начала слота (Факт)", "type": "datetime"}, {"key": "primary.am", "col": "AM", "group": "Слот Факт (Фактический слот)", "label": "Дата окончания слота (Факт)", "type": "datetime"}, {"key": "primary.an", "col": "AN", "group": "Слот Факт (Фактический слот)", "label": "Время окончания слота", "type": "datetime"}, {"key": "primary.ao", "col": "AO", "group": "Слот Факт (Фактический слот)", "label": "Продолжительность слота (Дни) (Факт)", "type": "number"}, {"key": "primary.ap", "col": "AP", "group": "Слот Факт (Фактический слот)", "label": "Продолжительность слота (Часы) (Факт)", "type": "number"}, {"key": "primary.aq", "col": "AQ", "group": "Слот Факт (Фактический слот)", "label": "Отклонение Продолжительность Дни (Факт от Бюджета)", "type": "number"}, {"key": "primary.ar", "col": "AR", "group": "Слот Факт (Фактический слот)", "label": "Причина отклонения слота (От Бюджета)", "type": "string"}, {"key": "primary.as", "col": "AS", "group": "Слот Факт (Фактический слот)", "label": "Отклонение Продолжительность Дни (Факт От согласованного плана)", "type": "number"}, {"key": "primary.at", "col": "AT", "group": "Слот Факт (Фактический слот)", "label": "Отклонение Продолжительность Часы (Факт От согласованного плана)", "type": "number"}, {"key": "primary.au", "col": "AU", "group": "Слот Факт (Фактический слот)", "label": "Причина продления слота (От согласованного плана)", "type": "string"}, {"key": "primary.av", "col": "AV", "group": "Слот Факт (Фактический слот)", "label": "Смещение слота (Факт от Бюджета)", "type": "string"}, {"key": "primary.aw", "col": "AW", "group": "Слот Факт (Фактический слот)", "label": "Причина смещения слота (Факт от Бюджета)", "type": "string"}, {"key": "primary.ax", "col": "AX", "group": "Плановая трудоемкость WP согласно MPS", "label": "ME", "type": "number"}, {"key": "primary.ay", "col": "AY", "group": "Плановая трудоемкость WP согласно MPS", "label": "AV", "type": "number"}, {"key": "primary.az", "col": "AZ", "group": "Плановая трудоемкость WP согласно MPS", "label": "INT", "type": "number"}, {"key": "primary.ba", "col": "BA", "group": "Плановая трудоемкость WP согласно MPS", "label": "NDT", "type": "number"}, {"key": "primary.bb", "col": "BB", "group": "Плановая трудоемкость WP согласно MPS", "label": "SHOP", "type": "number"}, {"key": "primary.bc", "col": "BC", "group": "Плановая трудоемкость WP согласно MPS", "label": "CabRep", "type": "number"}, {"key": "primary.bd", "col": "BD", "group": "Плановая трудоемкость WP согласно MPS", "label": "Сумма План (ч/ч)", "type": "number"}, {"key": "primary.be", "col": "BE", "group": "Плановая трудоемкость WP согласно MPS", "label": "Выработка в сутки (План)", "type": "number"}, {"key": "primary.bf", "col": "BF", "group": "Фактическая трудоемкость WP (завершенное)", "label": "ME", "type": "number"}, {"key": "primary.bg", "col": "BG", "group": "Фактическая трудоемкость WP (завершенное)", "label": "AV", "type": "number"}, {"key": "primary.bh", "col": "BH", "group": "Фактическая трудоемкость WP (завершенное)", "label": "INT", "type": "number"}, {"key": "primary.bi", "col": "BI", "group": "Фактическая трудоемкость WP (завершенное)", "label": "NDT", "type": "number"}, {"key": "primary.bj", "col": "BJ", "group": "Фактическая трудоемкость WP (завершенное)", "label": "SHOP", "type": "number"}, {"key": "primary.bk", "col": "BK", "group": "Фактическая трудоемкость WP (завершенное)", "label": "CabRep", "type": "number"}, {"key": "primary.bl", "col": "BL", "group": "Фактическая трудоемкость WP (завершенное)", "label": "Сумма Факт (ч/ч)", "type": "number"}, {"key": "primary.bm", "col": "BM", "group": "Фактическая трудоемкость WP (завершенное)", "label": "Выработка в сутки (Факт)", "type": "number"}, {"key": "primary.bn", "col": "BN", "group": "Фактическая трудоемкость WP (завершенное)", "label": "Отклонение от Сумма План (ч/ч)", "type": "number"}, {"key": "primary.bo", "col": "BO", "group": "Фиксированная стоимость WP (План)", "label": "ME", "type": "number"}, {"key": "primary.bp", "col": "BP", "group": "Фиксированная стоимость WP (План)", "label": "AV", "type": "number"}, {"key": "primary.bq", "col": "BQ", "group": "Фиксированная стоимость WP (План)", "label": "INT", "type": "number"}, {"key": "primary.br", "col": "BR", "group": "Фиксированная стоимость WP (План)", "label": "NDT", "type": "number"}, {"key": "primary.bs", "col": "BS", "group": "Фиксированная стоимость WP (План)", "label": "SHOP", "type": "number"}, {"key": "primary.bt", "col": "BT", "group": "Фиксированная стоимость WP (План)", "label": "CabRep", "type": "number"}, {"key": "primary.bu", "col": "BU", "group": "Фиксированная стоимость WP (План)", "label": "TOTAL", "type": "number"}, {"key": "primary.bv", "col": "BV", "group": "T&M (План)", "label": "ME", "type": "number"}, {"key": "primary.bw", "col": "BW", "group": "T&M (План)", "label": "AV", "type": "number"}, {"key": "primary.bx", "col": "BX", "group": "T&M (План)", "label": "INT", "type": "number"}, {"key": "primary.by", "col": "BY", "group": "T&M (План)", "label": "NDT", "type": "number"}, {"key": "primary.bz", "col": "BZ", "group": "T&M (План)", "label": "SHOP", "type": "number"}, {"key": "primary.ca", "col": "CA", "group": "T&M (План)", "label": "CabRep", "type": "number"}, {"key": "primary.cb", "col": "CB", "group": "T&M (План)", "label": "TOTAL", "type": "number"}, {"key": "primary.cc", "col": "CC", "group": "Трудоемкость на обеспечение доступа (План)", "label": "ME", "type": "number"}, {"key": "primary.cd", "col": "CD", "group": "Трудоемкость на обеспечение доступа (План)", "label": "AV", "type": "number"}, {"key": "primary.ce", "col": "CE", "group": "Трудоемкость на обеспечение доступа (План)", "label": "INT", "type": "number"}, {"key": "primary.cf", "col": "CF", "group": "Трудоемкость на обеспечение доступа (План)", "label": "NDT", "type": "number"}, {"key": "primary.cg", "col": "CG", "group": "Трудоемкость на обеспечение доступа (План)", "label": "SHOP", "type": "number"}, {"key": "primary.ch", "col": "CH", "group": "Трудоемкость на обеспечение доступа (План)", "label": "CabRep", "type": "number"}, {"key": "primary.ci", "col": "CI", "group": "Трудоемкость на обеспечение доступа (План)", "label": "TOTAL", "type": "number"}, {"key": "primary.cj", "col": "CJ", "group": "Трудоемкость на NRC (План)", "label": "ME", "type": "number"}, {"key": "primary.ck", "col": "CK", "group": "Трудоемкость на NRC (План)", "label": "AV", "type": "number"}, {"key": "primary.cl", "col": "CL", "group": "Трудоемкость на NRC (План)", "label": "INT", "type": "number"}, {"key": "primary.cm", "col": "CM", "group": "Трудоемкость на NRC (План)", "label": "NDT", "type": "number"}, {"key": "primary.cn", "col": "CN", "group": "Трудоемкость на NRC (План)", "label": "SHOP", "type": "number"}, {"key": "primary.co", "col": "CO", "group": "Трудоемкость на NRC (План)", "label": "CabRep", "type": "number"}, {"key": "primary.cp", "col": "CP", "group": "Трудоемкость на NRC (План)", "label": "TOTAL", "type": "number"}, {"key": "primary.cq", "col": "CQ", "group": "% NRC (План)", "label": "% NRC (План)", "type": "percent"}, {"key": "primary.cr", "col": "CR", "group": "Трудоемкость на ADD (План)", "label": "ME", "type": "number"}, {"key": "primary.cs", "col": "CS", "group": "Трудоемкость на ADD (План)", "label": "AV", "type": "number"}, {"key": "primary.ct", "col": "CT", "group": "Трудоемкость на ADD (План)", "label": "INT", "type": "number"}, {"key": "primary.cu", "col": "CU", "group": "Трудоемкость на ADD (План)", "label": "NDT", "type": "number"}, {"key": "primary.cv", "col": "CV", "group": "Трудоемкость на ADD (План)", "label": "SHOP", "type": "number"}, {"key": "primary.cw", "col": "CW", "group": "Трудоемкость на ADD (План)", "label": "CabRep", "type": "number"}, {"key": "primary.cx", "col": "CX", "group": "Трудоемкость на ADD (План)", "label": "TOTAL", "type": "number"}, {"key": "primary.cy", "col": "CY", "group": "Mhrs ADD (План)", "label": "Mhrs ADD (План)", "type": "number"}, {"key": "primary.cz", "col": "CZ", "group": "Total (План)", "label": "Total (План)", "type": "number"}, {"key": "primary.da", "col": "DA", "group": "Расчет ИТП (ME)", "label": "Расчет ИТП (ME)", "type": "number"}, {"key": "primary.db", "col": "DB", "group": "Расчет ИТП (AV)", "label": "Расчет ИТП (AV)", "type": "number"}, {"key": "primary.dc", "col": "DC", "group": "Расчет ИТП (ME+AV)", "label": "Расчет ИТП (ME+AV)", "type": "number"}, {"key": "primary.dd", "col": "DD", "group": "Расчет ИТП (INT)", "label": "Расчет ИТП (INT)", "type": "number"}, {"key": "primary.de", "col": "DE", "group": "Расчет ИТП (NDT)", "label": "Расчет ИТП (NDT)", "type": "number"}, {"key": "primary.df", "col": "DF", "group": "Расчет ИТП (SHOP)", "label": "Расчет ИТП (SHOP)", "type": "number"}, {"key": "primary.dg", "col": "DG", "group": "Расчет ИТП (CabRep)", "label": "Расчет ИТП (CabRep)", "type": "number"}, {"key": "primary.dh", "col": "DH", "group": "Фиксированная стоимость (Факт)", "label": "ME", "type": "number"}, {"key": "primary.di", "col": "DI", "group": "Фиксированная стоимость (Факт)", "label": "AV", "type": "number"}, {"key": "primary.dj", "col": "DJ", "group": "Фиксированная стоимость (Факт)", "label": "INT", "type": "number"}, {"key": "primary.dk", "col": "DK", "group": "Фиксированная стоимость (Факт)", "label": "NDT", "type": "number"}, {"key": "primary.dl", "col": "DL", "group": "Фиксированная стоимость (Факт)", "label": "SHOP", "type": "number"}, {"key": "primary.dm", "col": "DM", "group": "Фиксированная стоимость (Факт)", "label": "CabRep", "type": "number"}, {"key": "primary.dn", "col": "DN", "group": "Фиксированная стоимость (Факт)", "label": "TOTAL", "type": "number"}, {"key": "primary.do", "col": "DO", "group": "T&M (Факт)", "label": "ME", "type": "number"}, {"key": "primary.dp", "col": "DP", "group": "T&M (Факт)", "label": "AV", "type": "number"}, {"key": "primary.dq", "col": "DQ", "group": "T&M (Факт)", "label": "INT", "type": "number"}, {"key": "primary.dr", "col": "DR", "group": "T&M (Факт)", "label": "NDT", "type": "number"}, {"key": "primary.ds", "col": "DS", "group": "T&M (Факт)", "label": "SHOP", "type": "number"}, {"key": "primary.dt", "col": "DT", "group": "T&M (Факт)", "label": "CabRep", "type": "number"}, {"key": "primary.du", "col": "DU", "group": "T&M (Факт)", "label": "TOTAL", "type": "number"}, {"key": "primary.dv", "col": "DV", "group": "Фактические данные NRC (Факт)", "label": "ME", "type": "number"}, {"key": "primary.dw", "col": "DW", "group": "Фактические данные NRC (Факт)", "label": "AV", "type": "number"}, {"key": "primary.dx", "col": "DX", "group": "Фактические данные NRC (Факт)", "label": "INT", "type": "number"}, {"key": "primary.dy", "col": "DY", "group": "Фактические данные NRC (Факт)", "label": "NDT", "type": "number"}, {"key": "primary.dz", "col": "DZ", "group": "Фактические данные NRC (Факт)", "label": "SHOP", "type": "number"}, {"key": "primary.ea", "col": "EA", "group": "Фактические данные NRC (Факт)", "label": "CabRep", "type": "number"}, {"key": "primary.eb", "col": "EB", "group": "Фактические данные NRC (Факт)", "label": "TOTAL", "type": "number"}, {"key": "primary.ec", "col": "EC", "group": "% NRC (Факт)", "label": "% NRC (Факт)", "type": "percent"}, {"key": "primary.ed", "col": "ED", "group": "Фактические данные ADD (Факт)", "label": "ME", "type": "number"}, {"key": "primary.ee", "col": "EE", "group": "Фактические данные ADD (Факт)", "label": "AV", "type": "number"}, {"key": "primary.ef", "col": "EF", "group": "Фактические данные ADD (Факт)", "label": "INT", "type": "number"}, {"key": "primary.eg", "col": "EG", "group": "Фактические данные ADD (Факт)", "label": "NDT", "type": "number"}, {"key": "primary.eh", "col": "EH", "group": "Фактические данные ADD (Факт)", "label": "SHOP", "type": "number"}, {"key": "primary.ei", "col": "EI", "group": "Фактические данные ADD (Факт)", "label": "CabRep", "type": "number"}, {"key": "primary.ej", "col": "EJ", "group": "Фактические данные ADD (Факт)", "label": "TOTAL", "type": "number"}, {"key": "primary.ek", "col": "EK", "group": "Mhrs ADD (Факт)", "label": "Mhrs ADD (Факт)", "type": "number"}, {"key": "primary.el", "col": "EL", "group": "Total (Факт)", "label": "Total (Факт)", "type": "number"}, {"key": "primary.em", "col": "EM", "group": "Отклонение", "label": "%NRC", "type": "percent"}, {"key": "primary.en", "col": "EN", "group": "Отклонение", "label": "ADD Mhrs", "type": "number"}, {"key": "primary.eo", "col": "EO", "group": "Отклонение", "label": "Total Mhrs", "type": "number"}, {"key": "primary.ep", "col": "EP", "group": "Квартал", "label": "Квартал", "type": "string"}, {"key": "primary.eq", "col": "EQ", "group": "Фактическая трудоемкость по подразделениям", "label": "MAIN", "type": "number"}, {"key": "primary.er", "col": "ER", "group": "Фактическая трудоемкость по подразделениям", "label": "NRC", "type": "number"}, {"key": "primary.es", "col": "ES", "group": "Фактическая трудоемкость по подразделениям", "label": "Прирост %", "type": "percent"}, {"key": "primary.et", "col": "ET", "group": "Фактическая трудоемкость по подразделениям", "label": "MAIN", "type": "number"}, {"key": "primary.eu", "col": "EU", "group": "Фактическая трудоемкость по подразделениям", "label": "NRC", "type": "number"}, {"key": "primary.ev", "col": "EV", "group": "Фактическая трудоемкость по подразделениям", "label": "Прирост %", "type": "percent"}, {"key": "primary.ew", "col": "EW", "group": "Фактическая трудоемкость по подразделениям", "label": "MAIN", "type": "number"}, {"key": "primary.ex", "col": "EX", "group": "Фактическая трудоемкость по подразделениям", "label": "NRC", "type": "number"}, {"key": "primary.ey", "col": "EY", "group": "Фактическая трудоемкость по подразделениям", "label": "Прирост %", "type": "percent"}, {"key": "primary.ez", "col": "EZ", "group": "Фактическая трудоемкость по подразделениям", "label": "MAIN", "type": "number"}, {"key": "primary.fa", "col": "FA", "group": "Фактическая трудоемкость по подразделениям", "label": "NRC", "type": "number"}, {"key": "primary.fb", "col": "FB", "group": "Фактическая трудоемкость по подразделениям", "label": "Прирост %", "type": "percent"}, {"key": "primary.fc", "col": "FC", "group": "Фактическая трудоемкость по подразделениям", "label": "MAIN", "type": "number"}, {"key": "primary.fd", "col": "FD", "group": "Фактическая трудоемкость по подразделениям", "label": "NRC", "type": "number"}, {"key": "primary.fe", "col": "FE", "group": "Фактическая трудоемкость по подразделениям", "label": "Прирост %", "type": "percent"}, {"key": "primary.ff", "col": "FF", "group": "Фактическая трудоемкость по подразделениям", "label": "ME+AV", "type": "number"}, {"key": "primary.fg", "col": "FG", "group": "Фактическая трудоемкость по подразделениям", "label": "INT", "type": "number"}, {"key": "primary.fh", "col": "FH", "group": "Фактическая трудоемкость по подразделениям", "label": "NDT", "type": "number"}, {"key": "primary.fi", "col": "FI", "group": "Фактическая трудоемкость по подразделениям", "label": "SHOP", "type": "number"}, {"key": "primary.fj", "col": "FJ", "group": "Фактическая трудоемкость по подразделениям", "label": "CabRep", "type": "number"}, {"key": "primary.fk", "col": "FK", "group": "Фактическая трудоемкость по подразделениям", "label": "TOTAL", "type": "number"}, {"key": "primary.fl", "col": "FL", "group": "Фактическая трудоемкость по подразделениям", "label": "Без учета SHOP", "type": "number"}, {"key": "primary.fm", "col": "FM", "group": "Фактическая трудоемкость по подразделениям", "label": "С учетом SHOP", "type": "number"}, {"key": "primary.fn", "col": "FN", "group": "Фактическая трудоемкость по подразделениям", "label": "Без учета SHOP", "type": "percent"}, {"key": "primary.fo", "col": "FO", "group": "Фактическая трудоемкость по подразделениям", "label": "С учетом SHOP", "type": "percent"}, {"key": "primary.fp", "col": "FP", "group": "Трудоемкость (Бюджет)", "label": "ME", "type": "number"}, {"key": "primary.fq", "col": "FQ", "group": "Трудоемкость (Бюджет)", "label": "AV", "type": "number"}, {"key": "primary.fr", "col": "FR", "group": "Трудоемкость (Бюджет)", "label": "INT", "type": "number"}, {"key": "primary.fs", "col": "FS", "group": "Трудоемкость (Бюджет)", "label": "NDT", "type": "number"}, {"key": "primary.ft", "col": "FT", "group": "Трудоемкость (Бюджет)", "label": "SHOP", "type": "number"}, {"key": "primary.fu", "col": "FU", "group": "Трудоемкость (Бюджет)", "label": "CabRep", "type": "number"}, {"key": "primary.fv", "col": "FV", "group": "Трудоемкость (Бюджет)", "label": "TOTAL", "type": "number"}, {"key": "primary.fw", "col": "FW", "group": "Трудоемкость (Бюджет)", "label": "Отклонение (от Total Факт) ч/ч", "type": "number"}, {"key": "primary.fx", "col": "FX", "group": "Трудоемкость (Бюджет)", "label": "Номер WP (Факт)", "type": "string"}, {"key": "primary.fy", "col": "FY", "group": "Скользящий график ПТО", "label": "Ключ", "type": "string"}, {"key": "primary.fz", "col": "FZ", "group": "Скользящий график ПТО", "label": "Статус", "type": "string"}, {"key": "primary.ga", "col": "GA", "group": "Скользящий график ПТО", "label": "1_КИПП часы", "type": "string"}, {"key": "primary.gb", "col": "GB", "group": "Скользящий график ПТО", "label": "Трудоемкость итого", "type": "string"}, {"key": "primary.gc", "col": "GC", "group": "Скользящий график ПТО", "label": "Сумма", "type": "string"}, {"key": "primary.gd", "col": "GD", "group": "Скользящий график ПТО", "label": "Категория", "type": "string"}, {"key": "primary.ge", "col": "GE", "group": "Скользящий график ПТО", "label": "Комментарии", "type": "string"}, {"key": "primary.gf", "col": "GF", "group": "Анализ по A-CH", "label": "Статус", "type": "string"}, {"key": "primary.gg", "col": "GG", "group": "Анализ по A-CH", "label": "Количество", "type": "integer"}, {"key": "primary.gh", "col": "GH", "group": "Анализ по A-CH", "label": "Программа (Факт/План)", "type": "string"}, {"key": "primary.gi", "col": "GI", "group": "Слот План (Согласованный слот)", "label": "DeadLine", "type": "date"}];
+    const DIAGRAM_FIELDS = [
+      { key: "gantt.level", col: "—", group: "Поля диаграммы", label: "Уровень", type: "string" },
+      { key: "gantt.layout", col: "—", group: "Поля диаграммы", label: "Вариант расстановки", type: "string" },
+      { key: "gantt.overlap", col: "—", group: "Поля диаграммы", label: "Нахлёст", type: "boolean" },
+      { key: "gantt.lb", col: "—", group: "Поля диаграммы", label: "Контур L/B", type: "string" }
+    ];
+    const FIELDS = CATALOG.concat(DIAGRAM_FIELDS);
+    const PINNED = {
+      "primary.af": "Ангар",
+      "primary.h": "Тип ВС",
+      "primary.g": "Борт",
+      "primary.k": "Тип события",
+      "primary.ah": "Цех",
+      "primary.ai": "Статус"
+    };
+    const PINNED_ORDER = ["primary.af", "primary.h", "primary.g", "primary.k", "primary.ah", "primary.ai"];
+    const FILTER_SEARCH = {
+      "primary.af": "Найти ангар",
+      "primary.h": "Найти тип ВС",
+      "primary.g": "Найти борт",
+      "primary.k": "Найти тип события",
+      "primary.ah": "Найти цех",
+      "primary.ai": "Найти статус"
+    };
+    const STATUS_ORDER = [
+      "На согласовании с исполнителем",
+      "На согласовании с заказчиком",
+      "Согласовано с исполнителем",
+      "Согласовано с заказчиком",
+      "В работе",
+      "Завершено",
+      "Отменено"
+    ];
+    const SHORT_GROUP = {
+      "Плановая трудоемкость WP согласно MPS": "MPS",
+      "Фактическая трудоемкость WP (завершенное)": "Факт WP",
+      "Фиксированная стоимость WP (План)": "Стоимость план",
+      "T&M (План)": "T&M план",
+      "Трудоемкость на обеспечение доступа (План)": "Доступ план",
+      "Трудоемкость на NRC (План)": "NRC план",
+      "Трудоемкость на ADD (План)": "ADD план",
+      "Фиксированная стоимость (Факт)": "Стоимость факт",
+      "T&M (Факт)": "T&M факт",
+      "Фактические данные NRC (Факт)": "NRC факт",
+      "Фактические данные ADD (Факт)": "ADD факт",
+      "Трудоемкость (Бюджет)": "Бюджет",
+      "Фактическая трудоемкость по подразделениям": "Подразд."
+    };
+    const AMBIGUOUS = new Set(["ME","AV","INT","NDT","SHOP","CabRep","TOTAL","MAIN","NRC","Статус","Прирост %","Без учета SHOP","С учетом SHOP"]);
+
+    const EVENTS = [
+      { id: 1, start: 2, days: 16, color: "#003186", text: "#fff", stripe: "#16a34a", warn: true, v: vals("RA-73171","C‑check","C+2C","Ангар 1","МС-1","AFL • Aeroflot","A320 CEO","Узкий","ЦОТО1","В работе","П","L","2026-11-07",820,false,"SVO","","1","Узкий фюзеляж",false,14,"одиночная","4 кв. 2026") },
+      { id: 2, start: 4, days: 14, color: "#004ad0", text: "#fff", stripe: "#16a34a", warn: true, v: vals("RA-73720","C‑check","C+2C","Ангар 1","МС-1","AFL • Aeroflot","A321 NEO","Узкий","ЦОТО1","В работе","П","L","2026-12-02",760,false,"SVO","","1","Узкий фюзеляж",true,14,"одиночная","4 кв. 2026") },
+      { id: 3, start: 6, days: 3, color: "#3a8dde", text: "#fff", stripe: "#f59e0b", warn: false, v: vals("RA-73712","ADD","ADD","Ангар 1","МС-1","PBD • Pobeda","737-800","Узкий","ЦПТО2","В работе","В","L","2026-11-12",90,false,"SVO","ждёт слот","2","Узкий фюзеляж",false,3,"одиночная","4 кв. 2026") },
+      { id: 4, start: 8, days: 2, color: "#d5e4ff", text: "rgba(15,23,42,.92)", stripe: "#16a34a", warn: false, v: vals("RA-73301","ADD","ADD","Ангар 2","МС-1","AKR • Rossya","A320 NEO","Узкий","ЦПТО2","В работе","В","L","2026-11-11",70,false,"SVO","","2","Узкий фюзеляж",false,2,"одиночная","4 кв. 2026") },
+      { id: 5, start: 10, days: 4, color: "#003186", text: "#fff", stripe: "#64748b", warn: false, v: vals("RA-73108","A‑check","A‑check","Ангар 1","МС-2","AFL • Aeroflot","A320 CEO","Узкий","ЦОТО1","Завершено","П","B","2026-11-16",210,false,"SVO","","1","Узкий фюзеляж",false,4,"одиночная","4 кв. 2026") },
+      { id: 6, start: 1, days: 18, color: "#004ad0", text: "#fff", stripe: "#16a34a", warn: true, v: vals("RA-73165","C‑check","C+2C","Ангар 1","МС-2","AFL • Aeroflot","A321 CEO","Узкий","ЦОТО2","В работе","П","L","2026-11-23",910,false,"SVO","нужен NRC","1","Узкий фюзеляж",false,18,"составная","4 кв. 2026") },
+      { id: 7, start: 12, days: 8, color: "#4789ff", text: "#fff", stripe: "#f59e0b", warn: false, v: vals("RA-73722","C‑check","C+2C","Ангар 3","МС-3","PBD • Pobeda","737-800","Узкий","ЦПТО3","В работе","П","L","2027-01-24",640,true,"SVO","","1","Узкий фюзеляж",false,8,"одиночная","4 кв. 2026") },
+      { id: 8, start: 3, days: 12, color: "#0f766e", text: "#fff", stripe: "#16a34a", warn: false, v: vals("RA-73093","C‑check","C‑check","Ангар 4","МС-5","AKR • Rossya","777-300","Широкий","ЦОТО4","В работе","П","B","2026-11-28",1480,false,"SVO","","1","Широкий фюзеляж",false,12,"составная","4 кв. 2026") },
+      { id: 9, start: 7, days: 5, color: "#003186", text: "#fff", stripe: "#16a34a", warn: false, v: vals("RA-73180","A‑check","A‑check","Ангар 5","МС-4","AFL • Aeroflot","A330","Широкий","ЦОТО5","В работе","П","B","2026-11-18",320,false,"SVO","","1","Широкий фюзеляж",false,5,"одиночная","4 кв. 2026") },
+      { id: 10, start: 14, days: 3, color: "#3a8dde", text: "#fff", stripe: "#f59e0b", warn: false, v: vals("RA-73747","ADD","ADD","KJA - Ангар 1","МС-1","PBD • Pobeda","737-800","Узкий","ЛСТО KJA","В работе","В","L","2026-11-19",80,false,"KJA","","2","Узкий фюзеляж",false,3,"одиночная","4 кв. 2026") },
+      { id: 11, start: 9, days: 6, color: "#d5e4ff", text: "rgba(15,23,42,.92)", stripe: "#16a34a", warn: false, v: vals("RA-73705","A‑check","A‑check","REN - Ангар 1","МС-2","AKR • Rossya","RRJ-95","Узкий","ЦПТО1","В работе","П","L","2026-11-21",240,false,"SVO","","1","Узкий фюзеляж",false,6,"одиночная","4 кв. 2026") },
+      { id: 12, start: 5, days: 9, color: "#0f766e", text: "#fff", stripe: "#64748b", warn: false, v: vals("RA-89015","C‑check","C‑check","Ангар 3","МС-3","AKR • Rossya","777-300","Широкий","ЦПТОВС","Завершено","П","B","2026-11-14",1320,false,"SVO","закрыто","1","Широкий фюзеляж",false,9,"составная","4 кв. 2026") },
+      { id: 13, start: 16, days: 4, color: "#004ad0", text: "#fff", stripe: "#dc2626", warn: false, cancelled: true, v: vals("RA-73727","ADD","ADD","Ангар 2","МС-2","AFL • Aeroflot","A321 NEO","Узкий","ЦОТО2","Отменено","В","L","2026-11-22",60,false,"SVO","отмена заказчика","2","Узкий фюзеляж",false,4,"одиночная","4 кв. 2026") },
+      { id: 14, start: 11, days: 7, color: "#003186", text: "#fff", stripe: "#16a34a", warn: true, v: vals("RA-73171","ADD","ADD","Без ангара","—","AFL • Aeroflot","A320 CEO","Узкий","ЦОТО1","В работе","В","L","2026-11-25",110,false,"SVO","перрон","2","",false,7,"одиночная","4 кв. 2026") },
+      { id: 15, start: 2, days: 5, color: "#0f766e", text: "#fff", stripe: "#16a34a", warn: false, v: vals("RA-73096","C‑check","C‑check","Ангар 4","МС-5","AKR • Rossya","747-400","Широкий","ЦПТО4","В работе","П","B","2026-11-18",1210,false,"SVO","","1","Широкий фюзеляж",false,5,"составная","4 кв. 2026") },
+      { id: 16, start: 13, days: 4, color: "#4789ff", text: "#fff", stripe: "#f59e0b", warn: false, v: vals("RA-73097","ENG-change","ENG-change","SVO-Перрон","—","PBD • Pobeda","A350","Широкий","ЦПУ","В работе","В","B","2026-11-21",180,false,"SVO","","2","",false,4,"одиночная","4 кв. 2026") },
+      { id: 17, start: 15, days: 3, color: "#3a8dde", text: "#fff", stripe: "#16a34a", warn: false, v: vals("RA-73100","LG-change","LG-change","Ангар 2","МС-1","AFL • Aeroflot","A321 CEO","Узкий","ЦПТО5","Завершено","П","L","2026-11-20",260,false,"SVO","","1","Узкий фюзеляж",false,3,"одиночная","4 кв. 2026") }
+    ];
+
+    function vals(reg, form, norm, hangar, stand, op, acType, fuse, shop, status, plan, lb, deadline, mpsMe, third, station, note, level, layout, overlap, days, phase, quarter) {
+      return {
+        "primary.a": fuse,
+        "primary.b": 2026,
+        "primary.c": "Ноябрь",
+        "primary.e": op,
+        "primary.f": third,
+        "primary.g": reg,
+        "primary.h": acType,
+        "primary.k": form,
+        "primary.l": norm,
+        "primary.m": norm,
+        "primary.n": station,
+        "primary.o": phase,
+        "primary.p": plan === "П" ? "плановый" : "внеплановый",
+        "primary.ab": days,
+        "primary.ac": days * 24,
+        "primary.ad": status.indexOf("согласован") >= 0 ? status : "Согласовано с заказчиком",
+        "primary.ae": note,
+        "primary.af": hangar,
+        "primary.ag": stand,
+        "primary.ah": shop,
+        "primary.ai": status,
+        "primary.aj": false,
+        "primary.ax": mpsMe,
+        "primary.ay": Math.round(mpsMe * 0.35),
+        "primary.bd": Math.round(mpsMe * 1.6),
+        "primary.ep": quarter,
+        "primary.gi": deadline,
+        "gantt.level": level,
+        "gantt.layout": layout,
+        "gantt.overlap": overlap,
+        "gantt.lb": lb
+      };
+    }
+
+    const state = {
+      view: "diagram",
+      plans: [],
+      lbs: [],
+      showCancelled: true,
+      pinned: Object.fromEntries(PINNED_ORDER.map((k) => [k, []])),
+      extra: [
+        { key: "primary.a", selected: [], from: "", to: "", text: "", bool: [] },
+        { key: "primary.gi", selected: [], from: "", to: "", text: "", bool: [] }
+      ],
+      openMenu: null,
+      pickerOpen: false,
+      pickerQuery: "",
+      periodOpen: false,
+      indsOpen: true,
+      rangeFrom: "2026-11-03",
+      rangeTo: "2026-11-22"
+    };
+
+    const fieldByKey = new Map(FIELDS.map((f) => [f.key, f]));
+
+    function fieldTitle(f) {
+      if (!f) return "";
+      if (PINNED[f.key]) return PINNED[f.key];
+      if (AMBIGUOUS.has(f.label) && SHORT_GROUP[f.group]) return SHORT_GROUP[f.group] + " · " + f.label;
+      return f.label;
+    }
+
+    function valueOf(ev, key) {
+      const v = ev.v[key];
+      return v == null ? "" : v;
+    }
+
+    function uniqueValues(key, source) {
+      const set = new Set();
+      (source || EVENTS).forEach((ev) => {
+        const v = valueOf(ev, key);
+        if (v !== "" && v !== false && v !== true) set.add(String(v));
+        if (v === true) set.add("Да");
+        if (v === false && fieldByKey.get(key)?.type === "boolean") set.add("Нет");
+      });
+      const list = Array.from(set);
+      if (key === "primary.ai") {
+        return list.sort((a, b) => STATUS_ORDER.indexOf(a) - STATUS_ORDER.indexOf(b) || a.localeCompare(b, "ru"));
+      }
+      if (key === "primary.af") {
+        const rest = list.filter((v) => v !== "Без ангара").sort((a, b) => a.localeCompare(b, "ru"));
+        return ["Без ангара"].concat(rest);
+      }
+      return list.sort((a, b) => a.localeCompare(b, "ru"));
+    }
+
+    function smartOptions(key) {
+      const pool = EVENTS.filter((ev) => eventPasses(ev, key));
+      return uniqueValues(key, pool);
+    }
+
+    function fitWidth(labels) {
+      const canvas = fitWidth.canvas || (fitWidth.canvas = document.createElement("canvas"));
+      const ctx = canvas.getContext("2d");
+      ctx.font = '600 12px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+      let textPx = 0;
+      ["все"].concat(labels).forEach((text) => {
+        textPx = Math.max(textPx, ctx.measureText(String(text || "")).width);
+      });
+      return Math.round(Math.min(200, Math.max(64, textPx + 36)));
+    }
+
+    function controlKind(field) {
+      if (field.type === "boolean") return "bool";
+      if (field.type === "number" || field.type === "integer" || field.type === "percent") return "number";
+      if (field.type === "date" || field.type === "datetime") return "date";
+      const uniq = uniqueValues(field.key);
+      if (uniq.length > 0 && uniq.length <= 12) return "list";
+      return "text";
+    }
+
+    function extraState(key) {
+      return state.extra.find((x) => x.key === key);
+    }
+
+    function isActiveFilter(kind, conf) {
+      if (kind === "list") return conf.selected.length > 0;
+      if (kind === "bool") return conf.bool.length > 0;
+      if (kind === "text") return Boolean(conf.text.trim());
+      return Boolean(conf.from || conf.to);
+    }
+
+    function matchesConf(ev, key, conf) {
+      const field = fieldByKey.get(key);
+      const kind = controlKind(field);
+      const raw = valueOf(ev, key);
+      if (!isActiveFilter(kind, conf)) return true;
+      if (kind === "list") return conf.selected.includes(String(raw));
+      if (kind === "bool") {
+        const label = raw === true ? "Да" : raw === false ? "Нет" : "";
+        return conf.bool.includes(label);
+      }
+      if (kind === "text") return String(raw).toLocaleLowerCase("ru").includes(conf.text.trim().toLocaleLowerCase("ru"));
+      if (raw === "" || raw == null) return false;
+      if (kind === "number") {
+        const n = Number(raw);
+        if (conf.from !== "" && n < Number(conf.from)) return false;
+        if (conf.to !== "" && n > Number(conf.to)) return false;
+        return true;
+      }
+      const d = String(raw).slice(0, 10);
+      if (conf.from && d < conf.from) return false;
+      if (conf.to && d > conf.to) return false;
+      return true;
+    }
+
+    function eventPasses(ev, skipKey) {
+      if (!state.showCancelled && ev.cancelled) return false;
+      if (skipKey !== "plan" && state.plans.length && !state.plans.includes(ev.v["primary.p"] === "плановый" ? "П" : "В")) return false;
+      if (skipKey !== "lb" && state.lbs.length && !state.lbs.includes(ev.v["gantt.lb"])) return false;
+      for (const key of PINNED_ORDER) {
+        if (key === skipKey) continue;
+        if (state.pinned[key].length && !state.pinned[key].includes(String(valueOf(ev, key)))) return false;
+      }
+      for (const conf of state.extra) {
+        if (conf.key === skipKey) continue;
+        if (!matchesConf(ev, conf.key, conf)) return false;
+      }
+      return true;
+    }
+
+    function visibleEvents() {
+      return EVENTS.filter((ev) => eventPasses(ev));
+    }
+
+    function summaryParts() {
+      const parts = [];
+      PINNED_ORDER.forEach((key) => {
+        const sel = state.pinned[key];
+        if (!sel.length) return;
+        const text = sel.length <= 2 ? sel.join(", ") : sel.slice(0, 2).join(", ") + " +" + (sel.length - 2);
+        parts.push(PINNED[key] + ": " + text);
+      });
+      if (state.plans.length) parts.push("Планирование: " + state.plans.map((p) => p === "П" ? "плановые" : "внеплановые").join(", "));
+      if (state.lbs.length) parts.push("L/B: " + state.lbs.join(", "));
+      state.extra.forEach((conf) => {
+        const field = fieldByKey.get(conf.key);
+        const kind = controlKind(field);
+        if (!isActiveFilter(kind, conf)) return;
+        if (kind === "list") parts.push(fieldTitle(field) + ": " + conf.selected.join(", "));
+        else if (kind === "bool") parts.push(fieldTitle(field) + ": " + conf.bool.join(", "));
+        else if (kind === "text") parts.push(fieldTitle(field) + ": " + conf.text.trim());
+        else {
+          const bits = [];
+          if (conf.from) bits.push("от " + conf.from);
+          if (conf.to) bits.push("до " + conf.to);
+          parts.push(fieldTitle(field) + ": " + bits.join(" "));
+        }
+      });
+      if (!state.showCancelled) parts.push("без отмененных");
+      return parts;
+    }
+
+    function closeMenus() {
+      state.openMenu = null;
+      state.pickerOpen = false;
+      state.periodOpen = false;
+    }
+
+    function formatChipDate(iso) {
+      const [y, m, d] = iso.split("-");
+      return d + "." + m + "." + y.slice(2);
+    }
+
+    function renderPeriod() {
+      const root = document.getElementById("periodRoot");
+      root.querySelectorAll(".tbPopoverPanel").forEach((n) => n.remove());
+      document.getElementById("periodLabel").textContent = formatChipDate(state.rangeFrom) + " – " + formatChipDate(state.rangeTo);
+      const btn = document.getElementById("periodBtn");
+      btn.classList.toggle("tbPopoverBtnOpen", state.periodOpen);
+      btn.setAttribute("aria-expanded", state.periodOpen ? "true" : "false");
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        state.openMenu = null;
+        state.pickerOpen = false;
+        state.periodOpen = !state.periodOpen;
+        render();
+      };
+      if (!state.periodOpen) return;
+      const panel = document.createElement("div");
+      panel.className = "tbPopoverPanel";
+      panel.innerHTML = '<div class="tbPopoverPeriodBody"><div class="tgPresets"><button class="btn" type="button" data-preset="past:7">-7 дн</button><button class="btn" type="button" data-preset="past:30">-30 дн</button><button class="btn" type="button" data-preset="past:90">-3 мес</button><button class="btn" type="button" data-preset="past:365">-год</button></div><div class="tbPopoverPeriodDates periodDates"><label class="field"><span class="fieldLabel">c</span><input type="date" id="periodFrom" value="' + state.rangeFrom + '"></label><label class="field"><span class="fieldLabel">по</span><input type="date" id="periodTo" value="' + state.rangeTo + '"></label></div><div class="tgPresets"><button class="btn" type="button" data-preset="future:7">+7 дн</button><button class="btn" type="button" data-preset="future:30">+30 дн</button><button class="btn" type="button" data-preset="future:90">+3 мес</button><button class="btn" type="button" data-preset="future:365">+год</button></div></div>';
+      panel.addEventListener("click", (e) => e.stopPropagation());
+      panel.querySelector("#periodFrom").onchange = (e) => { state.rangeFrom = e.target.value; render(); };
+      panel.querySelector("#periodTo").onchange = (e) => { state.rangeTo = e.target.value; render(); };
+      panel.querySelectorAll("[data-preset]").forEach((btn) => {
+        btn.onclick = () => applyRangePreset(btn.dataset.preset);
+      });
+      root.appendChild(panel);
+    }
+
+    function isoDate(d) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return y + "-" + m + "-" + day;
+    }
+
+    function applyRangePreset(spec) {
+      const [dir, daysRaw] = spec.split(":");
+      const days = Number(daysRaw);
+      const today = new Date(2026, 11, 29);
+      if (dir === "past") {
+        const from = new Date(today);
+        from.setDate(from.getDate() - days);
+        state.rangeFrom = isoDate(from);
+        state.rangeTo = isoDate(today);
+      } else {
+        const to = new Date(today);
+        to.setDate(to.getDate() + days);
+        state.rangeFrom = isoDate(today);
+        state.rangeTo = isoDate(to);
+      }
+      render();
+    }
+
+    function renderHeader(rows) {
+      const bits = [
+        state.rangeFrom.split("-").reverse().join(".") + " – " + state.rangeTo.split("-").reverse().join("."),
+        "неделя / сутки",
+        "Текущий график",
+        state.view === "table" ? "Таблица" : "Борт / событие"
+      ].concat(summaryParts());
+      document.getElementById("headerMeta").innerHTML = bits.map((b, i) => (i ? '<span class="dot">·</span>' : "") + "<span>" + escapeHtml(b) + "</span>").join("");
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function listButtonLabel(selected) {
+      if (!selected.length) return "все";
+      if (selected.length === 1) return selected[0];
+      return selected.length + " выбрано";
+    }
+
+    function renderListField(id, label, options, selected, extraKey) {
+      const on = selected.length > 0;
+      const open = state.openMenu === id;
+      const wrap = document.createElement("label");
+      wrap.className = "field listField" + (on ? " on" : "");
+      wrap.innerHTML = '<span class="fieldLabel"><span>' + escapeHtml(label) + "</span>" + (extraKey ? '<button type="button" class="rm" data-remove="' + extraKey + '" title="Убрать поле">×</button>' : "") + '</span>';
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "dropBtn";
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      btn.innerHTML = "<span>" + escapeHtml(listButtonLabel(selected)) + '</span><span class="chev">' + (open ? "▴" : "▾") + "</span>";
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        state.pickerOpen = false;
+        state.periodOpen = false;
+        state.openMenu = state.openMenu === id ? null : id;
+        render();
+      });
+      wrap.appendChild(btn);
+      if (open) {
+        const menu = document.createElement("div");
+        menu.className = "menu";
+        const searchPh = FILTER_SEARCH[extraKey || id] || "Найти";
+        menu.innerHTML = '<div class="menuHead"><div class="menuActions"><button type="button" data-all>Выбрать все</button><button type="button" data-clear>Сбросить</button></div>' + (options.length > 8 || FILTER_SEARCH[extraKey || id] ? '<input placeholder="' + escapeHtml(searchPh) + '" />' : "") + "</div>";
+        const list = document.createElement("div");
+        if (!options.length) {
+          const empty = document.createElement("div");
+          empty.className = "menuEmpty";
+          empty.textContent = "Нет вариантов";
+          list.appendChild(empty);
+        }
+        options.forEach((opt) => {
+          const row = document.createElement("label");
+          row.className = "opt";
+          const onlySelected = selected.length === 1 && selected[0] === opt;
+          row.innerHTML = '<input type="checkbox"' + (selected.includes(opt) ? " checked" : "") + " /><span>" + escapeHtml(opt) + '</span><button type="button" class="optOnly" title="' + (onlySelected ? "Выбрать все, кроме этого значения" : "Оставить только это значение") + '">' + (onlySelected ? "Кроме" : "Только") + "</button>";
+          row.querySelector("input").addEventListener("change", () => {
+            const next = selected.includes(opt) ? selected.filter((x) => x !== opt) : selected.concat(opt);
+            setSelected(id, extraKey, next);
+          });
+          row.querySelector(".optOnly").addEventListener("click", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setSelected(id, extraKey, onlySelected ? options.filter((x) => x !== opt) : [opt]);
+          });
+          list.appendChild(row);
+        });
+        menu.appendChild(list);
+        const allBtn = menu.querySelector("[data-all]");
+        const clearBtn = menu.querySelector("[data-clear]");
+        allBtn.disabled = options.length === 0 || selected.length === options.length;
+        clearBtn.disabled = selected.length === 0;
+        allBtn.onclick = () => setSelected(id, extraKey, options.slice());
+        clearBtn.onclick = () => setSelected(id, extraKey, []);
+        const search = menu.querySelector("input");
+        if (search) {
+          search.addEventListener("input", (e) => {
+            const q = e.target.value.toLocaleLowerCase("ru");
+            let shown = 0;
+            list.querySelectorAll(".opt").forEach((row) => {
+              const ok = (row.querySelector("span")?.textContent || "").toLocaleLowerCase("ru").includes(q);
+              row.style.display = ok ? "" : "none";
+              if (ok) shown += 1;
+            });
+            let miss = list.querySelector(".menuEmptySearch");
+            if (!shown && options.length) {
+              if (!miss) {
+                miss = document.createElement("div");
+                miss.className = "menuEmpty menuEmptySearch";
+                miss.textContent = "Ничего не найдено";
+                list.appendChild(miss);
+              }
+            } else if (miss) miss.remove();
+          });
+          setTimeout(() => search.focus(), 0);
+        }
+        wrap.appendChild(menu);
+      }
+      return wrap;
+    }
+
+    function setSelected(id, extraKey, next) {
+      if (extraKey) extraState(extraKey).selected = next;
+      else state.pinned[id] = next;
+      render();
+    }
+
+    function renderExtraField(conf) {
+      const field = fieldByKey.get(conf.key);
+      const kind = controlKind(field);
+      const label = fieldTitle(field);
+      if (kind === "list") return renderListField("extra:" + conf.key, label, smartOptions(conf.key), conf.selected, conf.key);
+      const on = isActiveFilter(kind, conf);
+      const wrap = document.createElement("label");
+      wrap.className = "field" + (on ? " on" : "");
+      wrap.innerHTML = '<span class="fieldLabel"><span>' + escapeHtml(label) + '</span><button type="button" class="rm" data-remove="' + conf.key + '" title="Убрать поле">×</button></span>';
+      if (kind === "bool") {
+        const box = document.createElement("div");
+        box.className = "bools";
+        ["Да", "Нет"].forEach((v) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "sq" + (conf.bool.includes(v) ? " on cur" : "");
+          b.textContent = v === "Да" ? "Д" : "Н";
+          b.title = v;
+          b.onclick = () => {
+            conf.bool = conf.bool.includes(v) ? conf.bool.filter((x) => x !== v) : conf.bool.concat(v);
+            render();
+          };
+          box.appendChild(b);
+        });
+        wrap.appendChild(box);
+      } else if (kind === "text") {
+        const inp = document.createElement("input");
+        inp.className = "textIn";
+        inp.placeholder = "содержит";
+        inp.value = conf.text;
+        inp.addEventListener("input", () => { conf.text = inp.value; renderKeepFocus(inp); });
+        wrap.appendChild(inp);
+      } else {
+        const box = document.createElement("div");
+        box.className = "range";
+        const a = document.createElement("input");
+        const b = document.createElement("input");
+        a.type = b.type = kind === "date" ? "date" : "number";
+        a.placeholder = kind === "date" ? "с" : "от";
+        b.placeholder = kind === "date" ? "по" : "до";
+        a.value = conf.from;
+        b.value = conf.to;
+        a.addEventListener("change", () => { conf.from = a.value; render(); });
+        b.addEventListener("change", () => { conf.to = b.value; render(); });
+        box.appendChild(a);
+        box.appendChild(b);
+        wrap.appendChild(box);
+      }
+      return wrap;
+    }
+
+    let focusRestore = null;
+    function renderKeepFocus(inp) {
+      focusRestore = { key: inp.closest(".field").querySelector("[data-remove]")?.dataset.remove, value: inp.value, pos: inp.selectionStart };
+      render();
+    }
+
+    function renderFilters() {
+      const group = document.getElementById("filterGroup");
+      const extraGroup = document.getElementById("extraGroup");
+      group.querySelectorAll(".field, .addField, .picker").forEach((n) => n.remove());
+      extraGroup.querySelectorAll(".field, .addField, .picker").forEach((n) => n.remove());
+      PINNED_ORDER.forEach((key) => {
+        const options = smartOptions(key);
+        state.pinned[key] = state.pinned[key].filter((v) => options.includes(v));
+        group.appendChild(renderListField(key, PINNED[key], options, state.pinned[key], null));
+      });
+      state.extra.forEach((conf) => extraGroup.appendChild(renderExtraField(conf)));
+      const addWrap = document.createElement("div");
+      addWrap.className = "field";
+      addWrap.style.alignSelf = "flex-end";
+      const add = document.createElement("button");
+      add.type = "button";
+      add.className = "addField";
+      add.id = "addFieldBtn";
+      add.textContent = "+ Поле";
+      add.title = "Добавить фильтр по любому реквизиту";
+      add.onclick = (e) => {
+        e.stopPropagation();
+        state.openMenu = null;
+        state.pickerOpen = !state.pickerOpen;
+        render();
+        const inp = document.getElementById("pickerSearch");
+        if (inp) inp.focus();
+      };
+      addWrap.appendChild(add);
+      if (state.pickerOpen) addWrap.appendChild(renderPicker());
+      extraGroup.appendChild(addWrap);
+      extraGroup.querySelectorAll("[data-remove]").forEach((btn) => {
+        btn.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          state.extra = state.extra.filter((x) => x.key !== btn.dataset.remove);
+          render();
+        };
+      });
+      if (focusRestore) {
+        const field = Array.from(extraGroup.querySelectorAll(".field")).find((el) => el.querySelector("[data-remove]")?.dataset.remove === focusRestore.key);
+        const inp = field && field.querySelector(".textIn");
+        if (inp) {
+          inp.focus();
+          inp.setSelectionRange(focusRestore.pos, focusRestore.pos);
+        }
+        focusRestore = null;
+      }
+    }
+
+    function renderPicker() {
+      const box = document.createElement("div");
+      box.className = "picker";
+      box.id = "picker";
+      box.innerHTML = '<div class="pickerHead"><input id="pickerSearch" placeholder="Поиск поля..." /></div><div class="pickerBody" id="pickerBody"></div>';
+      const body = box.querySelector("#pickerBody");
+      const q = state.pickerQuery.trim().toLocaleLowerCase("ru");
+      const tokens = q.split(/[\s·•,./+-]+/).filter(Boolean);
+      let lastGroup = "";
+      FIELDS.forEach((f) => {
+        const hay = (f.label + " " + f.group + " " + f.col + " " + f.key + " " + fieldTitle(f)).toLocaleLowerCase("ru").replace(/[·•]/g, " ");
+        if (tokens.length && !tokens.every((t) => hay.includes(t))) return;
+        if (f.group !== lastGroup) {
+          lastGroup = f.group;
+          const h = document.createElement("div");
+          h.className = "gName";
+          h.textContent = f.group;
+          body.appendChild(h);
+        }
+        const pinned = Boolean(PINNED[f.key]);
+        const added = state.extra.some((x) => x.key === f.key);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "fItem" + (added || pinned ? " on" : "");
+        btn.innerHTML = escapeHtml(fieldTitle(f));
+        btn.onclick = () => {
+          if (pinned) {
+            state.pickerOpen = false;
+            state.openMenu = f.key;
+            render();
+            return;
+          }
+          if (added) state.extra = state.extra.filter((x) => x.key !== f.key);
+          else state.extra.push({ key: f.key, selected: [], from: "", to: "", text: "", bool: [] });
+          render();
+          const inp = document.getElementById("pickerSearch");
+          if (inp) { inp.focus(); inp.value = state.pickerQuery; }
+        };
+        body.appendChild(btn);
+      });
+      if (!body.children.length) body.innerHTML = '<div class="empty">Ничего не найдено</div>';
+      const search = box.querySelector("#pickerSearch");
+      search.value = state.pickerQuery;
+      search.addEventListener("input", () => {
+        state.pickerQuery = search.value;
+        const pos = search.selectionStart;
+        render();
+        const again = document.getElementById("pickerSearch");
+        if (again) { again.focus(); again.setSelectionRange(pos, pos); }
+      });
+      box.addEventListener("click", (e) => e.stopPropagation());
+      return box;
+    }
+
+    function renderDiagram(rows) {
+      const days = [];
+      for (let d = 1; d <= 22; d++) days.push(d);
+      const weeks = [
+        { label: "1 Nov 2026–7 Nov 2026", span: 7 },
+        { label: "8 Nov 2026–14 Nov 2026", span: 7 },
+        { label: "15 Nov 2026–21 Nov 2026", span: 7 },
+        { label: "22", span: 1 }
+      ];
+      let html = '<div class="gantt"><div class="gHead"><div class="axis">Борт / событие</div><div class="scale"><div class="weeks">';
+      weeks.forEach((w) => { html += '<span style="flex:' + w.span + '">' + w.label + "</span>"; });
+      html += '</div><div class="days">';
+      days.forEach((d) => { html += "<span>" + d + "</span>"; });
+      html += "</div></div></div>";
+      if (!rows.length) html += '<div class="empty">Нет событий по текущим фильтрам</div>';
+      rows.forEach((ev) => {
+        const left = (ev.start / 22) * 100;
+        const width = (ev.days / 22) * 100;
+        const title = (ev.warn ? "!" : "") + ev.days + " " + ev.v["primary.g"] + " · " + ev.v["primary.k"] + " · " + ev.v["primary.l"];
+        html += '<div class="gRow"><div class="lab"><b>' + escapeHtml(ev.v["primary.g"]) + "</b><small>" + escapeHtml(ev.v["primary.k"] + " • " + ev.v["primary.af"] + " • " + ev.v["primary.ag"]) + '</small></div><div class="lane">';
+        html += '<div class="bar" style="left:' + left + "%;width:" + width + "%;background:" + ev.color + ";color:" + ev.text + '">' + escapeHtml(title) + '<i style="background:' + ev.stripe + '"></i></div>';
+        html += '<span class="endLab" style="left:calc(' + (left + width) + '% + 4px)">23:59</span></div></div>';
+      });
+      html += "</div>";
+      document.getElementById("main").innerHTML = html;
+    }
+
+    function renderTable(rows) {
+      if (!rows.length) {
+        document.getElementById("main").innerHTML = '<div class="empty">Нет событий по текущим фильтрам</div>';
+        return;
+      }
+      let html = '<table class="events"><thead><tr><th>Борт</th><th>Тип события</th><th>Ангар</th><th>Цех</th><th>Статус</th><th>Фюзеляж</th><th>DeadLine</th><th>MPS · ME</th><th>Станция</th></tr></thead><tbody>';
+      rows.forEach((ev) => {
+        html += "<tr><td>" + escapeHtml(ev.v["primary.g"]) + "</td><td>" + escapeHtml(ev.v["primary.k"]) + "</td><td>" + escapeHtml(ev.v["primary.af"]) + "</td><td>" + escapeHtml(ev.v["primary.ah"]) + "</td><td>" + escapeHtml(ev.v["primary.ai"]) + "</td><td>" + escapeHtml(ev.v["primary.a"]) + "</td><td>" + escapeHtml(ev.v["primary.gi"]) + "</td><td>" + escapeHtml(ev.v["primary.ax"]) + "</td><td>" + escapeHtml(ev.v["primary.n"]) + "</td></tr>";
+      });
+      html += "</tbody></table>";
+      document.getElementById("main").innerHTML = html;
+    }
+
+    function iconFilterCount() {
+      let n = state.plans.length + state.lbs.length;
+      if (!state.showCancelled) n += 1;
+      if (document.querySelector("#noteInds .sq")?.classList.contains("on")) n += 1;
+      return n;
+    }
+
+    function renderIndsToggle() {
+      const open = state.indsOpen;
+      const btn = document.getElementById("indsToggle");
+      const badge = document.getElementById("indsBadge");
+      const tipText = open ? "Скрыть фильтры-иконки" : "Показать фильтры-иконки";
+      document.querySelector(".inds").classList.toggle("hidden", !open);
+      btn.classList.toggle("closed", !open);
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      btn.dataset.tip = tipText;
+      btn.setAttribute("aria-label", tipText);
+      const count = iconFilterCount();
+      badge.textContent = String(count);
+      badge.classList.toggle("hidden", open || count === 0);
+    }
+
+    function render() {
+      const rows = visibleEvents();
+      renderHeader(rows);
+      renderPeriod();
+      renderFilters();
+      renderIndsToggle();
+      document.getElementById("viewDiagram").classList.toggle("on", state.view === "diagram");
+      document.getElementById("viewTable").classList.toggle("on", state.view === "table");
+      ["diagramInds", "orderInds", "graphInds", "cancelInds", "noteInds", "cursorGroup"].forEach((id) => {
+        document.getElementById(id).classList.toggle("hidden", state.view !== "diagram");
+      });
+      if (state.view === "diagram") renderDiagram(rows);
+      else renderTable(rows);
+    }
+
+    document.getElementById("viewDiagram").onclick = () => { state.view = "diagram"; closeMenus(); render(); };
+    document.getElementById("viewTable").onclick = () => { state.view = "table"; closeMenus(); render(); };
+    document.getElementById("resetBtn").onclick = () => {
+      state.plans = [];
+      state.lbs = [];
+      state.showCancelled = true;
+      PINNED_ORDER.forEach((k) => { state.pinned[k] = []; });
+      state.extra = [];
+      state.rangeFrom = "2026-11-03";
+      state.rangeTo = "2026-11-22";
+      closeMenus();
+      document.querySelectorAll("[data-plan], [data-lb]").forEach((b) => b.classList.remove("on"));
+      document.querySelector("#cancelInds .sq").classList.add("on");
+      render();
+    };
+    document.querySelectorAll("[data-plan]").forEach((btn) => {
+      btn.onclick = () => {
+        const v = btn.dataset.plan;
+        state.plans = state.plans.includes(v) ? state.plans.filter((x) => x !== v) : state.plans.concat(v);
+        btn.classList.toggle("on");
+        render();
+      };
+    });
+    document.querySelectorAll("[data-lb]").forEach((btn) => {
+      btn.onclick = () => {
+        const v = btn.dataset.lb;
+        state.lbs = state.lbs.includes(v) ? state.lbs.filter((x) => x !== v) : state.lbs.concat(v);
+        btn.classList.toggle("on");
+        render();
+      };
+    });
+    document.querySelector("#cancelInds .sq").onclick = function () {
+      state.showCancelled = !state.showCancelled;
+      this.classList.toggle("on", state.showCancelled);
+      render();
+    };
+    document.querySelectorAll("#diagramInds .sq, #orderInds .sq, #graphInds .sq, #noteInds .sq").forEach((btn) => {
+      btn.onclick = () => {
+        const group = btn.parentElement;
+        if (btn.closest("#noteInds") || btn.closest("#cancelInds")) btn.classList.toggle("on");
+        else {
+          group.querySelectorAll(".sq").forEach((x) => x.classList.remove("on"));
+          btn.classList.add("on");
+        }
+      };
+    });
+    const tip = document.createElement("div");
+    tip.className = "sqTip hidden";
+    tip.setAttribute("role", "tooltip");
+    document.body.appendChild(tip);
+    function hideTip() { tip.classList.add("hidden"); }
+    function showTip(btn) {
+      const text = btn.dataset.tip;
+      if (!text) return;
+      tip.textContent = text;
+      tip.classList.remove("hidden");
+      const r = btn.getBoundingClientRect();
+      const tw = tip.offsetWidth;
+      const th = tip.offsetHeight;
+      let left = r.left + r.width / 2 - tw / 2;
+      left = Math.max(8, Math.min(left, window.innerWidth - tw - 8));
+      let top = r.bottom + 8;
+      if (top + th > window.innerHeight - 8) top = r.top - th - 8;
+      tip.style.left = left + "px";
+      tip.style.top = top + "px";
+    }
+    document.getElementById("indsToggle").onclick = () => {
+      state.indsOpen = !state.indsOpen;
+      hideTip();
+      render();
+    };
+    document.querySelectorAll("[data-tip]").forEach((btn) => {
+      btn.addEventListener("mouseenter", () => showTip(btn));
+      btn.addEventListener("focus", () => showTip(btn));
+      btn.addEventListener("mouseleave", hideTip);
+      btn.addEventListener("blur", hideTip);
+    });
+    window.addEventListener("scroll", hideTip, true);
+    document.addEventListener("click", (e) => {
+      if (e.target.closest(".field") || e.target.closest(".picker") || e.target.closest("#addFieldBtn") || e.target.closest("#periodRoot")) return;
+      if (state.openMenu || state.pickerOpen || state.periodOpen) {
+        closeMenus();
+        render();
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && (state.openMenu || state.pickerOpen || state.periodOpen)) {
+        closeMenus();
+        render();
+      }
+    });
+
+    let editing = false;
+    let dragEl = null;
+    let dropMarker = null;
+
+    const lockBtn = document.getElementById("layoutLockBtn");
+    const lockIcon = lockBtn.querySelector("svg");
+    const lockedSVG = '<rect x="3.5" y="9" width="13" height="9" rx="1.5"/><path d="M6.5 9V6a3.5 3.5 0 0 1 7 0"/><circle cx="10" cy="13" r="1.2"/><path d="M10 14.2v2.3"/>';
+    const unlockedSVG = '<rect x="3.5" y="9" width="13" height="9" rx="1.5"/><path d="M6.5 9V6a3.5 3.5 0 0 1 7 0v3"/><circle cx="10" cy="13" r="1.2"/>';
+
+    function editableEls() {
+      const toolbar = document.querySelector(".toolbar");
+      var sel = [];
+      toolbar.querySelectorAll(".rowTop .group > .btn, #indsBlock, .rowTop .group > .viewToggle, .rowBottom .cursorBox, .rowBottom .addField, .rowBottom .field").forEach(function(el) {
+        if (el.offsetParent) sel.push(el);
+      });
+      return sel;
+    }
+
+    function applyTileMode() {
+      var toolbar = document.querySelector(".toolbar");
+      toolbar.classList.toggle("editing", editing);
+      lockBtn.classList.toggle("unlocked", editing);
+      lockBtn.title = editing ? "Заблокировать компоновку" : "Разблокировать изменение компоновки";
+      lockBtn.setAttribute("aria-label", lockBtn.title);
+      lockIcon.innerHTML = editing ? unlockedSVG : lockedSVG;
+      editableEls().forEach(function(el) {
+        el.draggable = editing;
+        if (editing) {
+          el.addEventListener("dragstart", onDragStart);
+          el.addEventListener("dragend", onDragEnd);
+        } else {
+          el.classList.remove("editing-drag");
+          el.removeEventListener("dragstart", onDragStart);
+          el.removeEventListener("dragend", onDragEnd);
+        }
+      });
+      if (!editing && dropMarker) { dropMarker.style.display = "none"; }
+    }
+
+    dropMarker = document.createElement("div");
+    dropMarker.id = "dropMarker";
+    dropMarker.className = "dropMarker";
+    document.body.appendChild(dropMarker);
+
+    function markerPos(el, e) {
+      var r = el.getBoundingClientRect();
+      var after = e.clientX > r.left + r.width / 2;
+      return { top: Math.round(r.top), height: Math.round(r.height), left: Math.round(after ? r.right - 2 : r.left - 2), after: after };
+    }
+
+    function hideMarker() { dropMarker.style.display = "none"; }
+    function showMarker(pos) {
+      dropMarker.style.display = "block";
+      dropMarker.style.top = pos.top + "px";
+      dropMarker.style.height = pos.height + "px";
+      dropMarker.style.left = pos.left + "px";
+    }
+
+    function onDragStart(e) {
+      dragEl = this;
+      this.classList.add("editing-drag");
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", "");
+    }
+
+    function onDragEnd() {
+      this.classList.remove("editing-drag");
+      hideMarker();
+      dragEl = null;
+    }
+
+    document.querySelector(".toolbar").addEventListener("dragover", function(e) {
+      if (!editing) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      var els = editableEls();
+      var found = null;
+      for (var i = 0; i < els.length; i++) {
+        var r = els[i].getBoundingClientRect();
+        if (e.clientY >= r.top && e.clientY <= r.bottom && e.clientX >= r.left - 6 && e.clientX <= r.right + 6) {
+          found = els[i]; break;
+        }
+      }
+      if (found && found !== dragEl) showMarker(markerPos(found, e));
+      else hideMarker();
+    });
+
+    document.querySelector(".toolbar").addEventListener("drop", function(e) {
+      if (!editing || !dragEl) return;
+      e.preventDefault();
+      hideMarker();
+      var els = editableEls();
+      var target = null, after = false;
+      for (var i = 0; i < els.length; i++) {
+        var r = els[i].getBoundingClientRect();
+        if (e.clientY >= r.top && e.clientY <= r.bottom && e.clientX >= r.left - 6 && e.clientX <= r.right + 6) {
+          target = els[i]; after = e.clientX > r.left + r.width / 2; break;
+        }
+      }
+      if (!target || target === dragEl) return;
+      var parent = target.parentNode;
+      var ins = after ? target.nextSibling : target;
+      if (ins === dragEl) return;
+      parent.insertBefore(dragEl, ins);
+      dragEl.classList.remove("editing-drag");
+      dragEl = null;
+      applyTileMode();
+    });
+
+    document.querySelector(".toolbar").addEventListener("dragleave", function(e) {
+      if (!e.relatedTarget || !e.relatedTarget.closest(".toolbar")) hideMarker();
+    });
+
+    lockBtn.onclick = () => {
+      editing = !editing;
+      closeMenus();
+      applyTileMode();
+    };
+
+    const resizeHandle = document.getElementById("resizeHandle");
+    let resizing = false;
+    let resizeStartX, resizeStartY, resizeStartH;
+    resizeHandle.addEventListener("mousedown", (e) => {
+      if (!editing) return;
+      resizing = true;
+      resizeStartX = e.clientX;
+      resizeStartY = e.clientY;
+      resizeStartH = parseInt(getComputedStyle(document.querySelector(".toolbar")).height);
+      e.preventDefault();
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!resizing) return;
+      const dy = e.clientY - resizeStartY;
+      const newH = Math.max(60, resizeStartH + dy);
+      document.querySelector(".toolbar").style.height = newH + "px";
+      document.querySelector(".toolbar").style.flexShrink = "0";
+    });
+    window.addEventListener("mouseup", () => {
+      resizing = false;
+    });
+
+    render();
+  </script>
+</body>
+</html>

@@ -43,7 +43,8 @@ const zQueryBody = z.object({
     .default([]),
   cursor: z.string().optional(),
   eventIds: z.array(zUuid).max(2000).optional(),
-  limit: z.coerce.number().int().min(1).max(2000).optional().default(100)
+  limit: z.coerce.number().int().min(1).max(2000).optional().default(100),
+  rawDates: z.boolean().optional()
 });
 
 const zExtension = z
@@ -140,7 +141,7 @@ function toQueryInput(body: z.infer<typeof zQueryBody>, opts?: { rawDates?: bool
     cursor: body.cursor,
     eventIds: body.eventIds,
     limit: body.limit,
-    rawDates: opts?.rawDates
+    rawDates: opts?.rawDates ?? body.rawDates
   };
 }
 

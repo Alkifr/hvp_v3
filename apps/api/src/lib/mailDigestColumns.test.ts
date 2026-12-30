@@ -26,6 +26,7 @@ test("aircraftTypeDisplayName prefers name over ICAO code", () => {
 test("parseDigestColumns keeps order and drops unknown keys", () => {
   assert.deepEqual(parseDigestColumns(null), DEFAULT_DIGEST_COLUMNS);
   assert.deepEqual(parseDigestColumns(["aircraft", "bogus", "aircraft", "title"]), ["aircraft", "title"]);
+  assert.deepEqual(parseDigestColumns(["primary.g", "level", "aircraft"]), ["primary.g", "level", "aircraft"]);
 });
 
 test("digestCellText maps aircraft to name column", () => {

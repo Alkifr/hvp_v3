@@ -20,6 +20,7 @@ const VIEW_SHARE_KEYS = new Set([
   "cx",
   "notes",
   "grid",
+  "f",
   "hangar",
   "op",
   "type",
@@ -41,7 +42,8 @@ const VIEW_SHARE_KEYS = new Set([
   "layout",
   "hsort",
   "asort",
-  "act"
+  "act",
+  "xf"
 ]);
 
 export type GanttViewShare = {
@@ -69,6 +71,16 @@ export type GanttViewShare = {
   showGanttGrid: boolean;
   hangarStandSort: HangarStandSort;
   aircraftRowSort: AircraftRowSort;
+  extraFilters: GanttExtraFilterShare[];
+};
+
+export type GanttExtraFilterShare = {
+  key: string;
+  selected: string[];
+  from: string;
+  to: string;
+  text: string;
+  bool: string[];
 };
 
 export type HangarViewShare = {
@@ -112,9 +124,62 @@ export type TowsViewShare = {
 
 export function queryHasViewShare(query: URLSearchParams): boolean {
   for (const key of query.keys()) {
-    if (VIEW_SHARE_KEYS.has(key)) return true;
+    if (VIEW_SHARE_KEYS.has(key) || key.startsWith("xf.")) return true;
   }
   return false;
+}
+
+const GANTT_FILTER_PARAMS = {
+  h: "selectedHangarIds",
+  o: "filterOperatorIds",
+  t: "filterAircraftTypeIds",
+  a: "filterAircraftIds",
+  e: "filterEventTypeIds",
+  w: "filterWorkshopIds",
+  s: "filterStatusIds",
+  p: "filterPlanningKinds",
+  l: "filterLineBases"
+} as const;
+const LEGACY_GANTT_FILTER_PARAMS: Record<string, keyof typeof GANTT_FILTER_PARAMS> = {
+  hangar: "h",
+  op: "o",
+  type: "t",
+  ac: "a",
+  et: "e",
+  ws: "w",
+  st: "s",
+  pk: "p",
+  lb: "l"
+};
+
+function readCompactFilters(query: URLSearchParams): Partial<Record<keyof typeof GANTT_FILTER_PARAMS, string[]>> {
+  const out: Partial<Record<keyof typeof GANTT_FILTER_PARAMS, string[]>> = {};
+  for (const token of splitExtraFilters(query.get("f") ?? "")) {
+    const eq = token.indexOf("=");
+    if (eq <= 0) continue;
+    const key = token.slice(0, eq);
+    if (!(key in GANTT_FILTER_PARAMS)) continue;
+    out[key as keyof typeof GANTT_FILTER_PARAMS] = token.slice(eq + 1).split(",").map((item) => item.trim()).filter(Boolean);
+  }
+  for (const [legacy, key] of Object.entries(LEGACY_GANTT_FILTER_PARAMS)) {
+    if (out[key]?.length) continue;
+    const values = csv(query, legacy);
+    if (values.length) out[key] = values;
+  }
+  return out;
+}
+
+function enumValues<T extends string>(values: string[] | undefined, allowed: readonly T[]): T[] {
+  return (values ?? []).filter((value): value is T => allowed.includes(value as T));
+}
+
+function putCompactFilters(query: URLSearchParams, values: Partial<Record<keyof typeof GANTT_FILTER_PARAMS, string[]>>) {
+  const tokens = Object.keys(GANTT_FILTER_PARAMS)
+    .flatMap((key) => {
+      const items = values[key as keyof typeof GANTT_FILTER_PARAMS] ?? [];
+      return items.length ? [`${key}=${items.join(",")}`] : [];
+    });
+  if (tokens.length) query.set("f", tokens.join("|"));
 }
 
 function csv(query: URLSearchParams, key: string): string[] {
@@ -175,8 +240,116 @@ function defaultGanttShare(): GanttViewShare {
     showGanttNotes: false,
     showGanttGrid: true,
     hangarStandSort: "stand-layout",
-    aircraftRowSort: "hangar-stand"
+    aircraftRowSort: "hangar-stand",
+    extraFilters: []
   };
+}
+
+const EXTRA_FILTER_KEY = /^[a-z][a-z0-9]*\.[a-z0-9][a-z0-9_-]*$/i;
+const EXTRA_FILTER_PREFIX: Record<string, string> = { gantt: "g", primary: "p" };
+const EXTRA_FILTER_PREFIX_BACK: Record<string, string> = { g: "gantt", p: "primary" };
+
+function compactExtraKey(key: string): string {
+  const dot = key.indexOf(".");
+  if (dot <= 0) return key;
+  const prefix = EXTRA_FILTER_PREFIX[key.slice(0, dot)];
+  return prefix ? `${prefix}.${key.slice(dot + 1)}` : key;
+}
+
+function expandExtraKey(key: string): string {
+  const dot = key.indexOf(".");
+  if (dot <= 0) return key;
+  const prefix = EXTRA_FILTER_PREFIX_BACK[key.slice(0, dot)];
+  return prefix ? `${prefix}.${key.slice(dot + 1)}` : key;
+}
+
+function parseExtraFilterValue(raw: string): Omit<GanttExtraFilterShare, "key"> {
+  const value: Omit<GanttExtraFilterShare, "key"> = { selected: [], from: "", to: "", text: "", bool: [] };
+  if (!raw) return value;
+  if (!raw.includes(":")) {
+    value.selected = raw.split(",").map((item) => item.trim()).filter(Boolean);
+    return value;
+  }
+  for (const part of raw.split(";")) {
+    const eq = part.indexOf(":");
+    if (eq <= 0) continue;
+    const kind = part.slice(0, eq);
+    const body = part.slice(eq + 1);
+    if (kind === "i" || kind === "in") value.selected = body.split(",").map((item) => item.trim()).filter(Boolean);
+    else if (kind === "f" || kind === "from") value.from = body.trim();
+    else if (kind === "t" || kind === "to") value.to = body.trim();
+    else if (kind === "q") value.text = body.trim();
+    else if (kind === "b" || kind === "bool") value.bool = body.split(",").map((item) => item.trim()).filter(Boolean);
+  }
+  return value;
+}
+
+function serializeExtraFilterValue(filter: GanttExtraFilterShare): string {
+  const parts: string[] = [];
+  if (filter.selected.length) parts.push(filter.selected.join(","));
+  if (filter.from.trim()) parts.push(`f:${filter.from.trim()}`);
+  if (filter.to.trim()) parts.push(`t:${filter.to.trim()}`);
+  if (filter.text.trim()) parts.push(`q:${filter.text.trim()}`);
+  if (filter.bool.length) parts.push(`b:${filter.bool.join(",")}`);
+  return parts.join(";");
+}
+
+function splitExtraFilters(raw: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let quoted = false;
+  for (const char of raw) {
+    if (char === '"') {
+      quoted = !quoted;
+      current += char;
+    } else if (char === "|" && !quoted) {
+      parts.push(current);
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  parts.push(current);
+  return parts.filter(Boolean);
+}
+
+function parseExtraFilterToken(token: string): GanttExtraFilterShare | null {
+  const quoted = token.match(/^([^=]+)="(.*)"$/);
+  const eq = quoted ? quoted[1].length : token.indexOf("=");
+  if (eq <= 0) return null;
+  const compactKey = quoted ? quoted[1] : token.slice(0, eq);
+  const raw = quoted ? quoted[2] : token.slice(eq + 1);
+  const key = expandExtraKey(compactKey.trim());
+  if (!EXTRA_FILTER_KEY.test(key)) return null;
+  return { key, ...parseExtraFilterValue(raw) };
+}
+
+function parseExtraFilters(query: URLSearchParams): GanttExtraFilterShare[] {
+  const filters: GanttExtraFilterShare[] = [];
+  const seen = new Set<string>();
+  const add = (filter: GanttExtraFilterShare | null) => {
+    if (!filter || seen.has(filter.key)) return;
+    seen.add(filter.key);
+    filters.push(filter);
+  };
+  for (const token of splitExtraFilters(query.get("xf") ?? "")) add(parseExtraFilterToken(token));
+  for (const [param, raw] of query) {
+    if (!param.startsWith("xf.")) continue;
+    add(parseExtraFilterToken(`${param.slice(3)}=${raw ?? ""}`));
+  }
+  return filters;
+}
+
+function putExtraFilters(query: URLSearchParams, filters: GanttExtraFilterShare[] | undefined) {
+  const tokens: string[] = [];
+  const seen = new Set<string>();
+  for (const filter of filters ?? []) {
+    const key = filter.key.trim();
+    if (!EXTRA_FILTER_KEY.test(key) || seen.has(key)) continue;
+    seen.add(key);
+    tokens.push(`${compactExtraKey(key)}=${serializeExtraFilterValue(filter)}`);
+  }
+  if (tokens.length) query.set("xf", tokens.join("|"));
 }
 
 function parseTimeScale(raw: string | null, fallback: TimeScale): TimeScale {
@@ -188,8 +361,9 @@ export function parseGanttViewShare(query: URLSearchParams): GanttViewShare | nu
   const base = defaultGanttShare();
   const from = readDate(query, "from");
   const to = readDate(query, "to");
-  const pk = csv(query, "pk").filter((x): x is "PLANNED" | "UNPLANNED" => x === "PLANNED" || x === "UNPLANNED");
-  const lb = csv(query, "lb").filter((x): x is "LINE" | "BASE" => x === "LINE" || x === "BASE");
+  const filters = readCompactFilters(query);
+  const pk = enumValues(filters.p, ["PLANNED", "UNPLANNED"] as const);
+  const lb = enumValues(filters.l, ["LINE", "BASE"] as const);
   return {
     ...base,
     rangeFromApplied: from ?? "",
@@ -200,13 +374,13 @@ export function parseGanttViewShare(query: URLSearchParams): GanttViewShare | nu
     majorScale: parseTimeScale(query.get("maj"), "week"),
     minorScale: parseTimeScale(query.get("min"), "day"),
     timelineTimeMode: query.get("tz") === "utc" ? "UTC" : "LOCAL",
-    selectedHangarIds: csv(query, "hangar"),
-    filterAircraftTypeIds: csv(query, "type"),
-    filterOperatorIds: csv(query, "op"),
-    filterAircraftIds: csv(query, "ac"),
-    filterEventTypeIds: csv(query, "et"),
-    filterWorkshopIds: csv(query, "ws"),
-    filterStatusIds: csv(query, "st"),
+    selectedHangarIds: filters.h ?? [],
+    filterAircraftTypeIds: filters.t ?? [],
+    filterOperatorIds: filters.o ?? [],
+    filterAircraftIds: filters.a ?? [],
+    filterEventTypeIds: filters.e ?? [],
+    filterWorkshopIds: filters.w ?? [],
+    filterStatusIds: filters.s ?? [],
     filterPlanningKinds: pk,
     filterLineBases: lb,
     fitWidth: query.get("fit") === "1",
@@ -215,7 +389,8 @@ export function parseGanttViewShare(query: URLSearchParams): GanttViewShare | nu
     showGanttNotes: query.get("notes") === "1",
     showGanttGrid: query.get("grid") !== "0",
     hangarStandSort: parseHangarStandSort(query.get("hsort") === "ly" ? "layout-stand" : undefined),
-    aircraftRowSort: parseAircraftRowSort(query.get("asort") === "t" ? "time" : undefined)
+    aircraftRowSort: parseAircraftRowSort(query.get("asort") === "t" ? "time" : undefined),
+    extraFilters: parseExtraFilters(query)
   };
 }
 
@@ -236,15 +411,18 @@ export function serializeGanttViewShare(state: GanttViewShare & { sandboxId?: st
   if (!state.showGanttGrid) q.set("grid", "0");
   if (state.hangarStandSort === "layout-stand") q.set("hsort", "ly");
   if (state.aircraftRowSort === "time") q.set("asort", "t");
-  setCsv(q, "hangar", state.selectedHangarIds);
-  setCsv(q, "op", state.filterOperatorIds);
-  setCsv(q, "type", state.filterAircraftTypeIds);
-  setCsv(q, "ac", state.filterAircraftIds);
-  setCsv(q, "et", state.filterEventTypeIds);
-  setCsv(q, "ws", state.filterWorkshopIds);
-  setCsv(q, "st", state.filterStatusIds);
-  setCsv(q, "pk", state.filterPlanningKinds);
-  setCsv(q, "lb", state.filterLineBases);
+  putCompactFilters(q, {
+    h: state.selectedHangarIds,
+    o: state.filterOperatorIds,
+    t: state.filterAircraftTypeIds,
+    a: state.filterAircraftIds,
+    e: state.filterEventTypeIds,
+    w: state.filterWorkshopIds,
+    s: state.filterStatusIds,
+    p: state.filterPlanningKinds,
+    l: state.filterLineBases
+  });
+  putExtraFilters(q, state.extraFilters);
   putSandbox(q, state.sandboxId);
   return q;
 }

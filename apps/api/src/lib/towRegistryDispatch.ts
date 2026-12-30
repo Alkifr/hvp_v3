@@ -81,6 +81,42 @@ async function writeSendLog(
   });
 }
 
+export async function previewTowRegistryLetter(
+  prisma: PrismaClient,
+  params: { sendId: string; subjectTemplate?: string | null; bodyTemplate?: string | null }
+) {
+  const existing = await prisma.towRegistrySend.findUnique({ where: { id: params.sendId } });
+  if (!existing) return null;
+  const items = rowsFromSnapshot(existing.rows);
+  const previous = await prisma.towRegistrySend.findFirst({
+    where: {
+      id: { not: existing.id },
+      sandboxId: existing.sandboxId,
+      fromAt: existing.fromAt,
+      toAt: existing.toAt,
+      createdAt: { lt: existing.createdAt }
+    },
+    orderBy: { createdAt: "desc" }
+  });
+  const previousRows = previous ? readSendRows(previous.rows) : null;
+  const currentIds = new Set(items.map((row) => row.id));
+  const missingIds = (previousRows ?? []).map((row) => row.id).filter((id) => id && !currentIds.has(id));
+  const outsideTowIds = await towIdsOutsidePeriod(prisma, missingIds, existing.fromAt, existing.toAt, existing.sandboxId);
+  const storedStatus = items.every((row) => Object.prototype.hasOwnProperty.call(row, "changeStatus"));
+  const marked = storedStatus ? null : markRegistryChanges(previousRows, items, outsideTowIds);
+  const current = storedStatus ? (items as RegistryMailRow[]) : marked!.rows.filter((row) => row.changeStatus !== REGISTRY_REMOVED);
+  const letterRows = [...current, ...removedMailRows(previousRows, current, outsideTowIds)];
+  const template = await readTowMailTemplate(prisma).catch(() => ({ subjectTemplate: "", bodyTemplate: "" }));
+  const letter = buildTowRegistryLetter({
+    rows: letterRows,
+    periodLabel: registryPeriodLabel(existing.fromAt, existing.toAt),
+    contour: "Рабочий контур",
+    subjectTemplate: params.subjectTemplate || template.subjectTemplate,
+    bodyTemplate: params.bodyTemplate ?? template.bodyTemplate
+  });
+  return { ...letter, rows: current.length, periodLabel: registryPeriodLabel(existing.fromAt, existing.toAt) };
+}
+
 export async function deliverTowRegistrySend(
   prisma: PrismaClient,
   params: {
@@ -93,6 +129,9 @@ export async function deliverTowRegistrySend(
     variantName?: string | null;
     subjectTemplate?: string | null;
     bodyTemplate?: string | null;
+    html?: string | null;
+    text?: string | null;
+    subject?: string | null;
   }
 ): Promise<{ ok: boolean; status: "SENT" | "FAILED" | "EMPTY"; subject: string; recipients: string[]; error: string | null; rows: number }> {
   const existing = await prisma.towRegistrySend.findUnique({ where: { id: params.sendId } });
@@ -158,9 +197,9 @@ export async function deliverTowRegistrySend(
     const xlsx = await buildTowRegistryXlsx(current);
     const sent = await sendMail(smtp, {
       to: recipients,
-      subject: letter.subject,
-      text: letter.text,
-      html: letter.html,
+      subject: params.subject?.trim() || letter.subject,
+      text: params.text?.trim() || letter.text,
+      html: params.html?.trim() || letter.html,
       attachments: [
         {
           filename: `buksirovki-${fileStamp}.xlsx`,

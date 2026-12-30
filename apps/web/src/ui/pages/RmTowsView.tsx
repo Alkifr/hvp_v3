@@ -9,6 +9,7 @@ import { parseHashPage } from "../../lib/eventDeepLink";
 import { formatMskDateTime, fromInputMskOptional, MSK_OFFSET_MINUTES, toInputMsk } from "../../lib/localDate";
 import { hasPermission } from "../../lib/permissionCatalog";
 import { registryNoteText, registryPositionText } from "../../lib/towRegistryNote";
+import { fillsStandOccupancy } from "../../lib/towStandOccupancy";
 import { downloadTowReportXlsx } from "../../lib/towReportExcel";
 import { parseTowsViewShare, syncTowsViewHash } from "../../lib/viewShareUrl";
 import { authMe } from "../auth/authApi";
@@ -183,7 +184,15 @@ function withRegistryPosition(base: TowReportRow, plan: TowPlanRow): TowReportRo
     registryPosition,
     positionComment: base.id.startsWith("plan:")
       ? registryPositionText(registryPosition, null)
-      : base.positionComment
+      : base.positionComment,
+    standOccupancy: fillsStandOccupancy({
+      hasTow: Boolean(base.plannedStartAt) && !base.id.startsWith("plan:"),
+      direction: base.direction,
+      directionLabel: base.directionLabel,
+      toStand: base.toStand
+    })
+      ? base.standOccupancy
+      : ""
   };
 }
 

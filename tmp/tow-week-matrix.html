@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Матрица буксировок · неделя января 2027</title>
+  <style>
+    :root {
+      --ink: #1b2430;
+      --muted: #5d6b7a;
+      --line: #d7dee7;
+      --paper: #f3f5f8;
+      --card: #fff;
+      --green: #0e7a45;
+      --red: #c43830;
+      --axis: 72px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      font: 14px/1.4 "Avenir Next", "Segoe UI", sans-serif;
+    }
+    header {
+      padding: 18px 22px 12px;
+      background: #10283d;
+      color: #f4f7fb;
+    }
+    header h1 { margin: 0 0 4px; font-size: 20px; font-weight: 650; letter-spacing: 0; }
+    header p { margin: 0; max-width: 820px; color: #c5d2e0; font-size: 13px; }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 16px;
+      align-items: center;
+      padding: 12px 22px;
+      background: var(--card);
+      border-bottom: 1px solid var(--line);
+    }
+    .weeks, .hangars, .legend, .scales, .switch { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .weeks { margin-right: auto; }
+    button.chip, .switch label {
+      border: 1px solid var(--line);
+      background: #fff;
+      color: var(--ink);
+      border-radius: 999px;
+      padding: 5px 10px;
+      font: inherit;
+      cursor: pointer;
+    }
+    button.chip[aria-pressed="true"] { background: #10283d; color: #fff; border-color: #10283d; }
+    .legend i {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 4px;
+      border-radius: 3px;
+      vertical-align: -1px;
+    }
+    .legend .g { background: var(--green); }
+    .legend .r { background: var(--red); }
+    .switch { color: var(--muted); font-size: 13px; }
+    .switch input { margin-right: 6px; }
+    main { padding: 14px 22px 28px; }
+    .summary { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
+    .board, .detail, .list { background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+    .board { overflow: auto; max-height: calc(100vh - 210px); }
+    .grid { display: grid; grid-template-columns: var(--axis) repeat(7, minmax(108px, 1fr)); min-width: 860px; }
+    .head, .axis {
+      position: sticky;
+      z-index: 2;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--line);
+      border-right: 1px solid var(--line);
+    }
+    .head { top: 0; padding: 8px 8px 7px; }
+    .head b { display: block; font-size: 13px; }
+    .head span { color: var(--muted); font-size: 12px; }
+    .col { position: relative; border-right: 1px solid var(--line); }
+    .axis-col { position: sticky; left: 0; z-index: 1; background: #fff; border-right: 1px solid var(--line); }
+    .tick, .minor {
+      position: absolute;
+      left: 0; right: 0;
+      border-top: 1px solid #e7edf3;
+    }
+    .minor { border-top-style: dashed; border-top-color: #eef2f6; }
+    .tick span, .axis-col .tick span {
+      position: absolute;
+      top: 2px;
+      left: 6px;
+      color: var(--muted);
+      font-size: 11px;
+      background: #fff;
+      padding-right: 4px;
+    }
+    .block {
+      position: absolute;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+      overflow: hidden;
+      margin: 0;
+      padding: 2px 5px;
+      border: 0;
+      border-radius: 5px;
+      color: #fff;
+      text-align: left;
+      cursor: pointer;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+    }
+    .block b, .block span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .block b { font-size: 12px; font-weight: 700; }
+    .block span { font-size: 10px; opacity: 0.92; }
+    .block.assigned { background: var(--green); }
+    .block.open { background: var(--red); }
+    .block.selected { outline: 2px solid #10283d; outline-offset: 1px; }
+    .block.long { box-shadow: inset 3px 0 0 #f5c451, inset 0 0 0 1px rgba(255, 255, 255, 0.18); }
+    .detail { padding: 14px 14px 16px; position: sticky; top: 14px; }
+    .detail h2 { margin: 0 0 8px; font-size: 16px; }
+    .detail p { margin: 0 0 8px; }
+    .detail .k { color: var(--muted); }
+    .detail form { display: grid; gap: 8px; margin-top: 8px; }
+    .detail label { display: grid; gap: 3px; color: var(--muted); font-size: 12px; }
+    .detail input { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font: inherit; }
+    .detail .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .detail button.primary, .detail button.ghost {
+      border-radius: 8px;
+      padding: 8px 12px;
+      font: inherit;
+      cursor: pointer;
+    }
+    .detail button.primary { border: 0; background: var(--green); color: #fff; }
+    .detail button.ghost { border: 1px solid var(--line); background: #fff; color: var(--ink); }
+    .formError { margin: 0; color: #8d241e; font-size: 12px; }
+    .listCaption { margin: 14px 0 0; font-size: 13px; font-weight: 650; }
+    .warn {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #fff6df;
+      color: #6d4e00;
+      font-size: 13px;
+    }
+    .miss {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #fdeceb;
+      color: #8d241e;
+      font-size: 13px;
+    }
+    .ok {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #e8f6ee;
+      color: #0d5c34;
+      font-size: 13px;
+    }
+    table { width: 100%; border-collapse: collapse; margin-top: 0; background: var(--card); }
+    .list { overflow: auto; }
+    th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; font-size: 13px; vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; }
+    tr.pick { cursor: pointer; }
+    tr.pick.selected { background: #eef3f8; }
+    .tag { display: inline-block; min-width: 8px; margin-right: 6px; color: inherit; font-weight: 700; }
+    .tag.g { color: var(--green); }
+    .tag.r { color: var(--red); }
+    .empty { padding: 28px 12px; color: var(--muted); text-align: center; }
+    @media (max-width: 980px) {
+      .layout { grid-template-columns: 1fr; }
+      .detail { position: static; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Матрица буксировок</h1>
+    <p>Рабочий контур, январь 2027. Красная плашка назначает буксировку, зелёная открывает правку начала и окончания. Шаг вертикальной шкалы переключается до 5 минут. В этом макете запись остаётся на странице и в базу не уходит.</p>
+  </header>
+  <div class="toolbar">
+    <div class="weeks" id="weeks"></div>
+    <div class="scales" id="scales"></div>
+    <div class="legend">
+      <span><i class="g"></i>буксировка есть</span>
+      <span><i class="r"></i>буксировки нет</span>
+    </div>
+    <div class="hangars" id="hangars"></div>
+    <label class="switch"><input id="onlyOpen" type="checkbox" /> только без буксировки</label>
+  </div>
+  <main>
+    <p class="summary" id="summary"></p>
+    <div class="layout">
+      <div>
+        <div class="board" id="board"></div>
+        <div class="list" id="list"></div>
+      </div>
+      <aside class="detail" id="detail"></aside>
+    </div>
+  </main>
+  <script>
+    const DATA = {"contour":"Рабочий контур","source":"События января 2027, песочницы не входят. Отменённые и удалённые скрыты.","defaultWeek":"2027-01-04","blocks":[{"at":"2027-01-25T21:00:00.000Z","day":"2027-01-26","week":"2027-01-25","minute":0,"hm":"00:00","side":"start","assigned":false,"long":false,"tail":"RA-73784","title":"Замена дв","type":"A330","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 3","stand":"MC-3","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-31T20:59:59.000Z","day":"2027-01-31","week":"2027-01-25","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-73784","title":"Замена дв","type":"A330","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 3","stand":"MC-3","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-31T05:00:00.000Z","day":"2027-01-31","week":"2027-01-25","minute":480,"hm":"08:00","side":"start","assigned":false,"long":false,"tail":"RA-73707","title":"C+2C","type":"A321 CEO","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 1","stand":"MC-2","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-15T20:59:59.000Z","day":"2027-01-15","week":"2027-01-11","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-73100","title":"C+2C+9YE","type":"737-800","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 5","stand":"MC-5","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-01T20:59:59.000Z","day":"2027-01-01","week":"2026-12-28","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-73786","title":"С+SBA330-53-3215+THSA","type":"A330","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 3","stand":"MC-3","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-10T20:59:59.000Z","day":"2027-01-10","week":"2027-01-04","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-89103","title":"1C+Шасси (10Y таски)+Стат плиты","type":"RRJ-95","operator":"AKR","status":"Согласовано заказчиком","hangar":"Ангар 5","stand":"MC-4","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-03T05:00:00.000Z","day":"2027-01-03","week":"2026-12-28","minute":480,"hm":"08:00","side":"start","assigned":false,"long":false,"tail":"RA-73167","title":"С","type":"A320 CEO","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 1","stand":"MC-2","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-16T20:59:59.000Z","day":"2027-01-16","week":"2027-01-11","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-73167","title":"С","type":"A320 CEO","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 1","stand":"MC-2","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-01T20:59:59.000Z","day":"2027-01-01","week":"2026-12-28","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-73754","title":"C+2C","type":"A320 CEO","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 1","stand":"MC-1","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-07T05:00:00.000Z","day":"2027-01-07","week":"2027-01-04","minute":480,"hm":"08:00","side":"start","assigned":false,"long":false,"tail":"RA-73722","title":"C+2C","type":"A321 CEO","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 1","stand":"MC-1","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-22T20:59:59.000Z","day":"2027-01-22","week":"2027-01-18","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-73722","title":"C+2C","type":"A321 CEO","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 1","stand":"MC-1","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-15T21:00:00.000Z","day":"2027-01-16","week":"2027-01-11","minute":0,"hm":"00:00","side":"start","assigned":false,"long":false,"tail":"RA-73XXX","title":"Eng.chng (ДСД)","type":"A320 CEO","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 2","stand":"MC-2","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-18T20:59:59.000Z","day":"2027-01-18","week":"2027-01-18","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-73XXX","title":"Eng.chng (ДСД)","type":"A320 CEO","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 2","stand":"MC-2","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-17T05:00:00.000Z","day":"2027-01-17","week":"2027-01-11","minute":480,"hm":"08:00","side":"start","assigned":false,"long":false,"tail":"RA-73163","title":"C+2C","type":"A321 CEO","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 1","stand":"MC-2","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-30T20:59:59.000Z","day":"2027-01-30","week":"2027-01-25","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-73163","title":"C+2C","type":"A321 CEO","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 1","stand":"MC-2","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-02T20:59:59.000Z","day":"2027-01-02","week":"2026-12-28","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-73716","title":"C+2C","type":"A321 CEO","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 1","stand":"MC-2","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-21T21:00:00.000Z","day":"2027-01-22","week":"2027-01-18","minute":0,"hm":"00:00","side":"start","assigned":false,"long":false,"tail":"RA-73159","title":"Б/пан (1+2)","type":"A330","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 3","stand":"MC-3","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-23T20:59:59.000Z","day":"2027-01-23","week":"2027-01-18","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-73159","title":"Б/пан (1+2)","type":"A330","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 3","stand":"MC-3","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-23T05:00:00.000Z","day":"2027-01-23","week":"2027-01-18","minute":480,"hm":"08:00","side":"start","assigned":false,"long":false,"tail":"RA-73738","title":"C+2C","type":"A320 CEO","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 1","stand":"MC-1","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-30T20:59:59.000Z","day":"2027-01-30","week":"2027-01-25","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-89062","title":"1C+4Y+Шасси (Продление) +Рельс+СБ 53-00277","type":"RRJ-95","operator":"AKR","status":"Согласовано заказчиком","hangar":"Ангар 4","stand":"MC-1","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-14T05:00:00.000Z","day":"2027-01-14","week":"2027-01-11","minute":480,"hm":"08:00","side":"start","assigned":false,"long":false,"tail":"RA-89061","title":"1C+4Y+Шасси(Ремонт)+СБ 53-00277","type":"RRJ-95","operator":"AKR","status":"Согласовано заказчиком","hangar":"Ангар 4","stand":"MC-2","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-23T21:00:00.000Z","day":"2027-01-24","week":"2027-01-18","minute":0,"hm":"00:00","side":"start","assigned":false,"long":false,"tail":"RA-73786","title":"Б/пан (1+2)","type":"A330","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 3","stand":"MC-3","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-25T20:59:59.000Z","day":"2027-01-25","week":"2027-01-25","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-73786","title":"Б/пан (1+2)","type":"A330","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 3","stand":"MC-3","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-17T20:59:59.000Z","day":"2027-01-17","week":"2027-01-11","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-89185","title":"1C+4Y","type":"RRJ-95","operator":"AKR","status":"Согласовано заказчиком","hangar":"Ангар 4","stand":"MC-2","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-22T21:00:00.000Z","day":"2027-01-23","week":"2027-01-18","minute":0,"hm":"00:00","side":"start","assigned":false,"long":false,"tail":"RA-73XXX","title":"Eng.chng (ДСД)","type":"A320 CEO","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 2","stand":"MC-2","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-25T20:59:59.000Z","day":"2027-01-25","week":"2027-01-25","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-73XXX","title":"Eng.chng (ДСД)","type":"A320 CEO","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 2","stand":"MC-2","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-15T21:00:00.000Z","day":"2027-01-16","week":"2027-01-11","minute":0,"hm":"00:00","side":"start","assigned":false,"long":false,"tail":"RA-73106","title":"LG CHANGE","type":"737-800","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 5","stand":"MC-5","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-22T20:59:59.000Z","day":"2027-01-22","week":"2027-01-18","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-73106","title":"LG CHANGE","type":"737-800","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 5","stand":"MC-5","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-22T21:00:00.000Z","day":"2027-01-23","week":"2027-01-18","minute":0,"hm":"00:00","side":"start","assigned":false,"long":false,"tail":"RA-73111","title":"LG CHANGE","type":"737-800","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 5","stand":"MC-5","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-29T20:59:59.000Z","day":"2027-01-29","week":"2027-01-25","minute":1439,"hm":"23:59","side":"end","assigned":false,"long":false,"tail":"RA-73111","title":"LG CHANGE","type":"737-800","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 5","stand":"MC-5","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-29T21:00:00.000Z","day":"2027-01-30","week":"2027-01-25","minute":0,"hm":"00:00","side":"start","assigned":false,"long":false,"tail":"RA-73113","title":"LG CHANGE","type":"737-800","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 5","stand":"MC-5","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-07T05:00:00.000Z","day":"2027-01-07","week":"2027-01-04","minute":480,"hm":"08:00","side":"start","assigned":true,"long":true,"tail":"RA-89099","title":"1C Check+Шасси (10Yтаски)+Двигатель No2+Стат. Плита (1 шт.)","type":"RRJ-95","operator":"AKR","status":"Согласовано заказчиком","hangar":"Ангар 5","stand":"MC-4","towFrom":"МС","towTo":"MC-4","towStart":"2027-01-07 08:00","towEnd":"2027-01-20 10:30","durationMin":18870},{"at":"2027-01-27T05:00:00.000Z","day":"2027-01-27","week":"2027-01-25","minute":480,"hm":"08:00","side":"start","assigned":false,"long":false,"tail":"RA-89142","title":"1C Check","type":"RRJ-95","operator":"AKR","status":"Согласовано заказчиком","hangar":"Ангар 4","stand":"MC-1","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-13T05:00:00.000Z","day":"2027-01-13","week":"2027-01-11","minute":480,"hm":"08:00","side":"start","assigned":false,"long":false,"tail":"RA-73153","title":"B+C+2C","type":"A350","operator":"AFL","status":"Согласовано заказчиком","hangar":"Ангар 4","stand":"MC-3","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2026-12-31T21:00:00.000Z","day":"2027-01-01","week":"2026-12-28","minute":0,"hm":"00:00","side":"start","assigned":false,"long":false,"tail":"","title":"89100-H-0127-1A-2A #1","type":"","operator":"","status":"Ждёт согласования исполнителя","hangar":"Ангар 2","stand":"MC-5","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-11T21:00:00.000Z","day":"2027-01-12","week":"2027-01-11","minute":0,"hm":"00:00","side":"end","assigned":false,"long":false,"tail":"","title":"89100-H-0127-1A-2A #1","type":"","operator":"","status":"Ждёт согласования исполнителя","hangar":"Ангар 2","stand":"MC-5","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-10T21:00:00.000Z","day":"2027-01-11","week":"2027-01-11","minute":0,"hm":"00:00","side":"start","assigned":false,"long":false,"tail":"","title":"89169-H-0127-1A #1","type":"","operator":"","status":"Ждёт согласования исполнителя","hangar":"Ангар 3","stand":"MC-6","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-21T21:00:00.000Z","day":"2027-01-22","week":"2027-01-18","minute":0,"hm":"00:00","side":"end","assigned":false,"long":false,"tail":"","title":"89169-H-0127-1A #1","type":"","operator":"","status":"Ждёт согласования исполнителя","hangar":"Ангар 3","stand":"MC-6","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-09T21:00:00.000Z","day":"2027-01-10","week":"2027-01-04","minute":0,"hm":"00:00","side":"start","assigned":false,"long":false,"tail":"","title":"89028 -H-0127-1A-2A #1","type":"","operator":"","status":"Ждёт согласования исполнителя","hangar":"Ангар 5","stand":"MC-1","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-20T21:00:00.000Z","day":"2027-01-21","week":"2027-01-18","minute":0,"hm":"00:00","side":"end","assigned":false,"long":false,"tail":"","title":"89028 -H-0127-1A-2A #1","type":"","operator":"","status":"Ждёт согласования исполнителя","hangar":"Ангар 5","stand":"MC-1","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-21T21:00:00.000Z","day":"2027-01-22","week":"2027-01-18","minute":0,"hm":"00:00","side":"start","assigned":false,"long":false,"tail":"","title":"89174-H-0127-1A #1","type":"","operator":"","status":"Ждёт согласования исполнителя","hangar":"Ангар 3","stand":"MC-1","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-19T21:00:00.000Z","day":"2027-01-20","week":"2027-01-18","minute":0,"hm":"00:00","side":"start","assigned":false,"long":false,"tail":"","title":"89025-H-0127-1A-2A #1","type":"","operator":"","status":"Ждёт согласования исполнителя","hangar":"Ангар 5","stand":"MC-2","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2027-01-30T21:00:00.000Z","day":"2027-01-31","week":"2027-01-25","minute":0,"hm":"00:00","side":"end","assigned":false,"long":false,"tail":"","title":"89025-H-0127-1A-2A #1","type":"","operator":"","status":"Ждёт согласования исполнителя","hangar":"Ангар 5","stand":"MC-2","towFrom":"","towTo":"","towStart":"","towEnd":"","durationMin":0},{"at":"2026-12-31T21:00:00.000Z","day":"2027-01-01","week":"2026-12-28","minute":0,"hm":"00:00","side":"start","assigned":true,"long":false,"tail":"RA-89176","title":"89176-H-0127-1A-2A #1","type":"RRJ-95","operator":"AKR","status":"Ждёт согласования исполнителя","hangar":"Ангар 3","stand":"MC-1","towFrom":"МС","towTo":"MC-1","towStart":"2027-01-01 00:00","towEnd":"2027-01-01 00:30","durationMin":30},{"at":"2027-01-10T21:00:00.000Z","day":"2027-01-11","week":"2027-01-11","minute":0,"hm":"00:00","side":"end","assigned":true,"long":false,"tail":"RA-89176","title":"89176-H-0127-1A-2A #1","type":"RRJ-95","operator":"AKR","status":"Ждёт согласования исполнителя","hangar":"Ангар 3","stand":"MC-1","towFrom":"MC-1","towTo":"МС","towStart":"2027-01-10 23:30","towEnd":"2027-01-11 00:00","durationMin":30}],"weeks":[{"key":"2026-12-28","days":["2026-12-28","2026-12-29","2026-12-30","2026-12-31","2027-01-01","2027-01-02","2027-01-03"],"edges":6,"hidden":4},{"key":"2027-01-04","days":["2027-01-04","2027-01-05","2027-01-06","2027-01-07","2027-01-08","2027-01-09","2027-01-10"],"edges":4,"hidden":6},{"key":"2027-01-11","days":["2027-01-11","2027-01-12","2027-01-13","2027-01-14","2027-01-15","2027-01-16","2027-01-17"],"edges":11,"hidden":4},{"key":"2027-01-18","days":["2027-01-18","2027-01-19","2027-01-20","2027-01-21","2027-01-22","2027-01-23","2027-01-24"],"edges":13,"hidden":5},{"key":"2027-01-25","days":["2027-01-25","2027-01-26","2027-01-27","2027-01-28","2027-01-29","2027-01-30","2027-01-31"],"edges":11,"hidden":5}]};
+    const DOW = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+    const MONTH = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+    const SCALES = [
+      { min: 60, label: "60 мин" },
+      { min: 30, label: "30 мин" },
+      { min: 15, label: "15 мин" },
+      { min: 5, label: "5 мин" }
+    ];
+    const STEP_PX = { 60: 36, 30: 28, 15: 22, 5: 18 };
+    let weekKey = DATA.defaultWeek;
+    let hangar = "";
+    let onlyOpen = false;
+    let selectedKey = "";
+    let stepMin = 60;
+
+    const dayNum = (ymd) => Number(ymd.slice(8, 10));
+    const ruStamp = (value) => {
+      const [date, time] = String(value).split(" ");
+      return date ? `${ruDay(date)} ${time}` : value;
+    };
+    const ruDay = (ymd) => `${dayNum(ymd)} ${MONTH[Number(ymd.slice(5, 7)) - 1]}`;
+    const hangarShort = (name) => {
+      const match = /ангар\s+(\S+)/i.exec(name || "");
+      return match ? `А${match[1]}` : (name || "—");
+    };
+    const who = (block) => block.tail || block.title;
+    const role = (side) => (side === "start" ? "закатка" : "выкатка");
+    const keyOf = (block) => [block.day, block.hm, block.side, block.tail, block.title, block.stand].join("|");
+    const stepPx = () => STEP_PX[stepMin];
+    const dayHeight = () => (1440 / stepMin) * stepPx();
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const toLocal = (value) => (value ? value.replace(" ", "T").slice(0, 16) : "");
+    const fromLocal = (value) => value.replace("T", " ");
+    function shiftLocal(ymd, hm, deltaMin) {
+      const [y, m, d] = ymd.split("-").map(Number);
+      const [hh, mm] = hm.split(":").map(Number);
+      const next = new Date(Date.UTC(y, m - 1, d, hh, mm) + deltaMin * 60000);
+      return `${next.getUTCFullYear()}-${pad2(next.getUTCMonth() + 1)}-${pad2(next.getUTCDate())}T${pad2(next.getUTCHours())}:${pad2(next.getUTCMinutes())}`;
+    }
+    function registryStamp(value) {
+      if (!value) return "—";
+      const [date, time] = String(value).split(" ");
+      if (!date || !time) return "—";
+      const [y, m, d] = date.split("-");
+      return `${d}.${m}.${y} ${time}`;
+    }
+    function defaultTow(block) {
+      if (block.assigned && block.towStart && block.towEnd) {
+        return { from: block.towFrom, to: block.towTo, start: toLocal(block.towStart), end: toLocal(block.towEnd) };
+      }
+      const stand = block.stand || "";
+      if (block.side === "start") {
+        return { from: "МС", to: stand, start: `${block.day}T${block.hm}`, end: shiftLocal(block.day, block.hm, 30) };
+      }
+      return { from: stand, to: "МС", start: shiftLocal(block.day, block.hm, -30), end: `${block.day}T${block.hm}` };
+    }
+
+    function weekOf(key) {
+      return DATA.weeks.find((item) => item.key === key);
+    }
+
+    function visible() {
+      return DATA.blocks.filter((block) => {
+        if (block.week !== weekKey) return false;
+        if (hangar && block.hangar !== hangar) return false;
+        if (onlyOpen && block.assigned) return false;
+        return true;
+      });
+    }
+
+    function clockOf(value) {
+      const [date, time] = String(value || "").split(" ");
+      if (!date || !time) return null;
+      const [hh, mm] = time.split(":").map(Number);
+      if (!Number.isFinite(hh) || !Number.isFinite(mm)) return null;
+      return { day: date, minute: hh * 60 + mm };
+    }
+
+    function spanOf(block) {
+      if (!block.assigned || !block.towStart || !block.towEnd) {
+        return { start: block.minute, minutes: stepMin };
+      }
+      const start = clockOf(block.towStart);
+      const end = clockOf(block.towEnd);
+      if (!start || !end || start.day > block.day || end.day < block.day) {
+        return { start: block.minute, minutes: stepMin };
+      }
+      const startMin = start.day < block.day ? 0 : start.minute;
+      const endMin = end.day > block.day ? 1440 : end.minute;
+      const minutes = endMin - startMin;
+      if (minutes < 1) return { start: block.minute, minutes: stepMin };
+      return { start: startMin, minutes };
+    }
+
+    function withLanes(blocks) {
+      const byDay = new Map();
+      for (const block of blocks) {
+        const list = byDay.get(block.day) || [];
+        list.push(block);
+        byDay.set(block.day, list);
+      }
+      for (const list of byDay.values()) {
+        list.sort((a, b) => spanOf(a).start - spanOf(b).start || who(a).localeCompare(who(b), "ru"));
+        const ends = [];
+        for (const block of list) {
+          const span = spanOf(block);
+          const finish = Math.min(1440, span.start + span.minutes);
+          let lane = ends.findIndex((end) => end <= span.start);
+          if (lane < 0) {
+            lane = ends.length;
+            ends.push(finish);
+          } else {
+            ends[lane] = finish;
+          }
+          block.lane = lane;
+        }
+        for (const block of list) block.lanes = Math.max(ends.length, 1);
+      }
+      return blocks;
+    }
+
+    function renderWeeks() {
+      const root = document.getElementById("weeks");
+      root.replaceChildren();
+      for (const item of DATA.weeks) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "chip";
+        button.setAttribute("aria-pressed", String(item.key === weekKey));
+        const from = item.days[0];
+        const to = item.days[6];
+        const mon = (ymd) => MONTH[Number(ymd.slice(5, 7)) - 1].slice(0, 3);
+        button.textContent = from.slice(5, 7) === to.slice(5, 7)
+          ? `${dayNum(from)}–${dayNum(to)} ${mon(to)}`
+          : `${dayNum(from)} ${mon(from)} – ${dayNum(to)} ${mon(to)}`;
+        button.addEventListener("click", () => {
+          weekKey = item.key;
+          selectedKey = "";
+          render();
+        });
+        root.appendChild(button);
+      }
+    }
+
+    function renderHangars() {
+      const names = [...new Set(DATA.blocks.map((block) => block.hangar))].sort((a, b) => a.localeCompare(b, "ru"));
+      const root = document.getElementById("hangars");
+      root.replaceChildren();
+      for (const name of ["", ...names]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "chip";
+        button.setAttribute("aria-pressed", String(hangar === name));
+        button.textContent = name ? hangarShort(name) : "Все ангары";
+        button.addEventListener("click", () => {
+          hangar = name;
+          selectedKey = "";
+          render();
+        });
+        root.appendChild(button);
+      }
+    }
+
+    function renderSummary(blocks) {
+      const meta = weekOf(weekKey);
+      const assigned = blocks.filter((block) => block.assigned).length;
+      const hidden = hangar || onlyOpen ? null : meta.hidden;
+      const from = ruDay(meta.days[0]);
+      const to = ruDay(meta.days[6]);
+      const tail = hidden == null ? "" : ` Ещё ${hidden} ${plural(hidden, "борт стоит", "борта стоят", "бортов стоят")} в эту неделю без начала и конца этапа.`;
+      document.getElementById("summary").textContent =
+        `${from} – ${to}. ${blocks.length} ${plural(blocks.length, "край", "края", "краёв")}: ${assigned} с буксировкой, ${blocks.length - assigned} без.${tail}`;
+    }
+
+    function plural(n, one, few, many) {
+      const n10 = n % 10;
+      const n100 = n % 100;
+      if (n10 === 1 && n100 !== 11) return one;
+      if (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) return few;
+      return many;
+    }
+
+    function renderBoard(blocks) {
+      const board = document.getElementById("board");
+      const week = weekOf(weekKey);
+      const grid = document.createElement("div");
+      grid.className = "grid";
+      grid.appendChild(headCell(""));
+      week.days.forEach((day, index) => {
+        const cell = headCell(`${DOW[index]}`);
+        const date = document.createElement("span");
+        date.textContent = ruDay(day);
+        cell.appendChild(date);
+        grid.appendChild(cell);
+      });
+
+      const axis = document.createElement("div");
+      axis.className = "col axis-col";
+      paintTicks(axis, true);
+      grid.appendChild(axis);
+
+      for (let index = 0; index < week.days.length; index += 1) {
+        const day = week.days[index];
+        const col = document.createElement("div");
+        col.className = "col";
+        paintTicks(col, false);
+        for (const block of blocks.filter((item) => item.day === day)) {
+          col.appendChild(blockButton(block));
+        }
+        if (!blocks.some((item) => item.day === day)) {
+          /* пустой день остаётся сеткой часов */
+        }
+        grid.appendChild(col);
+      }
+      if (!blocks.length) {
+        board.replaceChildren(Object.assign(document.createElement("div"), { className: "empty", textContent: "В этом срезе краёв нет." }));
+        return;
+      }
+      board.replaceChildren(grid);
+    }
+
+    function headCell(title) {
+      const cell = document.createElement("div");
+      cell.className = "head";
+      const strong = document.createElement("b");
+      strong.textContent = title;
+      cell.appendChild(strong);
+      return cell;
+    }
+
+    function paintTicks(col, labeled) {
+      col.style.height = `${dayHeight()}px`;
+      const px = stepPx();
+      for (let minute = 0; minute < 1440; minute += stepMin) {
+        const line = document.createElement("div");
+        line.className = minute % 60 === 0 ? "tick" : "minor";
+        line.style.top = `${(minute / stepMin) * px}px`;
+        if (labeled) {
+          const span = document.createElement("span");
+          span.textContent = `${pad2(Math.floor(minute / 60))}:${pad2(minute % 60)}`;
+          line.appendChild(span);
+        }
+        col.appendChild(line);
+      }
+    }
+
+    function blockButton(block) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "block " + (block.assigned ? "assigned" : "open") + (block.long ? " long" : "") + (keyOf(block) === selectedKey ? " selected" : "");
+      const span = spanOf(block);
+      const pxPerMin = stepPx() / stepMin;
+      let top = span.start * pxPerMin;
+      let height = span.minutes * pxPerMin;
+      if (height < 16) height = 16;
+      if (top + height > dayHeight()) height = Math.max(16, dayHeight() - top);
+      const width = 100 / block.lanes;
+      button.style.top = `${top}px`;
+      button.style.height = `${height}px`;
+      button.style.left = `calc(${block.lane * width}% + 2px)`;
+      button.style.width = `calc(${width}% - 4px)`;
+      const name = document.createElement("b");
+      name.textContent = block.tail ? block.tail.replace(/^RA-/, "") : block.title.slice(0, 18);
+      button.appendChild(name);
+      const meta = document.createElement("span");
+      const when = block.assigned && block.towStart && block.towEnd
+        ? `${block.towStart.slice(11, 16)}–${block.towEnd.slice(11, 16)}`
+        : block.hm;
+      meta.textContent = `${when} ${block.side === "start" ? "зак" : "вык"} · ${hangarShort(block.hangar)}`;
+      button.appendChild(meta);
+      button.title = block.assigned ? `Изменить буксировку · ${who(block)}` : `Назначить буксировку · ${who(block)}`;
+      button.addEventListener("click", () => {
+        selectedKey = keyOf(block);
+        render();
+      });
+      return button;
+    }
+
+    function renderScales() {
+      const root = document.getElementById("scales");
+      root.replaceChildren();
+      for (const scale of SCALES) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "chip";
+        button.setAttribute("aria-pressed", String(stepMin === scale.min));
+        button.textContent = scale.label;
+        button.addEventListener("click", () => {
+          const board = document.getElementById("board");
+          const minute = dayHeight() ? (board.scrollTop / dayHeight()) * 1440 : 0;
+          stepMin = scale.min;
+          render();
+          document.getElementById("board").scrollTop = (minute / 1440) * dayHeight();
+        });
+        root.appendChild(button);
+      }
+    }
+
+    function renderDetail(blocks) {
+      const root = document.getElementById("detail");
+      const block = DATA.blocks.find((item) => keyOf(item) === selectedKey) || null;
+      root.replaceChildren();
+      const title = document.createElement("h2");
+      title.textContent = block ? (block.assigned ? "Правка буксировки" : "Назначение буксировки") : "Буксировка";
+      root.appendChild(title);
+      if (!block || !blocks.includes(block)) {
+        const text = document.createElement("p");
+        text.className = "k";
+        text.textContent = "Нажмите красную плашку, чтобы назначить буксировку, или зелёную, чтобы изменить начало и окончание.";
+        root.appendChild(text);
+        return;
+      }
+      root.appendChild(line("Борт", who(block)));
+      root.appendChild(line("Край", `${role(block.side)} ${ruDay(block.day)} в ${block.hm}`));
+      root.appendChild(line("Этап", `${block.hangar} · ${block.stand || "место не задано"}`));
+      if (block.long) {
+        const warn = document.createElement("div");
+        warn.className = "warn";
+        warn.textContent = `Сейчас в базе интервал около ${Math.round(block.durationMin / 60)} ч. Ниже можно поставить короткое начало и окончание.`;
+        root.appendChild(warn);
+      }
+      const draft = defaultTow(block);
+      const form = document.createElement("form");
+      const from = field("Откуда", "text", draft.from);
+      const to = field("Куда", "text", draft.to);
+      const start = field("Начало", "datetime-local", draft.start);
+      const end = field("Окончание", "datetime-local", draft.end);
+      form.append(from.label, to.label, start.label, end.label);
+      let reason = null;
+      if (block.assigned) {
+        reason = field("Причина сдвига начала", "text", block.reason || "");
+        reason.input.placeholder = "Нужна, если меняете начало";
+        form.appendChild(reason.label);
+      }
+      const error = document.createElement("p");
+      error.className = "formError";
+      form.appendChild(error);
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      const save = document.createElement("button");
+      save.type = "submit";
+      save.className = "primary";
+      save.textContent = block.assigned ? "Сохранить буксировку" : "Назначить буксировку";
+      actions.appendChild(save);
+      if (block.assigned) {
+        const clear = document.createElement("button");
+        clear.type = "button";
+        clear.className = "ghost";
+        clear.textContent = "Снять";
+        clear.addEventListener("click", () => {
+          block.assigned = false;
+          block.long = false;
+          block.towFrom = "";
+          block.towTo = "";
+          block.towStart = "";
+          block.towEnd = "";
+          block.durationMin = 0;
+          block.reason = "";
+          render();
+        });
+        actions.appendChild(clear);
+      }
+      form.appendChild(actions);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const startValue = start.input.value;
+        const endValue = end.input.value;
+        if (!startValue || !endValue) {
+          error.textContent = "Укажите начало и окончание буксировки.";
+          return;
+        }
+        if (Date.parse(endValue) <= Date.parse(startValue)) {
+          error.textContent = "Окончание должно быть позже начала.";
+          return;
+        }
+        const startChanged = block.assigned && toLocal(block.towStart) !== startValue;
+        if (startChanged && !reason.input.value.trim()) {
+          error.textContent = "Укажите причину сдвига начала.";
+          return;
+        }
+        block.assigned = true;
+        block.towFrom = from.input.value.trim();
+        block.towTo = to.input.value.trim();
+        block.towStart = fromLocal(startValue);
+        block.towEnd = fromLocal(endValue);
+        block.durationMin = Math.round((Date.parse(endValue) - Date.parse(startValue)) / 60000);
+        block.long = block.durationMin > 120;
+        block.reason = reason ? reason.input.value.trim() : "";
+        render();
+      });
+      root.appendChild(form);
+    }
+
+    function field(label, type, value) {
+      const wrap = document.createElement("label");
+      wrap.appendChild(document.createTextNode(label));
+      const input = document.createElement("input");
+      input.type = type;
+      input.value = value || "";
+      wrap.appendChild(input);
+      return { label: wrap, input };
+    }
+
+    function line(label, value) {
+      const p = document.createElement("p");
+      const k = document.createElement("span");
+      k.className = "k";
+      k.textContent = label + ": ";
+      p.append(k, document.createTextNode(value));
+      return p;
+    }
+
+    function renderList(blocks) {
+      const root = document.getElementById("list");
+      const table = document.createElement("table");
+      const head = document.createElement("thead");
+      const hr = document.createElement("tr");
+      for (const name of ["Край", "Борт", "Ангар", "Начало буксировки", "Окончание буксировки"]) {
+        const th = document.createElement("th");
+        th.textContent = name;
+        hr.appendChild(th);
+      }
+      head.appendChild(hr);
+      const body = document.createElement("tbody");
+      const week = weekOf(weekKey);
+      const sorted = [...blocks].sort((a, b) => a.day.localeCompare(b.day) || a.minute - b.minute || who(a).localeCompare(who(b), "ru"));
+      for (const block of sorted) {
+        const tr = document.createElement("tr");
+        tr.className = "pick" + (keyOf(block) === selectedKey ? " selected" : "");
+        const edge = document.createElement("td");
+        const tag = document.createElement("span");
+        tag.className = "tag " + (block.assigned ? "g" : "r");
+        tag.textContent = "●";
+        const dow = DOW[week.days.indexOf(block.day)];
+        edge.append(tag, document.createTextNode(`${role(block.side)}, ${dow} ${block.hm}`));
+        tr.appendChild(edge);
+        addCell(tr, who(block));
+        addCell(tr, `${hangarShort(block.hangar)} ${block.stand}`.trim());
+        addCell(tr, registryStamp(block.towStart));
+        addCell(tr, registryStamp(block.towEnd));
+        tr.addEventListener("click", () => {
+          selectedKey = keyOf(block);
+          render();
+        });
+        body.appendChild(tr);
+      }
+      table.append(head, body);
+      const caption = document.createElement("div");
+      caption.className = "listCaption";
+      caption.textContent = "Реестр краёв";
+      root.replaceChildren(caption, table);
+    }
+
+    function addCell(tr, text) {
+      const td = document.createElement("td");
+      td.textContent = text;
+      tr.appendChild(td);
+      return td;
+    }
+
+    function render() {
+      const board = document.getElementById("board");
+      const scrollTop = board.scrollTop;
+      const scrollLeft = board.scrollLeft;
+      renderWeeks();
+      renderScales();
+      renderHangars();
+      const blocks = withLanes(visible());
+      renderSummary(blocks);
+      renderBoard(blocks);
+      renderDetail(blocks);
+      renderList(blocks);
+      const next = document.getElementById("board");
+      next.scrollTop = scrollTop;
+      next.scrollLeft = scrollLeft;
+    }
+
+    document.getElementById("onlyOpen").addEventListener("change", (event) => {
+      onlyOpen = event.target.checked;
+      selectedKey = "";
+      render();
+    });
+    render();
+  </script>
+</body>
+</html>

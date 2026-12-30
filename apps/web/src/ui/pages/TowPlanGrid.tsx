@@ -8,6 +8,8 @@ import { formatMskDateTime, fromInputMskOptional, nextTowEndLocal, toInputMsk } 
 import { safeRandomUuid } from "../../lib/randomId";
 import { wrappedBlockSize } from "../../lib/towColumnLayout";
 import { placeAddedRows } from "../../lib/towPlanCopies";
+import { groupTowPlanRows, towPlanHangarLabel } from "../../lib/towPlanSort";
+import { fillsStandOccupancy } from "../../lib/towStandOccupancy";
 import { TowActionBar, TowCreateDialog } from "./TowActionBar";
 import { layoutColumn, TowColumnMenu, TowText, towHeaderContextPoint, useTowColumnLayout, type TowColumnMenuPoint, type TowColumnSpec } from "./TowColumnMenu";
 import type { TowReportRow } from "./TowReportTable";
@@ -56,6 +58,34 @@ type GridRow = TowPlanRow & {
   copyAnchorId?: string;
 };
 
+type DataGridRow = GridRow & { kind: "data" };
+type HangarGridRow = { kind: "hangar"; id: string; label: string };
+type PlanGridRow = DataGridRow | HangarGridRow;
+
+function asDataRow(row: GridRow): DataGridRow {
+  return { ...row, kind: "data" };
+}
+
+function withHangarBands(items: GridRow[]): PlanGridRow[] {
+  const copies = items.filter((row) => row.added);
+  const base = items.filter((row) => !row.added);
+  const ordered = placeAddedRows(
+    groupTowPlanRows(base).flatMap((group) => group.rows),
+    copies
+  );
+  const rows: PlanGridRow[] = [];
+  let currentKey = "";
+  for (const row of ordered) {
+    const key = row.hangarId || towPlanHangarLabel(row) || "none";
+    if (key !== currentKey) {
+      currentKey = key;
+      rows.push({ kind: "hangar", id: `hangar:${key}`, label: towPlanHangarLabel(row) });
+    }
+    rows.push(asDataRow(row));
+  }
+  return rows;
+}
+
 const READONLY = "towGridReadonly";
 
 function toGrid(row: TowPlanRow): GridRow {
@@ -94,6 +124,10 @@ function durationLabel(startIso: string, endIso: string): string {
 }
 
 function occupancyOf(row: GridRow): string {
+  if (!fillsStandOccupancy({
+    hasTow: Boolean(row.startLocal || row.towId),
+    toStand: row.toStand
+  })) return "";
   const savedStart = row.towStartAt ? toInputMsk(row.towStartAt) : "";
   if (row.startLocal === savedStart && row.standOccupancy) return row.standOccupancy;
   const startIso = fromInputMskOptional(row.startLocal);
@@ -228,7 +262,8 @@ const PLAN_COLUMNS: TowColumnSpec[] = [
   { key: "standOccupancy", label: "Продолжительность занятия МС", width: 180 }
 ];
 
-function planCellText(row: GridRow, key: string): string {
+function planCellText(row: PlanGridRow, key: string): string {
+  if (row.kind === "hangar") return key === "select" ? row.label : "";
   switch (key) {
     case "isNew":
       return row.added ? "Добавлено" : row.skipped ? "Не требуется" : row.isNew ? "Новое" : "—";
@@ -291,7 +326,8 @@ function withDefaultEnd(row: GridRow): GridRow {
   return endLocal ? { ...row, endLocal } : row;
 }
 
-function DateTimeEditor({ row, column, onRowChange, onClose }: RenderEditCellProps<GridRow>) {
+function DateTimeEditor({ row, column, onRowChange, onClose }: RenderEditCellProps<PlanGridRow>) {
+  if (row.kind !== "data") return null;
   const key = column.key as "startLocal" | "endLocal";
   return (
     <input
@@ -550,7 +586,8 @@ export function TowPlanGrid({
   const mutateRef = useRef(run.mutate);
   mutateRef.current = run.mutate;
   const editable = (row: GridRow) => canWrite && !row.locked && !row.skipped;
-  const fieldClass = (row: GridRow, field: "from" | "to" | "start" | "end") => {
+  const fieldClass = (row: PlanGridRow, field: "from" | "to" | "start" | "end") => {
+    if (row.kind === "hangar") return "towHangarBand";
     if (row.skipped) return "towGridSkipped";
     const required = missingFields(row).includes(field) ? "towGridRequired" : "";
     const locked = editable(row) ? "" : READONLY;
@@ -559,7 +596,9 @@ export function TowPlanGrid({
   const setStand = (row: GridRow, field: "fromStand" | "toStand", value: string) => {
     setRows((current) => current.map((item) => (item.id === row.id ? { ...item, [field]: value } : item)));
   };
-  const standSelect = (row: GridRow, field: "fromStand" | "toStand") => (
+  const standSelect = (row: PlanGridRow, field: "fromStand" | "toStand") => {
+    if (row.kind !== "data") return null;
+    return (
     <select
       className="towGridInput"
       disabled={!editable(row)}
@@ -576,7 +615,8 @@ export function TowPlanGrid({
         </option>
       ))}
     </select>
-  );
+    );
+  };
   const resetRow = (row: GridRow) => {
     const source = committedRef.current[row.id] ?? itemsRef.current.find((item) => item.id === row.id);
     if (!source) return;
@@ -584,15 +624,17 @@ export function TowPlanGrid({
     setErrors((prev) => (prev[row.id] ? { ...prev, [row.id]: "" } : prev));
     setNotices((prev) => (prev[row.id] ? { ...prev, [row.id]: "" } : prev));
   };
-  const columns = useMemo<Column<GridRow>[]>(() => {
+  const displayRows = useMemo(() => withHangarBands(rows), [rows]);
+  const columns = useMemo<Column<PlanGridRow>[]>(() => {
     const rowIds = rows.map((row) => row.id);
     const allSelected = rowIds.length > 0 && rowIds.every((id) => selected.has(id));
-    const built: Column<GridRow>[] = [
+    const text = (row: PlanGridRow, value: string) => (row.kind === "data" ? <TowText>{value}</TowText> : null);
+    const built: Column<PlanGridRow>[] = [
       {
         key: "select",
         name: "",
         width: 44,
-        cellClass: (row) => (row.skipped ? "towGridSkipped" : undefined),
+        cellClass: (row) => (row.kind === "hangar" ? "towHangarBand" : row.skipped ? "towGridSkipped" : undefined),
         renderHeaderCell: () => (
           <input
             type="checkbox"
@@ -603,31 +645,34 @@ export function TowPlanGrid({
             onChange={() => setSelected(allSelected ? new Set() : new Set(rowIds))}
           />
         ),
-        renderCell: ({ row }) => (
-          <input
-            type="checkbox"
-            aria-label="Выбрать строку"
-            checked={selected.has(row.id)}
-            onMouseDown={(event) => event.stopPropagation()}
-            onClick={(event) => event.stopPropagation()}
-            onChange={() =>
-              setSelected((current) => {
-                const next = new Set(current);
-                if (next.has(row.id)) next.delete(row.id);
-                else next.add(row.id);
-                return next;
-              })
-            }
-          />
-        )
+        renderCell: ({ row }) =>
+          row.kind === "hangar" ? (
+            <TowText>{row.label}</TowText>
+          ) : (
+            <input
+              type="checkbox"
+              aria-label="Выбрать строку"
+              checked={selected.has(row.id)}
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={(event) => event.stopPropagation()}
+              onChange={() =>
+                setSelected((current) => {
+                  const next = new Set(current);
+                  if (next.has(row.id)) next.delete(row.id);
+                  else next.add(row.id);
+                  return next;
+                })
+              }
+            />
+          )
       },
       {
         key: "isNew",
         name: "Статус",
         width: 120,
-        cellClass: (row) => (row.skipped ? "towGridSkipped" : READONLY),
+        cellClass: (row) => (row.kind === "hangar" ? "towHangarBand" : row.skipped ? "towGridSkipped" : READONLY),
         renderCell: ({ row }) =>
-          row.added ? (
+          row.kind !== "data" ? null : row.added ? (
             <span className="towGridNew">Добавлено</span>
           ) : row.skipped ? (
             <TowText>Не требуется</TowText>
@@ -637,14 +682,14 @@ export function TowPlanGrid({
             <TowText>—</TowText>
           )
       },
-      { key: "aircraftType", name: "Тип ВС", width: 110, cellClass: READONLY, renderCell: ({ row }) => <TowText>{row.aircraftType || "—"}</TowText> },
-      { key: "tailNumber", name: "Борт", width: 120, cellClass: READONLY, renderCell: ({ row }) => <TowText>{row.tailNumber || "—"}</TowText> },
-      { key: "eventTitle", name: "Название события", width: 180, cellClass: READONLY, renderCell: ({ row }) => <TowText>{row.eventTitle || "—"}</TowText> },
-      { key: "eventType", name: "Тип события", width: 150, cellClass: READONLY, renderCell: ({ row }) => <TowText>{row.eventType || "—"}</TowText> },
-      { key: "operator", name: "Оператор", width: 130, cellClass: READONLY, renderCell: ({ row }) => <TowText>{row.operator || "—"}</TowText> },
-      { key: "hangarNumber", name: "Номер ангара", width: 120, cellClass: READONLY, renderCell: ({ row }) => <TowText>{row.hangarNumber || "—"}</TowText> },
-      { key: "layoutName", name: "Вариант расстановки", width: 170, cellClass: READONLY, renderCell: ({ row }) => <TowText>{row.layoutName || "—"}</TowText> },
-      { key: "parkedStand", name: "Номер стоянки", width: 140, cellClass: READONLY, renderCell: ({ row }) => <TowText>{row.parkedStand || "—"}</TowText> },
+      { key: "aircraftType", name: "Тип ВС", width: 110, cellClass: (row) => (row.kind === "hangar" ? "towHangarBand" : READONLY), renderCell: ({ row }) => text(row, row.kind === "data" ? row.aircraftType || "—" : "") },
+      { key: "tailNumber", name: "Борт", width: 120, cellClass: (row) => (row.kind === "hangar" ? "towHangarBand" : READONLY), renderCell: ({ row }) => text(row, row.kind === "data" ? row.tailNumber || "—" : "") },
+      { key: "eventTitle", name: "Название события", width: 180, cellClass: (row) => (row.kind === "hangar" ? "towHangarBand" : READONLY), renderCell: ({ row }) => text(row, row.kind === "data" ? row.eventTitle || "—" : "") },
+      { key: "eventType", name: "Тип события", width: 150, cellClass: (row) => (row.kind === "hangar" ? "towHangarBand" : READONLY), renderCell: ({ row }) => text(row, row.kind === "data" ? row.eventType || "—" : "") },
+      { key: "operator", name: "Оператор", width: 130, cellClass: (row) => (row.kind === "hangar" ? "towHangarBand" : READONLY), renderCell: ({ row }) => text(row, row.kind === "data" ? row.operator || "—" : "") },
+      { key: "hangarNumber", name: "Номер ангара", width: 120, cellClass: (row) => (row.kind === "hangar" ? "towHangarBand" : READONLY), renderCell: ({ row }) => text(row, row.kind === "data" ? row.hangarNumber || "—" : "") },
+      { key: "layoutName", name: "Вариант расстановки", width: 170, cellClass: (row) => (row.kind === "hangar" ? "towHangarBand" : READONLY), renderCell: ({ row }) => text(row, row.kind === "data" ? row.layoutName || "—" : "") },
+      { key: "parkedStand", name: "Номер стоянки", width: 140, cellClass: (row) => (row.kind === "hangar" ? "towHangarBand" : READONLY), renderCell: ({ row }) => text(row, row.kind === "data" ? row.parkedStand || "—" : "") },
       {
         key: "fromStand",
         name: "Откуда (с МС)",
@@ -659,38 +704,52 @@ export function TowPlanGrid({
         cellClass: (row) => fieldClass(row, "to"),
         renderCell: ({ row }) => standSelect(row, "toStand")
       },
-      { key: "eventStartMsk", name: "Начало события", width: 160, cellClass: READONLY, renderCell: ({ row }) => <TowText>{row.eventStartMsk || "—"}</TowText> },
-      { key: "eventEndMsk", name: "Окончание события", width: 170, cellClass: READONLY, renderCell: ({ row }) => <TowText>{row.eventEndMsk || "—"}</TowText> },
+      { key: "eventStartMsk", name: "Начало события", width: 160, cellClass: (row) => (row.kind === "hangar" ? "towHangarBand" : READONLY), renderCell: ({ row }) => text(row, row.kind === "data" ? row.eventStartMsk || "—" : "") },
+      { key: "eventEndMsk", name: "Окончание события", width: 170, cellClass: (row) => (row.kind === "hangar" ? "towHangarBand" : READONLY), renderCell: ({ row }) => text(row, row.kind === "data" ? row.eventEndMsk || "—" : "") },
       {
         key: "startLocal",
         name: "Начало буксировки",
         width: 170,
-        editable,
+        editable: (row) => row.kind === "data" && editable(row),
         cellClass: (row) => fieldClass(row, "start"),
-        renderCell: ({ row }) => <TowText>{formatLocalMsk(row.startLocal) || "—"}</TowText>,
+        renderCell: ({ row }) => text(row, row.kind === "data" ? formatLocalMsk(row.startLocal) || "—" : ""),
         renderEditCell: DateTimeEditor
       },
       {
         key: "endLocal",
         name: "Окончание буксировки",
         width: 180,
-        editable,
+        editable: (row) => row.kind === "data" && editable(row),
         cellClass: (row) => fieldClass(row, "end"),
-        renderCell: ({ row }) => <TowText>{formatLocalMsk(row.endLocal) || "—"}</TowText>,
+        renderCell: ({ row }) => text(row, row.kind === "data" ? formatLocalMsk(row.endLocal) || "—" : ""),
         renderEditCell: DateTimeEditor
       },
       {
         key: "standOccupancy",
         name: "Продолжительность занятия МС",
         width: 180,
-        cellClass: READONLY,
-        renderCell: ({ row }) => <TowText>{occupancyOf(row) || "—"}</TowText>
+        cellClass: (row) => (row.kind === "hangar" ? "towHangarBand" : READONLY),
+        renderCell: ({ row }) => text(row, row.kind === "data" ? occupancyOf(row) || "—" : "")
       }
     ];
     const visible = new Set(layout.visibleKeys);
-    return built
+    const shown = built
       .filter((column) => visible.has(column.key))
       .map((column) => layoutColumn(column, layout.widthOf(column.key, typeof column.width === "number" ? column.width : 120)));
+    if (!shown.length) return shown;
+    const [first, ...rest] = shown;
+    const renderCell = first.renderCell;
+    return [
+      {
+        ...first,
+        colSpan: (args) => (args.type === "ROW" && args.row.kind === "hangar" ? shown.length : undefined),
+        renderCell: (props) => {
+          if (props.row.kind === "hangar") return <TowText>{props.row.label}</TowText>;
+          return renderCell?.(props) ?? null;
+        }
+      },
+      ...rest
+    ];
   }, [canWrite, layout.visibleKeys, layout.widthOf, rows, selected]);
   const headerRowHeight = useMemo(
     () =>
@@ -704,7 +763,8 @@ export function TowPlanGrid({
     [columns]
   );
   const rowHeight = useCallback(
-    (row: GridRow) => {
+    (row: PlanGridRow) => {
+      if (row.kind === "hangar") return 36;
       const message = messageRowHeight(errorsRef.current[row.id] || noticesRef.current[row.id] || "");
       const wrapped = wrappedBlockSize(
         columns
@@ -839,16 +899,28 @@ export function TowPlanGrid({
         <DataGrid
           className="rdg-light towGrid"
           columns={columns}
-          rows={rows}
+          rows={displayRows}
           rowKeyGetter={(row) => row.id}
-          onRowsChange={setRows}
+          onRowsChange={(next) => {
+            const byId = new Map(next.filter((row): row is DataGridRow => row.kind === "data").map((row) => [row.id, row]));
+            setRows((current) => current.map((row) => {
+              const updated = byId.get(row.id);
+              if (!updated) return row;
+              const { kind: _kind, ...data } = updated;
+              return data;
+            }));
+          }}
           onColumnResize={(idx, width) => {
             const key = columns[idx]?.key;
             if (key) layout.resize(key, width);
           }}
         headerRowHeight={headerRowHeight}
         rowHeight={rowHeight}
-        rowClass={(row) => [row.skipped ? "towGridSkipped" : "", row.added ? "towGridAdded" : ""].filter(Boolean).join(" ") || undefined}
+        rowClass={(row) =>
+          row.kind === "hangar"
+            ? "towHangarBand"
+            : [row.skipped ? "towGridSkipped" : "", row.added ? "towGridAdded" : ""].filter(Boolean).join(" ") || undefined
+        }
         style={{ blockSize: "min(70vh, 760px)" }}
       />
       </div>

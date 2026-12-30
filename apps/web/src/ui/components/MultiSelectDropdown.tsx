@@ -26,6 +26,8 @@ export function MultiSelectDropdown(props: {
   disabled?: boolean;
   /** Рисовать список поверх страницы, чтобы его не обрезал overflow родителя (модалки). */
   portal?: boolean;
+  /** Держать список внутри этого элемента, а не давать ему вылезать за его край. */
+  containIn?: HTMLElement | null;
   /** Слой списка, если окно подтверждения само лежит выше стандартного портала. */
   menuZIndex?: number;
 }) {
@@ -46,17 +48,21 @@ export function MultiSelectDropdown(props: {
     const spaceAbove = rect.top - gap - 8;
     const openUp = spaceBelow < 160 && spaceAbove > spaceBelow;
     const maxHeight = Math.max(120, Math.min(preferredMax, openUp ? spaceAbove : spaceBelow));
-    const width = Math.max(rect.width, 220);
+    const box = props.containIn?.getBoundingClientRect();
+    const boundLeft = box ? box.left + 8 : 8;
+    const boundRight = box ? box.right - 8 : window.innerWidth - 8;
+    const width = Math.max(rect.width, Math.min(220, Math.max(120, boundRight - boundLeft)));
     let left = rect.left;
-    if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - width - 8);
+    if (left + width > boundRight) left = Math.max(boundLeft, boundRight - width);
+    if (left < boundLeft) left = boundLeft;
     setPanelPos({
       top: openUp ? rect.top - gap : rect.bottom + gap,
       left,
-      width,
+      width: Math.min(width, boundRight - left),
       maxHeight,
       openUp
     });
-  }, [props.maxHeight]);
+  }, [props.containIn, props.maxHeight]);
 
   useLayoutEffect(() => {
     if (!open || !props.portal) {
@@ -143,7 +149,8 @@ export function MultiSelectDropdown(props: {
     const atTop = el.scrollTop <= 0;
     const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
     if ((atTop && e.deltaY < 0) || (atBottom && e.deltaY > 0)) {
-      e.preventDefault();
+      e.stopPropagation();
+      return;
     }
     e.stopPropagation();
   };
@@ -173,7 +180,7 @@ export function MultiSelectDropdown(props: {
   const panel = (
     <div
       ref={panelRef}
-      className={`msdPanel${props.portal ? " ssdPanelPortal" : ""}`}
+      className={`msdPanel${props.compact ? " msdCompact" : ""}${props.portal ? " ssdPanelPortal" : ""}`}
       style={panelStyle}
       onWheel={keepWheelInsidePanel}
     >

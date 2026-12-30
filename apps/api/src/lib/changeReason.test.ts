@@ -63,6 +63,52 @@ test("dates, board and cancellation require a change reason", () => {
   );
 });
 
+test("fact equal to the operational plan does not require a change reason", () => {
+  assert.equal(
+    requestedEventChangeNeedsReason({
+      before: base,
+      after: { actualStartAt: base.startAt, actualEndAt: base.endAt }
+    }),
+    false
+  );
+  assert.equal(
+    requestedEventChangeNeedsReason({
+      before: {
+        ...base,
+        actualStartAt: new Date("2026-11-10T11:00:00.000Z"),
+        actualEndAt: new Date("2026-11-12T12:00:00.000Z")
+      },
+      after: { actualStartAt: base.startAt, actualEndAt: base.endAt }
+    }),
+    false
+  );
+  assert.equal(
+    requestedEventChangeNeedsReason({
+      before: base,
+      after: { actualStartAt: new Date("2026-11-10T11:00:00.000Z"), actualEndAt: base.endAt }
+    }),
+    true
+  );
+  assert.equal(
+    requestedEventChangeNeedsReason({
+      before: { ...base, actualStartAt: base.startAt, actualEndAt: base.endAt },
+      after: { actualStartAt: new Date("2026-11-10T11:00:00.000Z"), actualEndAt: base.endAt }
+    }),
+    true
+  );
+  assert.equal(
+    requestedEventChangeNeedsReason({
+      before: base,
+      after: {
+        startAt: new Date("2026-11-10T11:00:00.000Z"),
+        actualStartAt: new Date("2026-11-10T11:00:00.000Z"),
+        actualEndAt: base.endAt
+      }
+    }),
+    true
+  );
+});
+
 test("same clock minute, hangar and stage edits do not require a reason", () => {
   assert.equal(
     requestedEventChangeNeedsReason({

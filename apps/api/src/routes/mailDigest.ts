@@ -19,11 +19,11 @@ import {
 import { dispatchChangeDigest } from "../lib/mailDigestSend.js";
 import { readTowMailTemplate, writeTowMailTemplate } from "../lib/towMailTemplate.js";
 import { MAIL_SOURCES, parseMailSource, readMailSources, writeMailSource } from "../lib/mailVariantSource.js";
-import { dispatchTowVariant } from "../lib/towRegistryDispatch.js";
+import { dispatchTowVariant, previewTowRegistryLetter } from "../lib/towRegistryDispatch.js";
 import {
   DEFAULT_DIGEST_COLUMNS,
-  DIGEST_COLUMN_CATALOG,
   DIGEST_COLUMN_KEYS,
+  digestLetterColumnCatalog,
   parseDigestColumns
 } from "../lib/mailDigestColumns.js";
 
@@ -219,7 +219,7 @@ export const mailDigestComposeRoutes: FastifyPluginAsync = async (app) => {
     return {
       smtpReady: smtpReadyOf(settings),
       mailFrom: settings.mailFrom,
-      columnCatalog: DIGEST_COLUMN_CATALOG,
+      columnCatalog: digestLetterColumnCatalog(),
       sentCount,
       sources: MAIL_SOURCES,
       variants: await (async () => {
@@ -339,7 +339,7 @@ export const mailDigestComposeRoutes: FastifyPluginAsync = async (app) => {
     return {
       ...serializeVariant(row),
       source: sources.get(row.id) ?? "plan",
-      columnCatalog: DIGEST_COLUMN_CATALOG,
+      columnCatalog: digestLetterColumnCatalog(),
       mailFrom: settings.mailFrom,
       smtpReady: smtpReadyOf(settings)
     };
@@ -501,5 +501,19 @@ export const mailDigestComposeRoutes: FastifyPluginAsync = async (app) => {
       .parse(req.body ?? {});
     await writeTowMailTemplate(app.prisma, body);
     return readTowMailTemplate(app.prisma);
+  });
+
+  app.post("/tow-preview", async (req) => {
+    assertCanCompose(req);
+    const body = z
+      .object({
+        sendId: zUuid,
+        subjectTemplate: z.string().trim().max(300).optional(),
+        bodyTemplate: z.string().trim().max(4000).optional()
+      })
+      .parse(req.body ?? {});
+    const letter = await previewTowRegistryLetter(app.prisma, body);
+    if (!letter) throw app.httpErrors.notFound(UserMsg.RECORD_NOT_FOUND);
+    return letter;
   });
 };

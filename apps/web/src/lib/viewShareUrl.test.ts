@@ -64,7 +64,8 @@ test("gantt serialize omits defaults and round-trips filters", () => {
   assert.equal(q.get("grid"), "0");
   assert.equal(q.get("hsort"), "ly");
   assert.equal(q.get("asort"), "t");
-  assert.equal(q.get("hangar"), "h1");
+  assert.equal(q.get("f"), "h=h1|o=o1|t=t1|a=a1|s=IN_PROGRESS|p=UNPLANNED|l=LINE");
+  assert.equal(q.has("hangar"), false);
   assert.equal(q.get("et"), null);
   assert.equal(q.get("sandbox"), "sb1");
 
@@ -76,11 +77,66 @@ test("gantt serialize omits defaults and round-trips filters", () => {
   assert.deepEqual(parsed.selectedHangarIds, ["h1"]);
   assert.deepEqual(parsed.filterEventTypeIds, []);
   assert.deepEqual(parsed.filterPlanningKinds, ["UNPLANNED"]);
+  assert.deepEqual(parsed.filterStatusIds, ["IN_PROGRESS"]);
   assert.equal(parsed.showCancelledOnGantt, false);
   assert.equal(parsed.showGanttNotes, true);
   assert.equal(parsed.showGanttGrid, false);
   assert.equal(parsed.hangarStandSort, "layout-stand");
   assert.equal(parsed.aircraftRowSort, "time");
+  assert.deepEqual(parsed.extraFilters, []);
+});
+
+test("gantt extra filters round-trip through the share url", () => {
+  const q = serializeGanttViewShare({
+    rangeFromApplied: "2026-11-03",
+    rangeToApplied: "2026-11-22",
+    groupMode: "AIRCRAFT",
+    panelView: "DIAGRAM",
+    ganttDisplayMode: "CURRENT",
+    majorScale: "week",
+    minorScale: "day",
+    timelineTimeMode: "LOCAL",
+    selectedHangarIds: [],
+    filterAircraftTypeIds: [],
+    filterOperatorIds: [],
+    filterAircraftIds: [],
+    filterEventTypeIds: [],
+    filterWorkshopIds: [],
+    filterStatusIds: [],
+    filterPlanningKinds: [],
+    filterLineBases: [],
+    fitWidth: false,
+    showAllPlacementLinks: false,
+    showCancelledOnGantt: true,
+    showGanttNotes: false,
+    showGanttGrid: true,
+    hangarStandSort: "stand-layout",
+    aircraftRowSort: "hangar-stand",
+    extraFilters: [],
+    extraFilters: [
+      { key: "gantt.layout", selected: ["UNI_1", "base-a0"], from: "", to: "", text: "", bool: [] },
+      { key: "primary.cq", selected: [], from: "10", to: "20", text: "", bool: [] },
+      { key: "primary.ae", selected: [], from: "", to: "", text: "ангар", bool: [] }
+    ]
+  });
+  assert.equal(q.get("xf"), "g.layout=UNI_1,base-a0|p.cq=f:10;t:20|p.ae=q:ангар");
+  assert.equal(q.has("xf.gantt.layout"), false);
+
+  const parsed = parseGanttViewShare(q);
+  assert.deepEqual(parsed?.extraFilters, [
+    { key: "gantt.layout", selected: ["UNI_1", "base-a0"], from: "", to: "", text: "", bool: [] },
+    { key: "primary.cq", selected: [], from: "10", to: "20", text: "", bool: [] },
+    { key: "primary.ae", selected: [], from: "", to: "", text: "ангар", bool: [] }
+  ]);
+
+  const legacyFilters = new URLSearchParams("hangar=h1,h2&et=e1");
+  assert.deepEqual(parseGanttViewShare(legacyFilters)?.selectedHangarIds, ["h1", "h2"]);
+  assert.deepEqual(parseGanttViewShare(legacyFilters)?.filterEventTypeIds, ["e1"]);
+
+  const legacy = new URLSearchParams("xf.gantt.layout=in:UNI_1");
+  assert.deepEqual(parseGanttViewShare(legacy)?.extraFilters, [
+    { key: "gantt.layout", selected: ["UNI_1"], from: "", to: "", text: "", bool: [] }
+  ]);
 });
 
 test("gantt prod contour writes empty sandbox", () => {
@@ -109,6 +165,7 @@ test("gantt prod contour writes empty sandbox", () => {
     showGanttGrid: true,
     hangarStandSort: "stand-layout",
     aircraftRowSort: "hangar-stand",
+    extraFilters: [],
     sandboxId: null
   });
   assert.equal(q.get("sandbox"), "");

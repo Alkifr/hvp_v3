@@ -1,4 +1,4 @@
-import { Fragment, forwardRef, useEffect, useImperativeHandle, useMemo, useState } from "react";
+import { Fragment, forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { apiGet, apiPut } from "../../lib/api";
@@ -45,9 +45,12 @@ type DraftMap = Record<string, string>;
 
 const SERIES_ORDER: LaborSeriesKey[] = ["budget", "mps", "actual"];
 
+export type LaborDraftMap = Record<string, string>;
+
 export type LaborMetricsHandle = {
   isDirty: () => boolean;
   save: () => Promise<void>;
+  getDraft: () => LaborDraftMap;
 };
 
 function colClass(key: LaborSeriesKey, start = false) {
@@ -123,6 +126,7 @@ export const EventResourcesPanel = forwardRef<
     inProgressSortOrder?: number | null;
     readOnly?: boolean;
     onDirtyChange?: (dirty: boolean) => void;
+    initialDraft?: LaborDraftMap | null;
   }
 >(function EventResourcesPanel(props, ref) {
   const qc = useQueryClient();
@@ -132,10 +136,23 @@ export const EventResourcesPanel = forwardRef<
   });
 
   const [draft, setDraft] = useState<DraftMap>({});
+  const restoredRef = useRef(false);
 
   useEffect(() => {
-    setDraft(baselineFrom(laborQ.data));
-  }, [laborQ.data]);
+    restoredRef.current = false;
+  }, [props.eventId]);
+
+  useEffect(() => {
+    if (!laborQ.data) return;
+    const baseline = baselineFrom(laborQ.data);
+    if (!restoredRef.current && props.initialDraft) {
+      setDraft({ ...baseline, ...props.initialDraft });
+      restoredRef.current = true;
+      return;
+    }
+    setDraft(baseline);
+    restoredRef.current = true;
+  }, [laborQ.data, props.eventId, props.initialDraft]);
 
   const seriesEditable = (series: LaborSeriesKey) =>
     !props.readOnly &&
@@ -194,7 +211,7 @@ export const EventResourcesPanel = forwardRef<
     await qc.invalidateQueries({ queryKey: ["resources", "labor-metrics", props.eventId] });
   };
 
-  useImperativeHandle(ref, () => ({ isDirty: () => dirty, save }), [dirty, save]);
+  useImperativeHandle(ref, () => ({ isDirty: () => dirty, save, getDraft: () => ({ ...draft }) }), [dirty, draft, save]);
 
   const patchCell = (block: LaborEditableBlock, department: LaborDepartment, value: string) => {
     setDraft((prev) => ({ ...prev, [cellKey(block, department)]: value }));

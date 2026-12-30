@@ -27,6 +27,85 @@ export type AircraftRowSortEvent = {
   tailNumber: string;
 };
 
+export type AircraftRowSortPlacement = {
+  origin?: "MANUAL" | "AUTO_GAP" | string | null;
+  hangarId?: string | null;
+  hangar?: { id?: string | null; name?: string | null; isApron?: boolean | null } | null;
+  layout?: {
+    name?: string | null;
+    hangarId?: string | null;
+    hangar?: { id?: string | null; name?: string | null; isApron?: boolean | null } | null;
+  } | null;
+  stand?: { code?: string | null } | null;
+};
+
+export type AircraftRowHangarMeta = {
+  name: string;
+  isApron?: boolean | null;
+};
+
+function filled(value: string | null | undefined): string {
+  return String(value ?? "").trim();
+}
+
+/** Площадка «без ангара»: пустое имя или явное «Без ангара». */
+export function hangarNameIsWithoutHangar(name: string | null | undefined): boolean {
+  const label = filled(name);
+  return !label || /^без ангара$/i.test(label);
+}
+
+function placementHangarId(placement: AircraftRowSortPlacement): string {
+  return filled(
+    placement.hangarId ?? placement.hangar?.id ?? placement.layout?.hangarId ?? placement.layout?.hangar?.id
+  );
+}
+
+function placementHangarName(
+  placement: AircraftRowSortPlacement,
+  hangarById?: ReadonlyMap<string, AircraftRowHangarMeta>
+): string {
+  const hangarId = placementHangarId(placement);
+  const meta = hangarId ? hangarById?.get(hangarId) : undefined;
+  return filled(meta?.name ?? placement.hangar?.name ?? placement.layout?.hangar?.name);
+}
+
+function placementIsApron(
+  placement: AircraftRowSortPlacement,
+  hangarById?: ReadonlyMap<string, AircraftRowHangarMeta>
+): boolean {
+  if (placement.hangar?.isApron === true || placement.layout?.hangar?.isApron === true) return true;
+  const hangarId = placementHangarId(placement);
+  return Boolean(hangarId && hangarById?.get(hangarId)?.isApron);
+}
+
+/** Этап внутри ангара: не разрыв, не перрон и не площадка «без ангара». */
+export function placementInsideHangarForRowSort(
+  placement: AircraftRowSortPlacement,
+  hangarById?: ReadonlyMap<string, AircraftRowHangarMeta>
+): boolean {
+  if ((placement.origin ?? "MANUAL") === "AUTO_GAP") return false;
+  if (placementIsApron(placement, hangarById)) return false;
+  const hangarName = placementHangarName(placement, hangarById);
+  if (/^без ангара$/i.test(hangarName)) return false;
+  return Boolean(placementHangarId(placement) || hangarName);
+}
+
+/**
+ * Для порядка «ангар / место» берём первый этап в ангаре.
+ * Если слот начинается без ангара и только потом встаёт на МС, строка идёт вместе с этим местом.
+ */
+export function pickPlacementForAircraftRowSort<T extends AircraftRowSortPlacement>(
+  placements: readonly T[],
+  hangarById?: ReadonlyMap<string, AircraftRowHangarMeta>
+): T | undefined {
+  const inside = placements.find((placement) => placementInsideHangarForRowSort(placement, hangarById));
+  if (inside) return inside;
+  return placements.find((placement) => {
+    if ((placement.origin ?? "MANUAL") === "AUTO_GAP") return false;
+    return Boolean(placementHangarId(placement) || placementHangarName(placement, hangarById));
+  });
+}
+
 export function parseAircraftRowSort(raw: unknown): AircraftRowSort {
   return raw === "time" ? "time" : "hangar-stand";
 }
@@ -87,6 +166,7 @@ export function hangar3UsesNarrowLayout(events: readonly AircraftRowSortEvent[])
 function hangarGroupRank(event: AircraftRowSortEvent): number {
   const svo = svoHangarNumber(event.hangarName, event.station);
   if (svo != null) return svo;
+  if (hangarNameIsWithoutHangar(event.hangarName)) return 1000;
   if (event.hangarName.trim()) return 100;
   return 1000;
 }

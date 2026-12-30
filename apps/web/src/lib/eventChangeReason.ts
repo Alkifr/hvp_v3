@@ -45,6 +45,20 @@ function clockMinute(value: unknown): number | null {
   return Number.isFinite(time) ? Math.floor(time / 60_000) : null;
 }
 
+/** Факт совпадает с оперативным планом: обе пары дат есть и минуты на часах одинаковые. */
+export function actualPeriodMatchesPlan(input: {
+  startAtLocal?: unknown;
+  endAtLocal?: unknown;
+  actualStartAtLocal?: unknown;
+  actualEndAtLocal?: unknown;
+}): boolean {
+  const start = clockMinute(input.startAtLocal);
+  const end = clockMinute(input.endAtLocal);
+  const actualStart = clockMinute(input.actualStartAtLocal);
+  const actualEnd = clockMinute(input.actualEndAtLocal);
+  return actualStart != null && actualEnd != null && actualStart === start && actualEnd === end;
+}
+
 export function eventDraftNeedsChangeReason(before: EventReasonDraft, after: EventReasonDraft): boolean {
   if (String(after.status ?? "") === CANCELLED_EVENT_STATUS && String(before.status ?? "") !== CANCELLED_EVENT_STATUS) {
     return true;
@@ -58,8 +72,11 @@ export function eventDraftNeedsChangeReason(before: EventReasonDraft, after: Eve
     "actualStartAtLocal",
     "actualEndAtLocal"
   ];
+  const factMatchesPlan = actualPeriodMatchesPlan(after);
   for (const field of fields) {
-    if (String(before[field] ?? "") !== String(after[field] ?? "")) return true;
+    if (String(before[field] ?? "") === String(after[field] ?? "")) continue;
+    if ((field === "actualStartAtLocal" || field === "actualEndAtLocal") && factMatchesPlan) continue;
+    return true;
   }
   return false;
 }

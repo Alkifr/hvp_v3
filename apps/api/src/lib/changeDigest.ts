@@ -15,6 +15,10 @@ import {
   parseDigestColumns,
   type DigestColumnKey
 } from "./mailDigestColumns.js";
+import { PRIMARY_TABLE_COLUMN_BY_KEY } from "./primaryTable/columnCatalog.generated.js";
+import { formatPrimaryDateDisplay, isTemporalPrimaryType } from "./primaryTable/dateFormat.js";
+import { EVENT_INCLUDE } from "./primaryTable/queryService.js";
+import { toPrimaryTableRow } from "./primaryTable/rowMapper.js";
 
 const OPERATOR_LABEL: Record<string, string> = {
   AFL: "АФЛ",
@@ -72,6 +76,7 @@ export type DigestRow = {
   changedAt: string;
   prolonged: boolean;
   origin: DigestOrigin;
+  cells?: Record<string, string>;
 };
 
 export type ChangeDigestResult = {
@@ -495,11 +500,11 @@ ${bodyRows}
   }
 
   const legend = `
-<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 16px;font-family:Segoe UI,Arial,sans-serif;font-size:12px;">
+<table class="letterLegend" role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:separate;border-spacing:4px 0;margin:8px 0 8px 12px;font-family:Segoe UI,Arial,sans-serif;font-size:11px;line-height:1.2;width:auto;">
   <tr>
-    <td style="padding:4px 10px;background:${KIND_STYLE.added.bg};color:${KIND_STYLE.added.fg};border:1px solid ${KIND_STYLE.added.border};">Добавлено</td>
-    <td style="padding:4px 10px;background:${KIND_STYLE.moved.bg};color:${KIND_STYLE.moved.fg};border:1px solid ${KIND_STYLE.moved.border};">Перенос</td>
-    <td style="padding:4px 10px;background:${KIND_STYLE.cancelled.bg};color:${KIND_STYLE.cancelled.fg};border:1px solid ${KIND_STYLE.cancelled.border};">Отменено</td>
+    <td style="width:68px;padding:2px 4px;text-align:center;white-space:nowrap;background:${KIND_STYLE.added.bg};color:${KIND_STYLE.added.fg};border:1px solid ${KIND_STYLE.added.border};">Добавлено</td>
+    <td style="width:68px;padding:2px 4px;text-align:center;white-space:nowrap;background:${KIND_STYLE.moved.bg};color:${KIND_STYLE.moved.fg};border:1px solid ${KIND_STYLE.moved.border};">Перенос</td>
+    <td style="width:68px;padding:2px 4px;text-align:center;white-space:nowrap;background:${KIND_STYLE.cancelled.bg};color:${KIND_STYLE.cancelled.fg};border:1px solid ${KIND_STYLE.cancelled.border};">Отменено</td>
   </tr>
 </table>`;
 
@@ -518,6 +523,53 @@ function emptyResult(audits = 0): ChangeDigestResult {
     stats: { operators: 0, prolonged: 0, cancelled: 0, added: 0, otherChanges: 0, audits },
     actors: []
   };
+}
+
+function extraCellText(value: unknown): string {
+  if (value == null || value === "") return "";
+  if (typeof value === "boolean") return value ? "да" : "нет";
+  return String(value);
+}
+
+async function fillDigestExtraCells(prisma: PrismaClient, rows: DigestRow[], columns: string[]) {
+  const extra = columns.filter((key) => key.startsWith("primary.") || ["level", "lineBase", "layoutId", "allowOverlap", "comment"].includes(key));
+  if (!extra.length || !rows.length) return;
+  const eventIds = [...new Set(rows.map((row) => row.eventId))];
+  const events = await prisma.maintenanceEvent.findMany({
+    where: { id: { in: eventIds } },
+    include: EVENT_INCLUDE
+  });
+  const [statusRows, aircraftTypes] = await Promise.all([
+    prisma.eventStatusCatalog.findMany({ select: { code: true, name: true } }),
+    prisma.aircraftType.findMany({ select: { id: true, bodyType: true } })
+  ]);
+  const statusNames = new Map(statusRows.map((row) => [row.code, row.name]));
+  const bodyTypeByAircraftTypeId = new Map(aircraftTypes.map((row) => [row.id, row.bodyType]));
+  const byId = new Map(events.map((event) => [event.id, event]));
+  for (const row of rows) {
+    const event = byId.get(row.eventId);
+    if (!event) continue;
+    const primary = toPrimaryTableRow(event, statusNames, bodyTypeByAircraftTypeId);
+    const cells: Record<string, string> = { ...(row.cells ?? {}) };
+    for (const key of extra) {
+      if (key.startsWith("primary.")) {
+        const column = PRIMARY_TABLE_COLUMN_BY_KEY.get(key);
+        const raw = primary[key];
+        const formatted =
+          column && isTemporalPrimaryType(column.type) && raw != null
+            ? formatPrimaryDateDisplay(raw, column.type)
+            : raw;
+        cells[key] = extraCellText(formatted);
+        continue;
+      }
+      if (key === "level") cells[key] = extraCellText(event.level);
+      if (key === "lineBase") cells[key] = extraCellText(event.lineBase);
+      if (key === "layoutId") cells[key] = extraCellText(event.layoutId);
+      if (key === "allowOverlap") cells[key] = extraCellText(event.allowOverlap);
+      if (key === "comment") cells[key] = extraCellText(event.comment);
+    }
+    row.cells = cells;
+  }
 }
 
 export async function buildChangeDigest(
@@ -664,6 +716,7 @@ export async function buildChangeDigest(
     );
   }
 
+  await fillDigestExtraCells(prisma, rows, columns);
   const letterRows = filterDigestRowsByEventIds(rows, eventIdFilter);
   const rendered = renderChangeDigest(letterRows, columns);
 

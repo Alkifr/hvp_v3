@@ -90,10 +90,20 @@ type InvalidateClient = Pick<QueryClient, "invalidateQueries">;
 export const EVENTS_LIST_STALE_MS = 2_000;
 const LIVE_PATCH_MS = 400;
 
-const openEvent = { id: null as string | null };
+const openEvent = { ids: [] as string[] };
 
 export function setLiveOpenEventId(id: string | null) {
-  openEvent.id = id;
+  openEvent.ids = id ? [id] : [];
+}
+
+export function setLiveOpenEventIds(ids: string[]) {
+  openEvent.ids = [...new Set(ids.filter(Boolean))];
+}
+
+function liveOpenEventIds(openEventId: string | readonly string[] | null | undefined): string[] {
+  if (!openEventId) return [];
+  if (typeof openEventId === "string") return openEventId ? [openEventId] : [];
+  return [...new Set(openEventId.filter(Boolean))];
 }
 
 export function personnelQueryLive(queryKey: readonly unknown[]): boolean {
@@ -110,7 +120,7 @@ export type LiveQueryPlan = {
 
 export function liveQueryPlan(
   signal: Pick<LiveSignal, "topic" | "bulk" | "ids">,
-  openEventId: string | null = openEvent.id
+  openEventId: string | readonly string[] | null = openEvent.ids
 ): LiveQueryPlan {
   if (signal.topic === "presence") return { patchEventIds: null, invalidate: [], personnel: false };
   if (signal.topic === "personnel") return { patchEventIds: null, invalidate: [], personnel: true };
@@ -128,12 +138,14 @@ export function liveQueryPlan(
   }
 
   const cardTopic = signal.topic === "events" || signal.topic === "placements" || signal.topic === "tows";
-  const openId = openEventId ?? "";
-  const touchesOpen =
-    openId.length > 0 && (signal.bulk || !signal.ids || signal.ids.length === 0 || signal.ids.includes(openId));
-  if (cardTopic && touchesOpen) {
-    if (signal.topic !== "tows") invalidate.push(["event-history", openId]);
-    invalidate.push(["event-tows", openId]);
+  const openIds = liveOpenEventIds(openEventId);
+  if (cardTopic) {
+    for (const openId of openIds) {
+      const touchesOpen = signal.bulk || !signal.ids || signal.ids.length === 0 || signal.ids.includes(openId);
+      if (!touchesOpen) continue;
+      if (signal.topic !== "tows") invalidate.push(["event-history", openId]);
+      invalidate.push(["event-tows", openId]);
+    }
   }
 
   return { patchEventIds, invalidate, personnel: false };
@@ -142,7 +154,7 @@ export function liveQueryPlan(
 export function invalidateLiveSignal(
   qc: InvalidateClient,
   signal: Pick<LiveSignal, "topic" | "bulk" | "ids">,
-  openEventId: string | null = openEvent.id
+  openEventId: string | readonly string[] | null = openEvent.ids
 ) {
   const plan = liveQueryPlan(signal, openEventId);
   if (plan.personnel) {

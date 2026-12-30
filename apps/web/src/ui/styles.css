@@ -5759,14 +5759,15 @@ a {
   gap: 12px;
   min-width: 0;
   min-height: 0;
-  /* Фильтры статичны: скроллится только .ganttPageMain */
+  /* Фильтры статичны: скроллится только .ganttPageMain, пока панель помещается. */
   height: 100%;
   max-height: 100%;
+  overflow: auto;
 }
 
 .ganttPageMain {
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 160px;
   min-width: 0;
   overflow: auto;
   overscroll-behavior: contain;
@@ -6701,6 +6702,13 @@ main.content:has(.ganttPage) {
   border-radius: 12px;
   border: 1px solid rgba(148, 163, 184, 0.25);
   background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+  position: relative;
+  min-height: 60px;
+  height: auto;
+  max-width: 100%;
+  min-width: 0;
+  /* Зона растёт по высоте, когда фильтры переносятся на следующую строку. */
+  overflow: visible;
 }
 
 .ganttToolbarDnd {
@@ -6717,11 +6725,20 @@ main.content:has(.ganttPage) {
   flex-wrap: wrap;
   gap: 8px 10px;
   align-items: center;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .ganttToolbarRow + .ganttToolbarRow {
   padding-top: 8px;
   border-top: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.ganttToolbarRowLast {
+  flex: 1 0 auto;
+  align-items: flex-start;
+  align-content: flex-start;
+  min-height: 58px;
 }
 
 .ganttToolbarGroup {
@@ -7290,9 +7307,20 @@ main.content:has(.ganttPage) {
   padding-left: 2px;
 }
 
-.ganttToolbar .tgField {
-  width: max-content;
-  max-width: 100%;
+.ganttToolbar .ganttPinnedField {
+  width: 128px;
+  flex: 0 0 128px;
+  max-width: 128px;
+}
+
+.ganttToolbar .ganttPinnedField .tgFieldLabel,
+.ganttPeriodTile .tgFieldLabel {
+  display: block;
+  height: 12px;
+  line-height: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ganttToolbar .tgFieldLabel {
@@ -7814,7 +7842,12 @@ input[type="number"]::-webkit-inner-spin-button {
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
+  width: 22rem;
   min-width: 22rem;
+  max-width: 22rem;
+  flex: 0 0 22rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
   height: 28px;
   padding: 0 10px;
   border-radius: 8px;
@@ -9595,6 +9628,7 @@ input[type="number"]::-webkit-inner-spin-button {
   font-size: 12px;
 }
 
+.msdPanel.msdCompact,
 .msdCompact .msdPanel {
   padding: 4px;
   border-radius: 10px;
@@ -9603,6 +9637,15 @@ input[type="number"]::-webkit-inner-spin-button {
   max-width: min(280px, 92vw);
 }
 
+.msdPanel.msdCompact.ssdPanelPortal {
+  left: auto;
+  right: auto;
+  min-width: 0;
+  width: auto;
+  max-width: min(280px, 92vw);
+}
+
+.msdPanel.msdCompact .msdPanelHeader,
 .msdCompact .msdPanelHeader {
   top: -4px;
   gap: 4px;
@@ -9610,16 +9653,20 @@ input[type="number"]::-webkit-inner-spin-button {
   padding: 4px;
 }
 
+.msdPanel.msdCompact .msdActions,
 .msdCompact .msdActions {
   gap: 4px;
 }
 
+.msdPanel.msdCompact .msdActions button,
+.msdPanel.msdCompact .msdOptionActions button,
 .msdCompact .msdActions button,
 .msdCompact .msdOptionActions button {
   padding: 3px 7px;
   font-size: 10px;
 }
 
+.msdPanel.msdCompact .msdSearch input,
 .msdCompact .msdSearch input {
   min-height: 26px;
   padding: 4px 7px;
@@ -9627,10 +9674,12 @@ input[type="number"]::-webkit-inner-spin-button {
   font-size: 12px;
 }
 
+.msdPanel.msdCompact .msdOptionActions,
 .msdCompact .msdOptionActions {
   top: 2px;
 }
 
+.msdPanel.msdCompact .msdOption,
 .msdCompact .msdOption {
   gap: 6px;
   align-items: center;
@@ -9640,6 +9689,7 @@ input[type="number"]::-webkit-inner-spin-button {
   line-height: 1.2;
 }
 
+.msdPanel.msdCompact .msdOption input[type="checkbox"],
 .msdCompact .msdOption input[type="checkbox"] {
   width: 13px;
   height: 13px;
@@ -9647,6 +9697,7 @@ input[type="number"]::-webkit-inner-spin-button {
   flex: 0 0 auto;
 }
 
+.msdPanel.msdCompact .msdEmpty,
 .msdCompact .msdEmpty {
   padding: 6px 8px;
   font-size: 12px;
@@ -9764,6 +9815,7 @@ input[type="number"]::-webkit-inner-spin-button {
   line-height: 1.3;
 }
 
+.msdPanel.msdCompact .msdOptionText,
 .msdCompact .msdOptionText {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -10781,6 +10833,71 @@ input[type="number"]::-webkit-inner-spin-button {
   max-width: min(520px, 55vw);
 }
 
+.floatingEditorStack {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 8px;
+  width: min(280px, calc(50vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  pointer-events: none;
+}
+
+.floatingEditorStack .floatingEditorCollapsed {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  width: 100%;
+  pointer-events: auto;
+}
+
+.floatingEditorCollapsedDirty {
+  border-color: #d97706;
+  background: #fffbeb;
+}
+
+.floatingEditorCollapsedError {
+  border-color: #dc2626;
+  background: #fef2f2;
+}
+
+.floatingEditorCollapsedBadge {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #b45309;
+}
+
+.floatingEditorCollapsedBadgeError {
+  color: #b91c1c;
+}
+
+
+.barParkedDirty {
+  outline: 2px solid #d97706;
+  outline-offset: 1px;
+  z-index: 4;
+  box-shadow:
+    0 0 0 1px rgba(217, 119, 6, 0.35),
+    0 0 0 4px rgba(217, 119, 6, 0.16);
+}
+
+.ganttTableRowParkedDraft td,
+.ganttTableRowParkedDraft:hover td {
+  background: #fffbeb;
+}
+
+.ganttTableRowParkedDraft td.ganttTableStickyCol,
+.ganttTableRowParkedDraft:hover td.ganttTableStickyCol {
+  background: #fffbeb;
+}
+
 .floatingEditorCollapsed {
   left: auto;
   right: 12px;
@@ -10807,7 +10924,9 @@ input[type="number"]::-webkit-inner-spin-button {
   cursor: pointer;
   padding: 4px 0;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
 }
 
 .floatingEditorCollapsedTitle {
@@ -18097,5 +18216,763 @@ textarea.refInput.refMemo {
   z-index: 3;
   background: repeating-linear-gradient(-45deg, #57534e, #57534e 8px, #44403c 8px, #44403c 16px);
   cursor: pointer;
+}
+
+.mailDigestPage {
+  gap: 12px;
+}
+
+.mailWorkspace {
+  display: grid;
+  gap: 10px;
+  align-items: start;
+  min-width: 0;
+}
+
+.mailPanel {
+  background: #fff;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 14px;
+  min-width: 0;
+}
+
+.mailRailHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+  font-size: 12px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.mailRailHead input {
+  width: auto;
+  min-width: 180px;
+  max-width: 260px;
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.mailVariantStrip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 8px 10px;
+  min-width: 0;
+}
+
+.mailVariantChip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+  background: #fff;
+  padding: 5px 10px 5px 8px;
+  max-width: 420px;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.mailVariantChip:hover { background: #f8fafc; }
+.mailVariantChipOn { background: #eff6ff; border-color: #93c5fd; }
+.mailVariantDot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; background: #94a3b8; }
+.mailVariantDotOn { background: #16a34a; }
+.mailVariantChipName { display: block; font-size: 13px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mailVariantChipMeta { display: block; color: #64748b; font-size: 11.5px; white-space: nowrap; }
+.mailVariantEmpty { padding: 8px 4px; color: #64748b; font-size: 12.5px; }
+
+.mailObjHead {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px 14px;
+}
+
+.mailObjHead h2 { margin: 0; font-size: 16px; font-weight: 650; }
+.mailObjMeta { margin-top: 3px; color: #64748b; font-size: 12.5px; }
+
+.mailCompactSteps {
+  display: flex;
+  gap: 2px;
+  padding: 0 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.mailCompactStep {
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  cursor: pointer;
+}
+
+.mailCompactStepOn { color: #1d4ed8; border-bottom-color: #2563eb; }
+
+.mailFormRow {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr);
+  gap: 10px 14px;
+  align-items: start;
+  padding: 9px 14px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.mailFormRow:last-child { border-bottom: 0; }
+.mailFormLab { padding-top: 6px; font-size: 12.5px; font-weight: 600; color: #334155; }
+.mailFormHint { display: block; margin-top: 2px; font-weight: 400; color: #64748b; font-size: 11.5px; line-height: 1.35; }
+.mailFormCtrl { min-width: 0; display: grid; gap: 6px; }
+.mailFormCtrl > .btn { width: fit-content; }
+
+.mailSegCompact {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.14);
+}
+
+.mailSegCompact button {
+  border: 0;
+  background: transparent;
+  color: #475569;
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.mailSegCompact button.mailSegCompactOn { background: #fff; color: #0f172a; }
+
+.mailPeriodRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mailCustomDates {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mailCustomDates input { width: 142px; min-width: 132px; }
+
+.mailCheckRow { display: flex; flex-wrap: wrap; gap: 6px; }
+.mailCheckChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 12.5px;
+  background: #fff;
+}
+.mailCheckChipOn { border-color: #93c5fd; background: #eff6ff; }
+
+.mailFieldPick { display: grid; gap: 6px; }
+.mailFieldPickBar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.mailFieldPickBar .btn { padding: 5px 9px; font-size: 12px; }
+.mailFieldPickList {
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 10px;
+  background: #fff;
+}
+.mailFieldGroup {
+  position: sticky;
+  top: 0;
+  padding: 6px 10px 4px;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 700;
+}
+.mailFieldOpt {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.mailFieldOpt:hover { background: #f8fafc; }
+.mailFieldOptOn { background: #eff6ff; }
+.mailFieldOpt small { color: #64748b; font-size: 11px; }
+
+.mailHistPanel { padding: 12px 14px 14px; display: grid; gap: 10px; }
+.mailHistPanel h2, .mailRegPanel h2 { margin: 0; font-size: 15px; }
+.mailHistFilters { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.mailHistFilter { display: grid; gap: 3px; min-width: 132px; }
+.mailHistFilter > span { font-size: 11px; font-weight: 650; color: #64748b; }
+.mailHistFilterOn > span { color: #1d4ed8; }
+.mailHistTable th button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.mailSortMark { color: #2563eb; font-size: 11px; }
+.mailHistStatus {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+}
+.mailHistDot { width: 10px; height: 10px; border-radius: 50%; background: #94a3b8; box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.16); }
+.mailHistDot_SENT { background: #16a34a; box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.16); }
+.mailHistDot_EMPTY, .mailHistDot_FIXED { background: #eab308; box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.18); }
+.mailHistDot_FAILED { background: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16); }
+.mailHistStatus[data-tip]:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 22px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 5;
+  white-space: nowrap;
+  background: #0f172a;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 7px;
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+.mailLetterEdit {
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 10px;
+  overflow: auto;
+  max-height: 420px;
+  background: #fff;
+  outline: none;
+  padding: 4px 0;
+}
+.mailLetterEdit[contenteditable="true"] { cursor: text; }
+.mailLetterEdit:focus {
+  border-color: #93c5fd;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+.mailLetterEdit table.letterLegend { width: auto; }
+
+.mailRegSend {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr) auto;
+  gap: 10px 14px;
+  align-items: start;
+}
+.mailRegRow { cursor: pointer; }
+.mailRegRowOn td { background: #eff6ff; }
+.mailRegPick { width: 36px; text-align: center; }
+
+@media (max-width: 980px) {
+  .mailFormRow, .mailRegSend { grid-template-columns: 1fr; gap: 4px; }
+  .mailFormLab { padding-top: 0; }
+}
+@media (max-width: 720px) {
+  .mailCustomDates { flex-basis: 100%; }
+  .mailRailHead { flex-wrap: wrap; }
+  .mailRailHead input { margin-left: 0; max-width: none; width: 100%; }
+}
+
+/* ── Иконки-фильтры: единый блок + тоггл ── */
+.indsBlock {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.indsToggle {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 8px;
+  background: #fff;
+  color: #475569;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+
+.indsToggle svg { display: block; transition: transform 0.15s ease; }
+.indsToggle.closed svg { transform: rotate(180deg); }
+.indsToggle.closed { background: rgba(148, 163, 184, 0.12); }
+
+.indsBadge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+.indsRowHidden .tgIndicatorRow {
+  display: none;
+}
+
+.indsRowHidden .tgIndicatorCluster {
+  display: none;
+}
+
+/* ── Двухуровневый тулбар ── */
+.ganttToolbarRow {
+  align-items: flex-end;
+}
+
+/* ── Кнопка блокировки компоновки ── */
+.ganttLayoutLockBtn {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  cursor: pointer;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: transparent;
+  color: #475569;
+}
+
+.ganttLayoutLockBtn:hover { background: #f1f5f9; }
+.ganttLayoutLockBtn.unlocked { background: #eff6ff; border-color: #2563eb; }
+.ganttLayoutLockBtn svg { display: block; }
+
+/* ── Дополнительные поля фильтров ── */
+.ganttExtraField {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 1px;
+  position: relative;
+  width: 128px;
+  flex: 0 0 128px;
+  max-width: 128px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  line-height: 1;
+}
+
+.ganttExtraFieldLabel {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 12px;
+  line-height: 12px;
+  font-size: 10px;
+  font-weight: 400;
+  color: #64748b;
+  text-transform: lowercase;
+  letter-spacing: 0.3px;
+  padding-left: 2px;
+  white-space: nowrap;
+}
+
+.ganttExtraFieldLabel > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ganttExtraFieldRemove {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ganttExtraFieldRemove:hover { background: rgba(239, 68, 68, 0.12); color: #dc2626; }
+
+.ganttExtraFieldBools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+}
+
+.ganttExtraFieldBools .tgIndicator { width: 24px; height: 22px; }
+
+.ganttExtraFieldText {
+  width: 100%;
+  height: 28px;
+  padding: 2px 7px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 7px;
+  font-size: 12px;
+  background: #fff;
+  color: #0f172a;
+}
+
+.ganttExtraFieldText::placeholder { color: #94a3b8; }
+
+.ganttExtraField:has(.ganttExtraFieldRange) {
+  width: auto;
+  flex: 0 0 auto;
+  max-width: none;
+}
+
+.ganttExtraFieldRange {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  align-items: center;
+  height: 28px;
+}
+
+.ganttExtraFieldRange input {
+  width: 78px;
+  min-width: 0;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 2px 6px;
+}
+
+.ganttExtraFieldRange input[type="date"] {
+  width: 118px;
+}
+
+/* ── Field Picker (Каталог полей) ── */
+.fpPicker {
+  position: fixed;
+  z-index: 1400;
+  width: max-content;
+  min-width: 200px;
+  max-width: 260px;
+  background: #fff;
+  border: 0;
+  border-radius: 10px;
+  box-shadow: 0 12px 30px rgba(2, 6, 23, 0.18);
+  display: flex;
+  flex-direction: column;
+}
+
+.fpHead {
+  padding: 4px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+  background: #fff;
+  border-radius: 10px 10px 0 0;
+}
+
+.fpSearch {
+  width: 100%;
+  min-height: 26px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  font-size: 12px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.fpSearch:focus { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15); }
+
+.fpBody {
+  overflow: auto;
+  padding: 0 4px 2px;
+}
+
+.fpGroupName {
+  position: sticky;
+  top: 0;
+  background: #fff;
+  padding: 5px 6px 1px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fpItem {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #334155;
+  cursor: pointer;
+}
+
+.fpItem:hover { background: rgba(148, 163, 184, 0.12); }
+.fpItemOn { color: #1d4ed8; font-weight: 600; }
+
+.fpEmpty {
+  padding: 12px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.ganttToolbarEditing {
+  border-style: dashed;
+  border-color: rgba(37, 99, 235, 0.4);
+  background: linear-gradient(180deg, #f0f4ff 0%, #f8fafc 100%);
+}
+
+.ganttToolbarEditing [data-tile] {
+  cursor: grab;
+  outline: 1px dashed rgba(37, 99, 235, 0.28);
+  outline-offset: 2px;
+  border-radius: 8px;
+  transition: opacity 0.12s ease, outline-color 0.12s ease;
+}
+
+.ganttToolbarEditing [data-tile]:active {
+  cursor: grabbing;
+}
+
+.ganttToolbarEditing [data-tile] button,
+.ganttToolbarEditing [data-tile] input,
+.ganttToolbarEditing [data-tile] select,
+.ganttToolbarEditing [data-tile] textarea,
+.ganttToolbarEditing [data-tile] .msdRoot,
+.ganttToolbarEditing [data-tile] .ssdRoot {
+  cursor: pointer;
+}
+
+.ganttToolbarEditing.ganttToolbarDragging [data-tile] {
+  pointer-events: none;
+}
+
+.ganttTileDragging {
+  opacity: 0.35;
+  outline-color: transparent;
+}
+
+.ganttTileSlot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  box-sizing: border-box;
+  width: 0;
+  min-width: 0;
+  max-width: 0;
+  flex: 0 0 0;
+  min-height: 42px;
+  pointer-events: none;
+}
+
+.ganttTileSlot span {
+  position: absolute;
+  left: 8px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 72px;
+  height: 42px;
+  border: 2px dashed #2563eb;
+  border-radius: 10px;
+  background: rgba(219, 234, 254, 0.96);
+  box-shadow: 0 8px 22px rgba(37, 99, 235, 0.22);
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.ganttTileGhost {
+  position: fixed;
+  z-index: 90;
+  max-width: 180px;
+  padding: 6px 10px;
+  border: 1px solid #2563eb;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.18);
+  color: #1e3a8a;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.ganttToolbarResizeHandle {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ganttToolbarResizeHandle::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 10px;
+  height: 10px;
+  border-right: 2px solid #94a3b8;
+  border-bottom: 2px solid #94a3b8;
+}
+
+.ganttToolbarEditing .ganttToolbarResizeHandle {
+  opacity: 0.6;
+  pointer-events: auto;
+}
+
+.ganttToolbarEditing .ganttToolbarResizeHandle:hover {
+  opacity: 1;
+}
+
+.ganttToolbarRowTop {
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+
+.ganttToolbarRowTop > .ganttToolbarGroup {
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ganttFilterInline,
+.ganttExtraGroup {
+  display: contents;
+}
+
+.ganttToolbar .ganttPinnedField,
+.ganttToolbar .ganttPeriodTile,
+.ganttToolbar .ganttAddField,
+.ganttToolbar .ganttCursorReadoutGroup {
+  align-self: flex-end;
+}
+
+.ganttPeriodTile {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 1px;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.ganttCursorReadoutGroup {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 6px;
+  align-self: flex-end;
+  width: 22rem;
+  min-width: 22rem;
+  max-width: 22rem;
+  flex: 0 0 22rem;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+}
+
+.ganttAddField {
+  width: auto;
+  flex: 0 0 auto;
+  max-width: none;
+  align-items: center;
+  padding: 0 8px;
+}
+
+.ganttToolbarEditing .ganttAddField {
+  cursor: grab;
+}
+
+.ganttAddField .ganttExtraFieldLabel {
+  width: 100%;
+  cursor: grab;
+}
+
+.ganttAddFieldBtn {
+  align-self: center;
+  height: 28px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px dashed rgba(37, 99, 235, 0.55);
+  background: #fff;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ganttAddFieldBtn:hover {
+  background: #eff6ff;
+}
+
+.ganttToolbar .ganttPinnedField .msdRoot,
+.ganttToolbar .ganttExtraField .msdRoot {
+  width: 128px !important;
+  max-width: 128px;
+}
+
+.ganttToolbar .ganttPinnedField .msdBtn,
+.ganttToolbar .ganttExtraField .msdBtn {
+  width: 128px;
 }
 

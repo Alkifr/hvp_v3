@@ -8,6 +8,7 @@ import { wrappedBlockSize } from "../../lib/towColumnLayout";
 import { formatMskDateTime } from "../../lib/localDate";
 import { groupTowRegistryRows } from "../../lib/towRegistryHangar";
 import { registryAutoNote, registryNoteText } from "../../lib/towRegistryNote";
+import { fillsStandOccupancy } from "../../lib/towStandOccupancy";
 import { layoutColumn, TowColumnMenu, TowText, towHeaderContextPoint, useTowColumnLayout, type TowColumnMenuPoint, type TowColumnSpec } from "./TowColumnMenu";
 
 export type TowReportRow = {
@@ -161,7 +162,12 @@ function withHangarBands(items: DataGridRow[]): GridRow[] {
 }
 
 function occupancyText(row: TowReportRow): string {
-  if (!row.plannedStartAt) return "";
+  if (!fillsStandOccupancy({
+    hasTow: Boolean(row.plannedStartAt) && !row.id.startsWith("plan:"),
+    direction: row.direction,
+    directionLabel: row.directionLabel,
+    toStand: row.toStand
+  })) return "";
   const start = formatMskDateTime(row.plannedStartAt);
   const endIso = row.occupancyEndAt || row.inferredOccupancyEndAt;
   const end = endIso ? formatMskDateTime(endIso) : "";

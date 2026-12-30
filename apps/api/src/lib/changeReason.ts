@@ -30,9 +30,28 @@ function provided(record: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(record, key) && (record as Record<string, unknown>)[key] !== undefined;
 }
 
+function resulting(before: Record<string, unknown>, after: Record<string, unknown>, key: string): unknown {
+  return provided(after, key) ? after[key] : before[key];
+}
+
+/** Факт совпадает с оперативным планом: обе пары дат есть и минуты на часах одинаковые. */
+export function actualPeriodMatchesPlan(input: {
+  startAt?: unknown;
+  endAt?: unknown;
+  actualStartAt?: unknown;
+  actualEndAt?: unknown;
+}): boolean {
+  const start = clockMinute(input.startAt);
+  const end = clockMinute(input.endAt);
+  const actualStart = clockMinute(input.actualStartAt);
+  const actualEnd = clockMinute(input.actualEndAt);
+  return actualStart != null && actualEnd != null && actualStart === start && actualEnd === end;
+}
+
 /**
  * Причина нужна, если в запросе меняются даты слота или борт
  * либо событие переводится в «Отменено». DeadLine, ангар и этапы причину не требуют.
+ * Фактический период, совпадающий с оперативным планом, причину не требует.
  * Статус кроме отмены, место, схема, цех и прочие технические поля — без причины.
  * Автозаполнение факта при завершении сюда не входит: смотрим запрошенные значения, не итог сверки статуса.
  */
@@ -52,9 +71,17 @@ export function requestedEventChangeNeedsReason(input: {
   ) {
     return true;
   }
+  const factMatchesPlan = actualPeriodMatchesPlan({
+    startAt: resulting(before, after, "startAt"),
+    endAt: resulting(before, after, "endAt"),
+    actualStartAt: resulting(before, after, "actualStartAt"),
+    actualEndAt: resulting(before, after, "actualEndAt")
+  });
   for (const key of DATE_FIELDS) {
     if (!provided(after, key)) continue;
-    if (clockMinute(before[key]) !== clockMinute(after[key])) return true;
+    if (clockMinute(before[key]) === clockMinute(after[key])) continue;
+    if ((key === "actualStartAt" || key === "actualEndAt") && factMatchesPlan) continue;
+    return true;
   }
   return false;
 }

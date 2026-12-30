@@ -5,10 +5,12 @@ import {
   hangar3UsesNarrowLayout,
   hangarNumberFromLabel,
   parseAircraftRowSort,
+  pickPlacementForAircraftRowSort,
   sortAircraftEventsByHangarStand,
   standSortNumber,
   svoHangarNumber,
-  type AircraftRowSortEvent
+  type AircraftRowSortEvent,
+  type AircraftRowSortPlacement
 } from "./aircraftRowSort.ts";
 
 function ev(
@@ -128,10 +130,48 @@ test("events without hangar go after named hangars and keep time order", () => {
       ev("gap-late", "", "", "2026-12-24T05:00:00.000Z"),
       ev("h1", "Ангар 1", "MC-1", "2026-12-26T05:00:00.000Z"),
       ev("apron", "SVO-Перрон", "MC-0", "2026-12-22T05:00:00.000Z", "base", "SVO"),
+      ev("named-gap", "Без ангара", "", "2026-12-21T05:00:00.000Z"),
       ev("gap-early", "", "", "2026-12-22T05:00:00.000Z")
     ]),
-    ["h1", "apron", "gap-early", "gap-late"]
+    ["h1", "apron", "named-gap", "gap-early", "gap-late"]
   );
+});
+
+test("slot that starts without hangar then stands on МС uses that hangar and stand", () => {
+  const placements: AircraftRowSortPlacement[] = [
+    { origin: "MANUAL", hangarId: "h0", hangar: { id: "h0", name: "SVO-Перрон", isApron: true }, stand: { code: "MC-0" } },
+    { origin: "AUTO_GAP" },
+    {
+      origin: "MANUAL",
+      hangarId: "h1",
+      hangar: { id: "h1", name: "Ангар 1" },
+      stand: { code: "MC-2" },
+      layout: { name: "UNI_1" }
+    }
+  ];
+  const placed = pickPlacementForAircraftRowSort(placements);
+  assert.equal(placed?.hangar?.name, "Ангар 1");
+  assert.equal(placed?.stand?.code, "MC-2");
+});
+
+test("slot that stays without hangar keeps the first assigned pad", () => {
+  const placements: AircraftRowSortPlacement[] = [
+    { origin: "MANUAL", hangar: { name: "Без ангара" } },
+    { origin: "AUTO_GAP" }
+  ];
+  const placed = pickPlacementForAircraftRowSort(placements);
+  assert.equal(placed?.hangar?.name, "Без ангара");
+});
+
+test("apron flag from hangar catalog skips the first pad", () => {
+  const hangarById = new Map([["h0", { name: "SVO-Перрон", isApron: true }]]);
+  const placements: AircraftRowSortPlacement[] = [
+    { origin: "MANUAL", hangarId: "h0", hangar: { id: "h0", name: "SVO-Перрон" }, stand: { code: "MC-0" } },
+    { origin: "MANUAL", hangarId: "h5", hangar: { id: "h5", name: "Ангар 5" }, stand: { code: "MC-5" } }
+  ];
+  const placed = pickPlacementForAircraftRowSort(placements, hangarById);
+  assert.equal(placed?.hangar?.name, "Ангар 5");
+  assert.equal(placed?.stand?.code, "MC-5");
 });
 
 test("unknown sort falls back to hangar-stand business order", () => {

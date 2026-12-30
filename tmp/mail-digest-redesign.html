@@ -1,0 +1,1967 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HVP · Рассылка</title>
+  <style>
+    :root {
+      --ink: #0f172a;
+      --muted: #64748b;
+      --line: rgba(148, 163, 184, 0.35);
+      --line-soft: rgba(148, 163, 184, 0.22);
+      --paper: #f8fafc;
+      --card: #fff;
+      --blue: #2563eb;
+      --blue-soft: #eff6ff;
+      --nav: #0b1220;
+      --ok: #166534;
+      --ok-bg: #dcfce7;
+      --warn: #854d0e;
+      --warn-bg: #fef9c3;
+      --bad: #991b1b;
+      --bad-bg: #fee2e2;
+      --chip: #e8eef8;
+      --chip-ink: #1e3a8a;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      color: var(--ink);
+      background: var(--paper);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    .app {
+      display: grid;
+      grid-template-columns: 68px 1fr;
+      min-height: 100vh;
+    }
+    .nav {
+      background:
+        linear-gradient(180deg, rgba(16, 185, 129, 0.22) 0%, rgba(6, 95, 70, 0.08) 42%, rgba(11, 18, 32, 0.96) 100%),
+        var(--nav);
+      box-shadow: inset -3px 0 0 rgba(52, 211, 153, 0.55);
+      color: #e2e8f0;
+      padding: 10px 6px;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 6px;
+      position: sticky;
+      top: 0;
+      height: 100dvh;
+    }
+    .brand {
+      width: 44px;
+      min-height: 44px;
+      margin: 2px auto 8px;
+      border-radius: 10px;
+      background: linear-gradient(145deg, #0f766e, #1d4ed8);
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1px;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+    }
+    .nav a, .nav button.navBtn {
+      width: 44px;
+      height: 44px;
+      margin: 0 auto;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      color: #cbd5e1;
+      display: grid;
+      place-items: center;
+      text-decoration: none;
+    }
+    .nav a:hover, .nav button.navBtn:hover { background: rgba(148, 163, 184, 0.14); color: #fff; }
+    .nav a.active {
+      background: rgba(37, 99, 235, 0.22);
+      color: #fff;
+      box-shadow: inset 2px 0 0 #60a5fa;
+    }
+    .nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .navGrow { flex: 1; }
+    .navBottom { border-top: 1px solid rgba(148, 163, 184, 0.12); padding-top: 8px; display: grid; gap: 4px; }
+    .bell { position: relative; }
+    .bell b {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: #ef4444;
+      color: #fff;
+      font-size: 10px;
+      line-height: 16px;
+    }
+    .content { padding: 18px; min-width: 0; }
+    .hero {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: center;
+      min-height: 72px;
+      padding: 12px 20px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, #0f172a 0%, #1d4ed8 58%, #0284c7 100%);
+      color: #fff;
+    }
+    .eyebrow {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.72);
+    }
+    .hero h1 { margin: 0; font-size: 22px; font-weight: 650; line-height: 1.2; }
+    .heroStats { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; }
+    .heroStats span {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.14);
+      color: rgba(255, 255, 255, 0.9);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .btn {
+      border: 1px solid rgba(148, 163, 184, 0.6);
+      background: #fff;
+      padding: 7px 11px;
+      border-radius: 10px;
+      font-size: 13px;
+    }
+    .btnPrimary { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .hero .btnPrimary {
+      background: #fff;
+      border-color: rgba(255, 255, 255, 0.75);
+      color: #1d4ed8;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 650;
+    }
+    .tabs {
+      display: flex;
+      gap: 4px;
+      margin: 14px 0 12px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.3);
+    }
+    .tab {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 500;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -1px;
+    }
+    .tab.active { color: var(--ink); border-bottom-color: var(--blue); }
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 10px;
+      align-items: start;
+      min-height: calc(100dvh - 168px);
+    }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+    }
+    .rail { overflow: hidden; }
+    .railHead {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--line-soft);
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .railHead .field {
+      width: auto;
+      min-width: 180px;
+      max-width: 260px;
+      margin-left: auto;
+      font-weight: 400;
+    }
+    .variantStrip {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding: 8px 10px;
+    }
+    .vrow {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      text-align: left;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: #fff;
+      padding: 5px 10px 5px 8px;
+      max-width: 420px;
+    }
+    .vrow:hover { background: #f8fafc; }
+    .vrow.on { background: var(--blue-soft); border-color: #93c5fd; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; background: #94a3b8; }
+    .dot.on { background: #16a34a; }
+    .vname { font-size: 13px; font-weight: 650; line-height: 1.3; }
+    .vmeta { color: var(--muted); font-size: 11.5px; line-height: 1.35; white-space: nowrap; }
+    .variantEmpty { padding: 8px 4px; color: var(--muted); font-size: 12.5px; }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 999px;
+      padding: 2px 7px;
+      font-size: 11px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+    .chipOn { background: var(--ok-bg); color: var(--ok); }
+    .chipOff { background: #f1f5f9; color: var(--muted); }
+    .editor { min-width: 0; display: grid; gap: 10px; padding-bottom: 8px; }
+    .vname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .objHead {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: flex-start;
+      padding: 12px 14px;
+    }
+    .objHead h2 { margin: 0; font-size: 16px; font-weight: 650; }
+    .objMeta { margin-top: 3px; color: var(--muted); font-size: 12.5px; }
+    .objActions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    .steps {
+      display: flex;
+      gap: 2px;
+      padding: 0 10px;
+      border-bottom: 1px solid var(--line-soft);
+    }
+    .step {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 8px 10px;
+      font-size: 13px;
+      font-weight: 600;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -1px;
+    }
+    .step.on { color: #1d4ed8; border-bottom-color: var(--blue); }
+    .form { padding: 4px 0 8px; }
+    .row {
+      display: grid;
+      grid-template-columns: 148px minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--line-soft);
+    }
+    .row:last-child { border-bottom: 0; }
+    .lab { padding-top: 6px; font-size: 12.5px; font-weight: 600; color: #334155; }
+    .hint { display: block; margin-top: 2px; font-weight: 400; color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+    .ctrl { min-width: 0; display: grid; gap: 6px; }
+    .field, select.field, textarea.field {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 6px 9px;
+      background: #fff;
+      font-size: 13px;
+    }
+    textarea.field { resize: vertical; min-height: 52px; }
+    .seg {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 3px;
+      padding: 3px;
+      width: fit-content;
+      max-width: 100%;
+      border-radius: 10px;
+      background: rgba(148, 163, 184, 0.14);
+    }
+    .seg button {
+      border: 0;
+      background: transparent;
+      color: #475569;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 5px 10px;
+      border-radius: 8px;
+    }
+    .seg button.on { background: #fff; color: var(--ink); }
+    .checks { display: flex; flex-wrap: wrap; gap: 6px; }
+    .check {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 5px 8px;
+      font-size: 12.5px;
+      background: #fff;
+    }
+    .check.on { border-color: #93c5fd; background: var(--blue-soft); }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .mailChip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 7px 3px 9px;
+      border-radius: 999px;
+      background: var(--chip);
+      color: var(--chip-ink);
+      font-size: 12.5px;
+    }
+    .mailChip button { border: 0; background: transparent; color: inherit; padding: 0 2px; }
+    .inline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .inline .field { width: auto; min-width: 180px; flex: 1; }
+    .toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+    }
+    .switch {
+      width: 36px;
+      height: 20px;
+      border-radius: 999px;
+      background: #cbd5e1;
+      position: relative;
+      border: 0;
+      padding: 0;
+    }
+    .switch.on { background: var(--blue); }
+    .switch i {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #fff;
+    }
+    .switch.on i { left: 18px; }
+    .periodRow {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .customDates {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .customDates .field {
+      width: 142px;
+      min-width: 132px;
+    }
+    .fieldPick { display: grid; gap: 6px; }
+    .fieldPickBar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .fieldPickBar .btn { padding: 5px 9px; font-size: 12px; }
+    .fieldPickList {
+      max-height: 240px;
+      overflow: auto;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #fff;
+    }
+    .fieldGroup {
+      position: sticky;
+      top: 0;
+      padding: 6px 10px 4px;
+      background: #f8fafc;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .fieldOpt {
+      display: grid;
+      grid-template-columns: 16px 1fr auto;
+      gap: 8px;
+      align-items: center;
+      padding: 6px 10px;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .fieldOpt:hover { background: #f8fafc; }
+    .fieldOpt.on { background: var(--blue-soft); }
+    .fieldOpt small { color: var(--muted); font-size: 11px; }
+    .week { display: flex; gap: 4px; }
+    .week button {
+      min-width: 34px;
+      border: 1px solid var(--line);
+      background: #fff;
+      border-radius: 8px;
+      padding: 5px 6px;
+      font-size: 12.5px;
+    }
+    .week button.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .previewBox { padding: 10px 14px 14px; display: grid; gap: 8px; }
+    .previewTitle { font-size: 14px; }
+    .previewFilters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .previewFilters .field { width: auto; min-width: 220px; max-width: 280px; flex: 1 1 220px; }
+    .pickHead { width: 36px; text-align: center; }
+    .pickHead input, td:first-child input { margin: 0; }
+    .muted { color: var(--muted); font-size: 12.5px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .tableWrap { overflow: auto; max-height: 280px; border: 1px solid var(--line-soft); border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+    th { position: sticky; top: 0; background: #f8fafc; color: var(--muted); font-weight: 600; }
+    tr.off td { color: #94a3b8; }
+    .kind { display: inline-flex; border-radius: 999px; padding: 1px 7px; font-size: 11.5px; font-weight: 650; }
+    .kind.added { background: var(--ok-bg); color: var(--ok); }
+    .kind.moved { background: var(--warn-bg); color: var(--warn); }
+    .kind.cancelled { background: var(--bad-bg); color: var(--bad); }
+    .letterHead {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .letter {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      overflow: auto;
+      max-height: 360px;
+      background: #fff;
+      outline: none;
+    }
+    .letter[contenteditable="true"] { cursor: text; }
+    #regLetterHtml { max-height: 420px; padding: 12px; }
+    #regLetterHtml table { width: auto; min-width: 100%; }
+    .regSubjectLine { font-size: 13px; }
+    .regSubjectLine b { font-weight: 650; }
+    .letter:focus {
+      border-color: #93c5fd;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+    .letter table.letterLegend {
+      width: auto;
+      border-collapse: separate;
+      border-spacing: 4px 0;
+      margin: 8px 0 8px 12px;
+      font-size: 11px;
+    }
+    .letter table.letterLegend td {
+      width: 68px;
+      padding: 2px 4px;
+      text-align: center;
+      font-size: 11px;
+      line-height: 1.2;
+      white-space: nowrap;
+      border-bottom-width: 1px;
+      border-bottom-style: solid;
+    }
+    .letterNoteLine {
+      padding: 12px 12px 0;
+      font-family: Segoe UI, Arial, sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      color: #0f172a;
+    }
+    .letterEmpty { padding: 12px; }
+    .footer {
+      position: sticky;
+      bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.96);
+    }
+    .footerLeft, .sendWrap { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .sendWrap { position: relative; }
+    .menu {
+      position: absolute;
+      right: 0;
+      bottom: calc(100% + 6px);
+      min-width: 220px;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 4px;
+      display: none;
+    }
+    .menu.open { display: grid; }
+    .menu button { border: 0; background: transparent; text-align: left; padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+    .menu button:hover { background: #f8fafc; }
+    .hist { padding: 12px 14px 14px; display: grid; gap: 10px; }
+    .hist h2, .reg h2 { margin: 0; font-size: 15px; }
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+    .histFilter { display: grid; gap: 3px; min-width: 132px; }
+    .histFilter > span { font-size: 11px; font-weight: 650; color: var(--muted); }
+    .histFilter.on > span { color: #1d4ed8; }
+    .msd { position: relative; }
+    .msdBtn {
+      width: 100%;
+      min-width: 132px;
+      min-height: 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      border-radius: 8px;
+      background: #fff;
+      padding: 5px 8px;
+      font-size: 12px;
+      text-align: left;
+    }
+    .msdBtn:hover { border-color: rgba(37, 99, 235, 0.55); }
+    .msd.on .msdBtn {
+      border-color: rgba(37, 99, 235, 0.65);
+      background: #eff6ff;
+      box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.12);
+    }
+    .msdBtnText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .msdChevron { color: #64748b; }
+    .msdPanel {
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0;
+      z-index: 30;
+      min-width: min(280px, 86vw);
+      max-height: 260px;
+      overflow: auto;
+      background: #fff;
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      border-radius: 12px;
+      box-shadow: 0 12px 30px rgba(2, 6, 23, 0.14);
+      padding: 4px;
+    }
+    .msdPanelHeader {
+      position: sticky;
+      top: -4px;
+      z-index: 2;
+      display: grid;
+      gap: 4px;
+      margin: -4px -4px 0;
+      padding: 4px;
+      background: #fff;
+      box-shadow: 0 1px 0 rgba(148, 163, 184, 0.22);
+    }
+    .msdActions { display: flex; gap: 4px; }
+    .msdActions button, .msdOptionActions button {
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 999px;
+      background: #f8fafc;
+      color: #334155;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 1;
+      padding: 3px 7px;
+    }
+    .msdActions button:hover, .msdOptionActions button:hover {
+      border-color: rgba(37, 99, 235, 0.55);
+      color: #1d4ed8;
+      background: rgba(37, 99, 235, 0.08);
+    }
+    .msdSearch input {
+      width: 100%;
+      min-height: 26px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      padding: 4px 7px;
+      font-size: 12px;
+    }
+    .msdOption {
+      position: relative;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      padding: 4px 6px;
+      border-radius: 6px;
+      font-size: 12px;
+      line-height: 1.2;
+      cursor: pointer;
+      user-select: none;
+    }
+    .msdOption input[type="checkbox"] { width: 13px; height: 13px; margin: 0; flex: 0 0 auto; }
+    .msdOptionText { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .msdOptionActions {
+      position: absolute;
+      right: 6px;
+      top: 3px;
+      display: inline-flex;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .msdOption:hover, .msdOption:focus-within { background: rgba(148, 163, 184, 0.14); }
+    .msdOption:hover .msdOptionActions, .msdOption:focus-within .msdOptionActions {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .msdOption:hover .msdOptionText, .msdOption:focus-within .msdOptionText { padding-right: 58px; }
+    .msdEmpty { padding: 8px 6px; color: var(--muted); font-size: 12.5px; }
+    .hist th button {
+      border: 0;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      font-weight: 600;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .hist th button .sortMark { color: var(--blue); font-size: 11px; }
+    .histStatus {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 18px;
+      height: 18px;
+    }
+    .histDot { width: 10px; height: 10px; border-radius: 50%; background: #94a3b8; box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.16); }
+    .histDot.SENT { background: #16a34a; box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.16); }
+    .histDot.EMPTY { background: #eab308; box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.18); }
+    .histDot.FAILED { background: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16); }
+    .histDot.FIXED { background: #eab308; box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.18); }
+    .histStatus[data-tip]:hover::after {
+      content: attr(data-tip);
+      position: absolute;
+      left: 22px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 5;
+      white-space: nowrap;
+      background: #0f172a;
+      color: #fff;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 7px;
+      border-radius: 6px;
+      pointer-events: none;
+    }
+    .status { display: inline-flex; border-radius: 999px; padding: 1px 7px; font-size: 11.5px; font-weight: 650; }
+    .status.SENT { background: var(--ok-bg); color: var(--ok); }
+    .status.EMPTY { background: #f1f5f9; color: #475569; }
+    .status.FAILED { background: var(--bad-bg); color: var(--bad); }
+    .reg { display: grid; gap: 10px; }
+    .reg .objHead { border-bottom: 1px solid var(--line-soft); }
+    .reg .objActions .btn { white-space: nowrap; }
+    .regPick { width: 36px; text-align: center; }
+    .regPick input { margin: 0; }
+    .regRow { cursor: pointer; }
+    .regRow.on td { background: var(--blue-soft); }
+    .regRow td:nth-child(6) { white-space: nowrap; }
+    .regSend {
+      display: grid;
+      grid-template-columns: 148px minmax(0, 1fr) auto;
+      gap: 10px 14px;
+      align-items: start;
+    }
+    .regSend .lab { padding-top: 6px; }
+    @media (max-width: 980px) {
+      .regSend { grid-template-columns: 1fr; }
+    }
+    .hidden { display: none !important; }
+    .note { font-size: 12px; color: var(--muted); }
+    @media (max-width: 980px) {
+      .row { grid-template-columns: 1fr; gap: 4px; }
+      .lab { padding-top: 0; }
+    }
+    @media (max-width: 720px) {
+      .customDates { flex-basis: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="nav" aria-label="Навигация HVP">
+      <div class="brand" title="HVP — Hangar Visit Plan">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 11c3-4 6-6 9-6s6 2 9 6"/><path d="M3 11v9h18v-9"/><path d="M8 20v-5h8v5"/></svg>
+        HVP
+      </div>
+      <a href="#gantt" title="План (Гантт)"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="11" height="3" rx="1"/><rect x="7" y="10.5" width="12" height="3" rx="1"/><rect x="5" y="16" width="9" height="3" rx="1"/></svg></a>
+      <a href="#hangar" title="Ангар"><svg viewBox="0 0 24 24"><path d="M3 11c3-4 6-6 9-6s6 2 9 6"/><path d="M3 11v9h18v-9"/><path d="M8 20v-5h8v5"/></svg></a>
+      <a href="#analytics" title="Аналитика"><svg viewBox="0 0 24 24"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 16v-5"/><path d="M12 16V8"/><path d="M16 16v-3"/></svg></a>
+      <a href="#itp" title="РМ ИТП"><svg viewBox="0 0 24 24"><path d="M6 4h9l3 3v13H6z"/><path d="M15 4v4h4"/><path d="M9 12h6M9 16h4"/></svg></a>
+      <a href="#tows" title="РМ Буксировки"><svg viewBox="0 0 24 24"><path d="M4 15h11l3-4h2"/><circle cx="8" cy="17" r="1.6"/><circle cx="16" cy="17" r="1.6"/><path d="M4 15V9h7"/><path d="M3 6h6l2 3"/></svg></a>
+      <a href="#personnel" title="РМ Персонал"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="10" r="2.5"/><path d="M3 20c.6-4 2.8-6 6-6s5.4 2 6 6"/><path d="M14 15c3.8-.8 6.2 1 7 5"/></svg></a>
+      <a href="#import" title="Импорт/План"><svg viewBox="0 0 24 24"><path d="M12 2v4.2"/><path d="m9 4.2 3 3 3-3"/><rect x="3" y="9.5" width="18" height="12" rx="1.6"/><path d="M4 15.5h16"/><path d="M9.5 10.4v10.2"/></svg></a>
+      <a href="#ref" title="Справочники"><svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2V5z"/><path d="M4 19a2 2 0 0 1 2-2h12"/><path d="M8 7h7"/><path d="M8 11h5"/></svg></a>
+      <button class="navBtn" type="button" title="Песочницы"><svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M3 12l9 4 9-4"/></svg></button>
+      <div class="navGrow"></div>
+      <div class="navBottom">
+        <button class="navBtn bell" type="button" title="Уведомления"><svg viewBox="0 0 24 24"><path d="M6 9a6 6 0 1 1 12 0c0 7 3 7 3 7H3s3 0 3-7"/><path d="M10 19a2 2 0 0 0 4 0"/></svg><b>40</b></button>
+        <a class="active" href="#mail" title="Рассылка"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 7 9-7"/></svg></a>
+        <a href="#help" title="Инструкция"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.2 9.2a2.8 2.8 0 0 1 5.4 1c0 1.8-2.6 2.2-2.6 3.8"/><path d="M12 17.5h.01"/></svg></a>
+        <a href="#profile" title="Профиль"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.5-6 8-6s7 2 8 6"/></svg></a>
+        <a href="#admin" title="Админка"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V6l8-3z"/><path d="M9.5 12.5l2 2 3.5-4"/></svg></a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <section class="hero">
+        <div>
+          <div class="eyebrow">Письма об изменениях плана</div>
+          <h1>Рассылка</h1>
+        </div>
+        <div class="heroStats" aria-label="Сводка рассылки">
+          <span><b>2</b> вариантов</span>
+          <span><b>1</b> активных</span>
+          <span><b>16</b> отправок</span>
+          <span><b>1</b> по расписанию</span>
+          <button type="button" class="btn btnPrimary" id="newVariant">+ Новый вариант</button>
+        </div>
+      </section>
+
+      <div class="tabs" role="tablist" aria-label="Разделы рассылки">
+        <button type="button" class="tab active" data-tab="variants" role="tab" aria-selected="true">Варианты</button>
+        <button type="button" class="tab" data-tab="history" role="tab">История отправок</button>
+        <button type="button" class="tab" data-tab="registry" role="tab">Реестр буксировок</button>
+      </div>
+
+      <section id="pane-variants" class="workspace">
+        <section class="panel rail" aria-label="Варианты рассылки">
+          <div class="railHead">
+            <span>Варианты <span id="railCount">2</span></span>
+            <input class="field" id="variantQuery" placeholder="Найти вариант" />
+          </div>
+          <div class="variantStrip" id="variantList"></div>
+        </section>
+
+        <div class="editor">
+          <section class="panel">
+            <div class="objHead">
+              <div>
+                <h2 id="objTitle">Изменения плана ТО</h2>
+                <div class="objMeta" id="objMeta">План ТО · вручную · 1 получатель · пауза</div>
+              </div>
+              <div class="objActions">
+                <span class="chip chipOff" id="objStatus">Пауза</span>
+              </div>
+            </div>
+            <div class="steps" role="tablist" aria-label="Шаги рассылки">
+              <button type="button" class="step on" data-step="what">Что</button>
+              <button type="button" class="step" data-step="when">Когда</button>
+              <button type="button" class="step" data-step="who">Кому</button>
+            </div>
+
+            <div class="form" id="step-what">
+              <div class="row">
+                <div class="lab">Источник<span class="hint">От него зависит остальная форма</span></div>
+                <div class="ctrl">
+                  <div class="seg" id="sourceSeg">
+                    <button type="button" class="on" data-source="plan">План ТО</button>
+                    <button type="button" data-source="tows">Буксировки</button>
+                  </div>
+                </div>
+              </div>
+              <div class="row">
+                <div class="lab">Тема письма<span class="hint">Совпадает с названием варианта</span></div>
+                <div class="ctrl"><input class="field" id="name" value="Изменения плана ТО" /></div>
+              </div>
+              <div class="row">
+                <div class="lab">Описание<span class="hint">Необязательно</span></div>
+                <div class="ctrl"><input class="field" id="desc" value="тест" /></div>
+              </div>
+              <div class="row">
+                <div class="lab">Период<span class="hint">Календарь по Москве</span></div>
+                <div class="ctrl">
+                  <div class="periodRow" id="periodSeg">
+                    <div class="seg">
+                      <button type="button" data-period="today">Сегодня</button>
+                      <button type="button" class="on" data-period="last1">Вчера</button>
+                      <button type="button" data-period="last7">7 дней</button>
+                      <button type="button" data-period="last30">30 дней</button>
+                      <button type="button" data-period="custom">Свой</button>
+                    </div>
+                    <div class="customDates hidden" id="customDates">
+                      <span class="muted">с</span>
+                      <input class="field" type="date" value="2026-12-22" aria-label="Начало периода" />
+                      <span class="muted">по</span>
+                      <input class="field" type="date" value="2026-12-29" aria-label="Конец периода" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="row" id="planOnlyOrigins">
+                <div class="lab">Какие правки<span class="hint">Система по умолчанию выключена</span></div>
+                <div class="ctrl">
+                  <div class="seg" id="originPreset">
+                    <button type="button" data-preset="manual">Только ручные</button>
+                    <button type="button" class="on" data-preset="nosys">Без системы</button>
+                    <button type="button" data-preset="all">Все</button>
+                  </div>
+                  <div class="checks" id="originChecks">
+                    <label class="check on"><input type="checkbox" checked data-origin="manual" /> Ручные</label>
+                    <label class="check on"><input type="checkbox" checked data-origin="import" /> Импорт</label>
+                    <label class="check on"><input type="checkbox" checked data-origin="mass" /> Массовое</label>
+                    <label class="check on"><input type="checkbox" checked data-origin="sandbox" /> Песочница</label>
+                    <label class="check"><input type="checkbox" data-origin="system" /> Система</label>
+                  </div>
+                </div>
+              </div>
+              <div class="row" id="planOnlyAuthor">
+                <div class="lab">Автор</div>
+                <div class="ctrl">
+                  <div class="seg" id="authorSeg">
+                    <button type="button" class="on" data-author="all">Все авторы</button>
+                    <button type="button" data-author="mine">Только мои правки</button>
+                  </div>
+                </div>
+              </div>
+              <div class="row" id="planOnlyCols">
+                <div class="lab">Поля письма<span class="hint">Все столбцы таблицы Гантта и поля изменения</span></div>
+                <div class="ctrl">
+                  <div class="chips" id="colChips"></div>
+                  <div class="fieldPick">
+                    <input class="field" id="colSearch" placeholder="Умный поиск: борт, ангар, слот, столбец K…" autocomplete="off" />
+                    <div class="fieldPickBar">
+                      <span class="muted" id="colCount"></span>
+                      <button type="button" class="btn" id="colPickVisible">Отметить найденные</button>
+                      <button type="button" class="btn" id="colClear">Снять все</button>
+                    </div>
+                    <div class="fieldPickList" id="colList" role="listbox" aria-multiselectable="true" aria-label="Поля письма"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="row" id="planOnlyNote">
+                <div class="lab">Комментарий<span class="hint">Текст перед таблицей</span></div>
+                <div class="ctrl"><textarea class="field" id="letterNote" rows="2" placeholder="Необязательный текст перед таблицей изменений"></textarea></div>
+              </div>
+              <div class="row">
+                <div class="lab">Предпросмотр</div>
+                <div class="ctrl">
+                  <div class="inline">
+                    <button type="button" class="btn" id="previewBtn">Собрать письмо</button>
+                    <span class="muted" id="previewHint">Для «вчера» в контуре есть 1 перенос.</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="form hidden" id="step-when">
+              <div class="row">
+                <div class="lab">Отправка<span class="hint">Время по Москве</span></div>
+                <div class="ctrl">
+                  <div class="seg" id="schedSeg">
+                    <button type="button" class="on" data-sched="manual">Вручную</button>
+                    <button type="button" data-sched="daily">По расписанию</button>
+                    <button type="button" data-sched="trigger">По триггеру</button>
+                  </div>
+                </div>
+              </div>
+              <div class="row hidden" id="schedDetails">
+                <div class="lab">Периодичность</div>
+                <div class="ctrl">
+                  <div class="seg" id="freqSeg">
+                    <button type="button" class="on" data-freq="daily">День</button>
+                    <button type="button" data-freq="weekly">Неделя</button>
+                    <button type="button" data-freq="monthly">Месяц</button>
+                  </div>
+                  <div class="week hidden" id="weekdays">
+                    <button type="button" class="on">Пн</button>
+                    <button type="button" class="on">Вт</button>
+                    <button type="button" class="on">Ср</button>
+                    <button type="button" class="on">Чт</button>
+                    <button type="button" class="on">Пт</button>
+                    <button type="button">Сб</button>
+                    <button type="button">Вс</button>
+                  </div>
+                  <label class="inline hidden" id="monthDay">Число <input class="field" type="number" min="1" max="28" value="1" style="width:72px" /></label>
+                  <label class="inline">Время <input class="field" type="time" value="09:00" style="width:120px" /></label>
+                </div>
+              </div>
+              <div class="row">
+                <div class="lab">Состояние</div>
+                <div class="ctrl">
+                  <label class="toggle"><button type="button" class="switch" id="activeSwitch" aria-pressed="false"><i></i></button> <span id="activeLabel">Вариант на паузе</span></label>
+                  <div class="note">На паузе письма по расписанию этого варианта не уходят.</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="form hidden" id="step-who">
+              <div class="row">
+                <div class="lab">Получатели<span class="hint">Только для этого варианта</span></div>
+                <div class="ctrl">
+                  <div class="chips" id="recipChips"></div>
+                  <div class="inline">
+                    <input class="field" id="emailDraft" placeholder="name@company.com" />
+                    <button type="button" class="btn" id="addEmail">Добавить</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel previewBox hidden" id="previewPanel">
+            <strong class="previewTitle">Что войдёт в письмо</strong>
+            <div class="previewFilters">
+              <input class="field" id="pickQuery" placeholder="Найти борт, работы или автора" />
+              <div class="seg">
+                <button type="button" class="on" data-kind="moved">Перенос · 1</button>
+              </div>
+            </div>
+            <div class="tableWrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th class="pickHead"><input type="checkbox" id="pickAll" checked aria-label="Выделить все" /></th>
+                    <th>Тип</th><th>Источник</th><th>Борт</th><th>Работы</th><th>Изменение</th><th>Когда</th><th>Кто</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><input type="checkbox" checked id="rowPick" /></td>
+                    <td><span class="kind moved">Перенос</span></td>
+                    <td>Ручные</td>
+                    <td><b>RA-73721</b><div class="muted">A321 CEO</div></td>
+                    <td>C+2C</td>
+                    <td>на 16-31.12.26<div class="muted">ранее 16-31.12.26</div></td>
+                    <td>28.12.2026, 01:22</td>
+                    <td class="muted">admin@local.dev</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="letterHead">
+              <div class="muted">Превью письма — так его увидят получатели. Можно править прямо здесь.</div>
+              <button type="button" class="btn hidden" id="letterReset">Вернуть автоматическое письмо</button>
+            </div>
+            <div class="letter" id="letterHtml" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Превью письма"></div>
+            <div class="muted hidden" id="letterDirtyNote">Письмо изменено: получатели увидят эту версию.</div>
+          </section>
+
+          <footer class="footer">
+            <div class="footerLeft">
+              <button type="button" class="btn btnPrimary" id="saveBtn">Сохранить</button>
+              <button type="button" class="btn">Дублировать</button>
+              <button type="button" class="btn">Удалить</button>
+              <span class="muted hidden" id="savedNote">Сохранено</span>
+            </div>
+            <div class="sendWrap">
+              <button type="button" class="btn" id="sendBtn">Отправить</button>
+              <div class="menu" id="sendMenu" role="menu">
+                <button type="button" role="menuitem">Только себе (admin@local.dev)</button>
+                <button type="button" role="menuitem">Всем получателям</button>
+              </div>
+            </div>
+          </footer>
+        </div>
+      </section>
+
+      <section id="pane-history" class="panel hist hidden">
+        <div>
+          <h2>Отправленные рассылки</h2>
+          <div class="muted">В журнале ручные письма и автоотправка. Пустое письмо тоже фиксируется.</div>
+        </div>
+        <div class="filters" id="histFilters"></div>
+        <div class="tableWrap" style="max-height:none">
+          <table>
+            <thead>
+              <tr id="histHead"></tr>
+            </thead>
+            <tbody id="histBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="pane-registry" class="workspace reg hidden">
+        <section class="panel">
+          <div class="objHead">
+            <div>
+              <h2>Шаблон реестра буксировок</h2>
+              <div class="objMeta">Снимок плана фиксируется в РМ «Буксировки». В письме таблица по ангарам и Excel.</div>
+            </div>
+            <div class="objActions">
+              <button type="button" class="btn" id="regSave">Сохранить шаблон</button>
+              <span class="muted hidden" id="regSavedNote">Шаблон сохранён.</span>
+            </div>
+          </div>
+          <div class="form">
+            <div class="row">
+              <div class="lab">Тема<span class="hint">{{period}}, {{contour}}, {{rows}}</span></div>
+              <div class="ctrl"><input class="field" id="regSubject" value="Реестр буксировок {{period}}" /></div>
+            </div>
+            <div class="row">
+              <div class="lab">Вступление</div>
+              <div class="ctrl"><textarea class="field" id="regBody" rows="3" placeholder="Текст перед таблицей реестра"></textarea></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel hist">
+          <div>
+            <h2>Журнал фиксаций и отправок</h2>
+            <div class="muted">Версия без письма ещё не отправлена. Повторная отправка пишет новый идентификатор письма к той же версии.</div>
+          </div>
+          <div class="filters" id="regFilters"></div>
+          <div class="tableWrap" style="max-height:none">
+            <table>
+              <thead>
+                <tr id="regHead"></tr>
+              </thead>
+              <tbody id="regJournalBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel previewBox" id="regPreviewPanel">
+          <strong class="previewTitle">Превью письма</strong>
+          <div class="regSubjectLine muted">Тема: <b id="regPreviewSubject">Реестр буксировок</b></div>
+          <div class="letterHead">
+            <div class="muted">Так письмо увидят получатели. Можно править прямо здесь.</div>
+            <button type="button" class="btn hidden" id="regLetterReset">Вернуть автоматическое письмо</button>
+          </div>
+          <div class="letter" id="regLetterHtml" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Превью письма реестра"></div>
+          <div class="muted hidden" id="regLetterDirtyNote">Письмо изменено: получатели увидят эту версию.</div>
+          <div class="muted" id="regExcelNote">К письму прикладывается Excel.</div>
+          <div class="regSend">
+            <div class="lab">Получатели<span class="hint">Через запятую или с новой строки</span></div>
+            <div class="ctrl">
+              <div class="chips" id="regRecipChips"></div>
+              <div class="inline">
+                <input class="field" id="regEmailDraft" placeholder="адреса через запятую или с новой строки" />
+                <button type="button" class="btn" id="regAddEmail">Добавить</button>
+              </div>
+            </div>
+            <button type="button" class="btn btnPrimary" id="regSend" disabled>Отправить с Excel</button>
+          </div>
+          <div class="muted" id="regMessage"></div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const LETTER = `<table class="letterLegend" role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:separate;border-spacing:4px 0;margin:8px 0 8px 12px;font-family:Segoe UI,Arial,sans-serif;font-size:11px;line-height:1.2;width:auto;">
+      <tr>
+        <td style="width:68px;padding:2px 4px;text-align:center;white-space:nowrap;background:#dcfce7;color:#166534;border:1px solid #86efac;">Добавлено</td>
+        <td style="width:68px;padding:2px 4px;text-align:center;white-space:nowrap;background:#fef9c3;color:#854d0e;border:1px solid #fde047;">Перенос</td>
+        <td style="width:68px;padding:2px 4px;text-align:center;white-space:nowrap;background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;">Отменено</td>
+      </tr>
+    </table>
+    <table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:calc(100% - 24px);margin:0 12px 12px;font-family:Segoe UI,Arial,sans-serif;font-size:13px;">
+      <thead>
+        <tr><th colspan="5" style="padding:8px 10px;text-align:left;background:#1f2937;color:#fff;border:1px solid #111827;">АФЛ</th></tr>
+        <tr>
+          <th style="padding:7px 8px;text-align:left;background:#f3f4f6;border:1px solid #e5e7eb;">Тип ВС</th>
+          <th style="padding:7px 8px;text-align:left;background:#f3f4f6;border:1px solid #e5e7eb;">Борт</th>
+          <th style="padding:7px 8px;text-align:left;background:#f3f4f6;border:1px solid #e5e7eb;">Работы</th>
+          <th style="padding:7px 8px;text-align:left;background:#f3f4f6;border:1px solid #e5e7eb;">Изменение</th>
+          <th style="padding:7px 8px;text-align:left;background:#f3f4f6;border:1px solid #e5e7eb;">Ранее</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td style="padding:7px 8px;border:1px solid #e5e7eb;background:#fef9c3;">A321 CEO</td>
+          <td style="padding:7px 8px;border:1px solid #e5e7eb;background:#fef9c3;font-weight:600;">RA-73721</td>
+          <td style="padding:7px 8px;border:1px solid #e5e7eb;background:#fef9c3;">C+2C</td>
+          <td style="padding:7px 8px;border:1px solid #e5e7eb;background:#fef9c3;">на 16-31.12.26</td>
+          <td style="padding:7px 8px;border:1px solid #e5e7eb;background:#fef9c3;color:#6b7280;">16-31.12.26</td>
+        </tr>
+      </tbody>
+    </table>`;
+
+    const variants = [
+      {
+        id: "tows",
+        name: "Изменение Буксировок",
+        description: "",
+        source: "tows",
+        period: "last7",
+        schedule: "trigger",
+        active: true,
+        recipients: ["kafrolov@atechnics.ru", "echurochkina@atechnics.ru"],
+        columns: ["digest.kind", "primary.h", "primary.g", "primary.k", "digest.detail", "digest.previous"],
+        last: "Отправлено 23.12.2026, 00:44"
+      },
+      {
+        id: "plan",
+        name: "Изменения плана ТО",
+        description: "тест",
+        source: "plan",
+        period: "last1",
+        schedule: "manual",
+        active: false,
+        recipients: ["tvzamyatina@atechnics.ru"],
+        columns: ["primary.h", "primary.g", "primary.k", "digest.detail", "digest.previous"],
+        last: "Отправлено 10.11.2026, 09:49"
+      }
+    ];
+
+    const history = [
+      { at: "23.12.2026, 00:44", variant: "Изменение Буксировок", status: "SENT", how: "trigger", who: "Система", to: "kafrolov@atechnics.ru, echurochkina@atechnics.ru", subject: "Изменение Буксировок", extra: "строк реестра 23 · период 22.12.2026 — 23.12.2026" },
+      { at: "23.12.2026, 00:41", variant: "Изменение Буксировок", status: "SENT", how: "trigger", who: "Система", to: "kafrolov@atechnics.ru, echurochkina@atechnics.ru", subject: "Изменение Буксировок", extra: "строк реестра 23 · период 22.12.2026 — 23.12.2026" },
+      { at: "26.11.2026, 14:11", variant: "Изменение Буксировок", status: "SENT", how: "trigger", who: "Система", to: "kafrolov@atechnics.ru, echurochkina@atechnics.ru", subject: "Изменение Буксировок", extra: "строк реестра 9 · период 19.11.2026 — 20.11.2026" },
+      { at: "25.11.2026, 12:44", variant: "Изменение Буксировок", status: "SENT", how: "trigger", who: "Система", to: "kafrolov@atechnics.ru, echurochkina@atechnics.ru", subject: "Изменение Буксировок", extra: "строк реестра 10 · период 06.11.2026 — 07.11.2026" },
+      { at: "10.11.2026, 09:49", variant: "Изменения плана ТО", status: "SENT", how: "manual", who: "admin@local.dev", to: "tvzamyatina@atechnics.ru", subject: "Изменения плана ТО", extra: "аудит 4; +0 / переносов 1 / отмен 0" },
+      { at: "09.11.2026, 18:10", variant: "Изменения плана ТО", status: "EMPTY", how: "manual", who: "admin@local.dev", to: "tvzamyatina@atechnics.ru", subject: "Изменения плана ТО", extra: "за период нет строк" },
+      { at: "08.11.2026, 11:02", variant: "Изменение Буксировок", status: "FAILED", how: "schedule", who: "Система", to: "kafrolov@atechnics.ru, echurochkina@atechnics.ru", subject: "Изменение Буксировок", extra: "SMTP недоступен" }
+    ];
+
+    const journal = [
+      { id: "4", at: "29.12.2026, 09:12", actor: "admin@local.dev", rows: 18, status: "FIXED", period: "28.12.2026 08:00 – 29.12.2026 08:00", to: "" },
+      { id: "1", at: "23.12.2026, 00:44", actor: "admin@local.dev", rows: 23, status: "SENT", period: "22.12.2026 08:00 – 23.12.2026 08:00", to: "kafrolov@atechnics.ru, echurochkina@atechnics.ru" },
+      { id: "2", at: "23.12.2026, 00:41", actor: "admin@local.dev", rows: 23, status: "SENT", period: "22.12.2026 08:00 – 23.12.2026 08:00", to: "kafrolov@atechnics.ru, echurochkina@atechnics.ru" },
+      { id: "3", at: "26.11.2026, 14:10", actor: "planner@local.dev", rows: 9, status: "SENT", period: "19.11.2026 08:00 – 20.11.2026 08:00", to: "kafrolov@atechnics.ru, echurochkina@atechnics.ru" }
+    ];
+    const regLetterSample = [
+      { hangar: "Ангар 1", seq: 1, type: "A321", tail: "RA-73733", operator: "AFL", from: "МС", to: "A1", start: "28.12.2026 10:30", occupy: "4 д", notes: "", slot: "", pos: "", reason: "", fill: "" },
+      { hangar: "Ангар 1", seq: 2, type: "320", tail: "RA-73136", operator: "AFL", from: "A1", to: "МС", start: "28.12.2026 18:00", occupy: "—", notes: "после C-check", slot: "2 д", pos: "", reason: "", fill: "#dcfce7" },
+      { hangar: "Ангар 6", seq: 1, type: "738", tail: "RA-73109", operator: "AFL", from: "МС", to: "B2", start: "29.12.2026 07:15", occupy: "1 д", notes: "", slot: "", pos: "нос в ангар", reason: "сдвиг слота", fill: "#fef3c7" }
+    ];
+
+    let selectedId = "plan";
+    const howLabel = { manual: "Вручную", schedule: "По расписанию", trigger: "По триггеру" };
+    const sourceLabel = { plan: "План ТО", tows: "Буксировки" };
+    const schedLabel = { manual: "Вручную", daily: "Каждый день · 09:00", weekly: "Пн–Пт · 09:00", monthly: "1 число · 09:00", trigger: "По триггеру" };
+
+    function current() { return variants.find((v) => v.id === selectedId); }
+
+    function variantHaystack(v) {
+      return [v.name, sourceLabel[v.source], schedLabel[v.schedule] || "Вручную", v.active ? "активна" : "пауза", `${v.recipients.length} получателей`, v.last].join(" ");
+    }
+    function renderList() {
+      const q = document.getElementById("variantQuery").value;
+      document.getElementById("railCount").textContent = String(variants.length);
+      const shown = variants.filter((v) => matchesSmartSearch(variantHaystack(v), q));
+      document.getElementById("variantList").innerHTML = shown.map((v) => `
+        <button type="button" class="vrow ${v.id === selectedId ? "on" : ""}" data-id="${v.id}" title="${sourceLabel[v.source]} · ${schedLabel[v.schedule] || "Вручную"} · ${v.recipients.length} получ. · ${v.last}">
+          <span class="dot ${v.active ? "on" : ""}"></span>
+          <span class="vname">${v.name}</span>
+          <span class="chip ${v.active ? "chipOn" : "chipOff"}">${v.active ? "Активна" : "Пауза"}</span>
+        </button>`).join("") || `<div class="variantEmpty">Ничего не найдено</div>`;
+    }
+
+    const FIELD_CATALOG = [{"key": "digest.kind", "excel": "", "group": "Изменения рассылки", "subgroup": null, "label": "Тип изменения"}, {"key": "digest.detail", "excel": "", "group": "Изменения рассылки", "subgroup": null, "label": "Изменение"}, {"key": "digest.previous", "excel": "", "group": "Изменения рассылки", "subgroup": null, "label": "Ранее"}, {"key": "digest.period", "excel": "", "group": "Изменения рассылки", "subgroup": null, "label": "Период"}, {"key": "level", "excel": "", "group": "План (Гантт)", "subgroup": null, "label": "Уровень"}, {"key": "lineBase", "excel": "", "group": "План (Гантт)", "subgroup": null, "label": "L/B"}, {"key": "layoutId", "excel": "", "group": "План (Гантт)", "subgroup": null, "label": "Вариант"}, {"key": "allowOverlap", "excel": "", "group": "План (Гантт)", "subgroup": null, "label": "Нахлёст"}, {"key": "comment", "excel": "", "group": "План (Гантт)", "subgroup": null, "label": "Комментарий"}, {"key": "primary.a", "excel": "A", "group": "Идентификация и классификация", "subgroup": null, "label": "Фюзеляж"}, {"key": "primary.b", "excel": "B", "group": "Идентификация и классификация", "subgroup": null, "label": "Год"}, {"key": "primary.c", "excel": "C", "group": "Идентификация и классификация", "subgroup": null, "label": "Месяц"}, {"key": "primary.d", "excel": "D", "group": "Идентификация и классификация", "subgroup": null, "label": "Неделя"}, {"key": "primary.e", "excel": "E", "group": "Идентификация и классификация", "subgroup": null, "label": "Заказчик"}, {"key": "primary.f", "excel": "F", "group": "Идентификация и классификация", "subgroup": null, "label": "Выполнение сторонней организацией"}, {"key": "primary.g", "excel": "G", "group": "Идентификация и классификация", "subgroup": null, "label": "Номер ВС"}, {"key": "primary.h", "excel": "H", "group": "Идентификация и классификация", "subgroup": null, "label": "Тип ВС"}, {"key": "primary.i", "excel": "I", "group": "Идентификация и классификация", "subgroup": null, "label": "Дата производства"}, {"key": "primary.j", "excel": "J", "group": "Идентификация и классификация", "subgroup": null, "label": "Лет на момент начала ПТО"}, {"key": "primary.k", "excel": "K", "group": "Идентификация и классификация", "subgroup": null, "label": "Форма ТО"}, {"key": "primary.l", "excel": "L", "group": "Идентификация и классификация", "subgroup": null, "label": "Нормализованная форма"}, {"key": "primary.m", "excel": "M", "group": "Идентификация и классификация", "subgroup": null, "label": "Нормализованная форма (подробно)"}, {"key": "primary.n", "excel": "N", "group": "Идентификация и классификация", "subgroup": null, "label": "Станция выполнения ТО"}, {"key": "primary.o", "excel": "O", "group": "Идентификация и классификация", "subgroup": null, "label": "Составная/одиночная фаза"}, {"key": "primary.p", "excel": "P", "group": "Идентификация и классификация", "subgroup": null, "label": "Слот для ТО (плановый/внеплановый)"}, {"key": "primary.q", "excel": "Q", "group": "Слот Заказчика (Первоначальный запрос) C-CHECK", "subgroup": null, "label": "Дата начала слота (План заказчика)"}, {"key": "primary.r", "excel": "R", "group": "Слот Заказчика (Первоначальный запрос) C-CHECK", "subgroup": null, "label": "Дата окончания слота (План заказчика)"}, {"key": "primary.s", "excel": "S", "group": "Слот Заказчика (Первоначальный запрос) C-CHECK", "subgroup": null, "label": "D/L"}, {"key": "primary.t", "excel": "T", "group": "Слот Заказчика (Первоначальный запрос) C-CHECK", "subgroup": null, "label": "Продолжительность слота(Дни)"}, {"key": "primary.u", "excel": "U", "group": "Слот Бюджет (Утвержденный слот) C-CHECK", "subgroup": null, "label": "Дата начала слота (План Бюджет)"}, {"key": "primary.v", "excel": "V", "group": "Слот Бюджет (Утвержденный слот) C-CHECK", "subgroup": null, "label": "Дата окончания слота (План Бюджет)"}, {"key": "primary.w", "excel": "W", "group": "Слот Бюджет (Утвержденный слот) C-CHECK", "subgroup": null, "label": "Продолжительность слота(Дни)"}, {"key": "primary.x", "excel": "X", "group": "Слот План (Согласованный слот)", "subgroup": null, "label": "Время начала слота (План)"}, {"key": "primary.y", "excel": "Y", "group": "Слот План (Согласованный слот)", "subgroup": null, "label": "Дата начала слота (План)"}, {"key": "primary.z", "excel": "Z", "group": "Слот План (Согласованный слот)", "subgroup": null, "label": "Дата окончания слота (План)"}, {"key": "primary.aa", "excel": "AA", "group": "Слот План (Согласованный слот)", "subgroup": null, "label": "Время окончания слота (План)"}, {"key": "primary.ab", "excel": "AB", "group": "Слот План (Согласованный слот)", "subgroup": null, "label": "Продолжительность слота (Дни) (План)"}, {"key": "primary.ac", "excel": "AC", "group": "Слот План (Согласованный слот)", "subgroup": null, "label": "Продолжительность слота (Часы) (План)"}, {"key": "primary.ad", "excel": "AD", "group": "Слот План (Согласованный слот)", "subgroup": null, "label": "Статус согласования"}, {"key": "primary.ae", "excel": "AE", "group": "Слот План (Согласованный слот)", "subgroup": null, "label": "Примечание"}, {"key": "primary.af", "excel": "AF", "group": "Слот План (Согласованный слот)", "subgroup": null, "label": "Номер ангара"}, {"key": "primary.ag", "excel": "AG", "group": "Слот План (Согласованный слот)", "subgroup": null, "label": "Номер МС в ангаре"}, {"key": "primary.ah", "excel": "AH", "group": "Слот План (Согласованный слот)", "subgroup": null, "label": "Подразделение"}, {"key": "primary.ai", "excel": "AI", "group": "Слот План (Согласованный слот)", "subgroup": null, "label": "Статус выполнения"}, {"key": "primary.aj", "excel": "AJ", "group": "Слот План (Согласованный слот)", "subgroup": null, "label": "II C-check (Факт)"}, {"key": "primary.ak", "excel": "AK", "group": "Слот Факт (Фактический слот)", "subgroup": null, "label": "Время начала слота (Факт)"}, {"key": "primary.al", "excel": "AL", "group": "Слот Факт (Фактический слот)", "subgroup": null, "label": "Дата начала слота (Факт)"}, {"key": "primary.am", "excel": "AM", "group": "Слот Факт (Фактический слот)", "subgroup": null, "label": "Дата окончания слота (Факт)"}, {"key": "primary.an", "excel": "AN", "group": "Слот Факт (Фактический слот)", "subgroup": null, "label": "Время окончания слота"}, {"key": "primary.ao", "excel": "AO", "group": "Слот Факт (Фактический слот)", "subgroup": null, "label": "Продолжительность слота (Дни) (Факт)"}, {"key": "primary.ap", "excel": "AP", "group": "Слот Факт (Фактический слот)", "subgroup": null, "label": "Продолжительность слота (Часы) (Факт)"}, {"key": "primary.aq", "excel": "AQ", "group": "Слот Факт (Фактический слот)", "subgroup": null, "label": "Отклонение Продолжительность Дни (Факт от Бюджета)"}, {"key": "primary.ar", "excel": "AR", "group": "Слот Факт (Фактический слот)", "subgroup": null, "label": "Причина отклонения слота (От Бюджета)"}, {"key": "primary.as", "excel": "AS", "group": "Слот Факт (Фактический слот)", "subgroup": null, "label": "Отклонение Продолжительность Дни (Факт От согласованного плана)"}, {"key": "primary.at", "excel": "AT", "group": "Слот Факт (Фактический слот)", "subgroup": null, "label": "Отклонение Продолжительность Часы (Факт От согласованного плана)"}, {"key": "primary.au", "excel": "AU", "group": "Слот Факт (Фактический слот)", "subgroup": null, "label": "Причина продления слота (От согласованного плана)"}, {"key": "primary.av", "excel": "AV", "group": "Слот Факт (Фактический слот)", "subgroup": null, "label": "Смещение слота (Факт от Бюджета)"}, {"key": "primary.aw", "excel": "AW", "group": "Слот Факт (Фактический слот)", "subgroup": null, "label": "Причина смещения слота (Факт от Бюджета)"}, {"key": "primary.ax", "excel": "AX", "group": "Плановая трудоемкость WP согласно MPS", "subgroup": null, "label": "ME"}, {"key": "primary.ay", "excel": "AY", "group": "Плановая трудоемкость WP согласно MPS", "subgroup": null, "label": "AV"}, {"key": "primary.az", "excel": "AZ", "group": "Плановая трудоемкость WP согласно MPS", "subgroup": null, "label": "INT"}, {"key": "primary.ba", "excel": "BA", "group": "Плановая трудоемкость WP согласно MPS", "subgroup": null, "label": "NDT"}, {"key": "primary.bb", "excel": "BB", "group": "Плановая трудоемкость WP согласно MPS", "subgroup": null, "label": "SHOP"}, {"key": "primary.bc", "excel": "BC", "group": "Плановая трудоемкость WP согласно MPS", "subgroup": null, "label": "CabRep"}, {"key": "primary.bd", "excel": "BD", "group": "Плановая трудоемкость WP согласно MPS", "subgroup": null, "label": "Сумма План (ч/ч)"}, {"key": "primary.be", "excel": "BE", "group": "Плановая трудоемкость WP согласно MPS", "subgroup": null, "label": "Выработка в сутки (План)"}, {"key": "primary.bf", "excel": "BF", "group": "Фактическая трудоемкость WP (завершенное)", "subgroup": null, "label": "ME"}, {"key": "primary.bg", "excel": "BG", "group": "Фактическая трудоемкость WP (завершенное)", "subgroup": null, "label": "AV"}, {"key": "primary.bh", "excel": "BH", "group": "Фактическая трудоемкость WP (завершенное)", "subgroup": null, "label": "INT"}, {"key": "primary.bi", "excel": "BI", "group": "Фактическая трудоемкость WP (завершенное)", "subgroup": null, "label": "NDT"}, {"key": "primary.bj", "excel": "BJ", "group": "Фактическая трудоемкость WP (завершенное)", "subgroup": null, "label": "SHOP"}, {"key": "primary.bk", "excel": "BK", "group": "Фактическая трудоемкость WP (завершенное)", "subgroup": null, "label": "CabRep"}, {"key": "primary.bl", "excel": "BL", "group": "Фактическая трудоемкость WP (завершенное)", "subgroup": null, "label": "Сумма Факт (ч/ч)"}, {"key": "primary.bm", "excel": "BM", "group": "Фактическая трудоемкость WP (завершенное)", "subgroup": null, "label": "Выработка в сутки (Факт)"}, {"key": "primary.bn", "excel": "BN", "group": "Фактическая трудоемкость WP (завершенное)", "subgroup": null, "label": "Отклонение от Сумма План (ч/ч)"}, {"key": "primary.bo", "excel": "BO", "group": "Фиксированная стоимость WP (План)", "subgroup": null, "label": "ME"}, {"key": "primary.bp", "excel": "BP", "group": "Фиксированная стоимость WP (План)", "subgroup": null, "label": "AV"}, {"key": "primary.bq", "excel": "BQ", "group": "Фиксированная стоимость WP (План)", "subgroup": null, "label": "INT"}, {"key": "primary.br", "excel": "BR", "group": "Фиксированная стоимость WP (План)", "subgroup": null, "label": "NDT"}, {"key": "primary.bs", "excel": "BS", "group": "Фиксированная стоимость WP (План)", "subgroup": null, "label": "SHOP"}, {"key": "primary.bt", "excel": "BT", "group": "Фиксированная стоимость WP (План)", "subgroup": null, "label": "CabRep"}, {"key": "primary.bu", "excel": "BU", "group": "Фиксированная стоимость WP (План)", "subgroup": null, "label": "TOTAL"}, {"key": "primary.bv", "excel": "BV", "group": "T&M (План)", "subgroup": null, "label": "ME"}, {"key": "primary.bw", "excel": "BW", "group": "T&M (План)", "subgroup": null, "label": "AV"}, {"key": "primary.bx", "excel": "BX", "group": "T&M (План)", "subgroup": null, "label": "INT"}, {"key": "primary.by", "excel": "BY", "group": "T&M (План)", "subgroup": null, "label": "NDT"}, {"key": "primary.bz", "excel": "BZ", "group": "T&M (План)", "subgroup": null, "label": "SHOP"}, {"key": "primary.ca", "excel": "CA", "group": "T&M (План)", "subgroup": null, "label": "CabRep"}, {"key": "primary.cb", "excel": "CB", "group": "T&M (План)", "subgroup": null, "label": "TOTAL"}, {"key": "primary.cc", "excel": "CC", "group": "Трудоемкость на обеспечение доступа (План)", "subgroup": null, "label": "ME"}, {"key": "primary.cd", "excel": "CD", "group": "Трудоемкость на обеспечение доступа (План)", "subgroup": null, "label": "AV"}, {"key": "primary.ce", "excel": "CE", "group": "Трудоемкость на обеспечение доступа (План)", "subgroup": null, "label": "INT"}, {"key": "primary.cf", "excel": "CF", "group": "Трудоемкость на обеспечение доступа (План)", "subgroup": null, "label": "NDT"}, {"key": "primary.cg", "excel": "CG", "group": "Трудоемкость на обеспечение доступа (План)", "subgroup": null, "label": "SHOP"}, {"key": "primary.ch", "excel": "CH", "group": "Трудоемкость на обеспечение доступа (План)", "subgroup": null, "label": "CabRep"}, {"key": "primary.ci", "excel": "CI", "group": "Трудоемкость на обеспечение доступа (План)", "subgroup": null, "label": "TOTAL"}, {"key": "primary.cj", "excel": "CJ", "group": "Трудоемкость на NRC (План)", "subgroup": null, "label": "ME"}, {"key": "primary.ck", "excel": "CK", "group": "Трудоемкость на NRC (План)", "subgroup": null, "label": "AV"}, {"key": "primary.cl", "excel": "CL", "group": "Трудоемкость на NRC (План)", "subgroup": null, "label": "INT"}, {"key": "primary.cm", "excel": "CM", "group": "Трудоемкость на NRC (План)", "subgroup": null, "label": "NDT"}, {"key": "primary.cn", "excel": "CN", "group": "Трудоемкость на NRC (План)", "subgroup": null, "label": "SHOP"}, {"key": "primary.co", "excel": "CO", "group": "Трудоемкость на NRC (План)", "subgroup": null, "label": "CabRep"}, {"key": "primary.cp", "excel": "CP", "group": "Трудоемкость на NRC (План)", "subgroup": null, "label": "TOTAL"}, {"key": "primary.cq", "excel": "CQ", "group": "% NRC (План)", "subgroup": null, "label": "% NRC (План)"}, {"key": "primary.cr", "excel": "CR", "group": "Трудоемкость на ADD (План)", "subgroup": null, "label": "ME"}, {"key": "primary.cs", "excel": "CS", "group": "Трудоемкость на ADD (План)", "subgroup": null, "label": "AV"}, {"key": "primary.ct", "excel": "CT", "group": "Трудоемкость на ADD (План)", "subgroup": null, "label": "INT"}, {"key": "primary.cu", "excel": "CU", "group": "Трудоемкость на ADD (План)", "subgroup": null, "label": "NDT"}, {"key": "primary.cv", "excel": "CV", "group": "Трудоемкость на ADD (План)", "subgroup": null, "label": "SHOP"}, {"key": "primary.cw", "excel": "CW", "group": "Трудоемкость на ADD (План)", "subgroup": null, "label": "CabRep"}, {"key": "primary.cx", "excel": "CX", "group": "Трудоемкость на ADD (План)", "subgroup": null, "label": "TOTAL"}, {"key": "primary.cy", "excel": "CY", "group": "Mhrs ADD (План)", "subgroup": null, "label": "Mhrs ADD (План)"}, {"key": "primary.cz", "excel": "CZ", "group": "Total (План)", "subgroup": null, "label": "Total (План)"}, {"key": "primary.da", "excel": "DA", "group": "Расчет ИТП (ME)", "subgroup": null, "label": "Расчет ИТП (ME)"}, {"key": "primary.db", "excel": "DB", "group": "Расчет ИТП (AV)", "subgroup": null, "label": "Расчет ИТП (AV)"}, {"key": "primary.dc", "excel": "DC", "group": "Расчет ИТП (ME+AV)", "subgroup": null, "label": "Расчет ИТП (ME+AV)"}, {"key": "primary.dd", "excel": "DD", "group": "Расчет ИТП (INT)", "subgroup": null, "label": "Расчет ИТП (INT)"}, {"key": "primary.de", "excel": "DE", "group": "Расчет ИТП (NDT)", "subgroup": null, "label": "Расчет ИТП (NDT)"}, {"key": "primary.df", "excel": "DF", "group": "Расчет ИТП (SHOP)", "subgroup": null, "label": "Расчет ИТП (SHOP)"}, {"key": "primary.dg", "excel": "DG", "group": "Расчет ИТП (CabRep)", "subgroup": null, "label": "Расчет ИТП (CabRep)"}, {"key": "primary.dh", "excel": "DH", "group": "Фиксированная стоимость (Факт)", "subgroup": null, "label": "ME"}, {"key": "primary.di", "excel": "DI", "group": "Фиксированная стоимость (Факт)", "subgroup": null, "label": "AV"}, {"key": "primary.dj", "excel": "DJ", "group": "Фиксированная стоимость (Факт)", "subgroup": null, "label": "INT"}, {"key": "primary.dk", "excel": "DK", "group": "Фиксированная стоимость (Факт)", "subgroup": null, "label": "NDT"}, {"key": "primary.dl", "excel": "DL", "group": "Фиксированная стоимость (Факт)", "subgroup": null, "label": "SHOP"}, {"key": "primary.dm", "excel": "DM", "group": "Фиксированная стоимость (Факт)", "subgroup": null, "label": "CabRep"}, {"key": "primary.dn", "excel": "DN", "group": "Фиксированная стоимость (Факт)", "subgroup": null, "label": "TOTAL"}, {"key": "primary.do", "excel": "DO", "group": "T&M (Факт)", "subgroup": null, "label": "ME"}, {"key": "primary.dp", "excel": "DP", "group": "T&M (Факт)", "subgroup": null, "label": "AV"}, {"key": "primary.dq", "excel": "DQ", "group": "T&M (Факт)", "subgroup": null, "label": "INT"}, {"key": "primary.dr", "excel": "DR", "group": "T&M (Факт)", "subgroup": null, "label": "NDT"}, {"key": "primary.ds", "excel": "DS", "group": "T&M (Факт)", "subgroup": null, "label": "SHOP"}, {"key": "primary.dt", "excel": "DT", "group": "T&M (Факт)", "subgroup": null, "label": "CabRep"}, {"key": "primary.du", "excel": "DU", "group": "T&M (Факт)", "subgroup": null, "label": "TOTAL"}, {"key": "primary.dv", "excel": "DV", "group": "Фактические данные NRC (Факт)", "subgroup": null, "label": "ME"}, {"key": "primary.dw", "excel": "DW", "group": "Фактические данные NRC (Факт)", "subgroup": null, "label": "AV"}, {"key": "primary.dx", "excel": "DX", "group": "Фактические данные NRC (Факт)", "subgroup": null, "label": "INT"}, {"key": "primary.dy", "excel": "DY", "group": "Фактические данные NRC (Факт)", "subgroup": null, "label": "NDT"}, {"key": "primary.dz", "excel": "DZ", "group": "Фактические данные NRC (Факт)", "subgroup": null, "label": "SHOP"}, {"key": "primary.ea", "excel": "EA", "group": "Фактические данные NRC (Факт)", "subgroup": null, "label": "CabRep"}, {"key": "primary.eb", "excel": "EB", "group": "Фактические данные NRC (Факт)", "subgroup": null, "label": "TOTAL"}, {"key": "primary.ec", "excel": "EC", "group": "% NRC (Факт)", "subgroup": null, "label": "% NRC (Факт)"}, {"key": "primary.ed", "excel": "ED", "group": "Фактические данные ADD (Факт)", "subgroup": null, "label": "ME"}, {"key": "primary.ee", "excel": "EE", "group": "Фактические данные ADD (Факт)", "subgroup": null, "label": "AV"}, {"key": "primary.ef", "excel": "EF", "group": "Фактические данные ADD (Факт)", "subgroup": null, "label": "INT"}, {"key": "primary.eg", "excel": "EG", "group": "Фактические данные ADD (Факт)", "subgroup": null, "label": "NDT"}, {"key": "primary.eh", "excel": "EH", "group": "Фактические данные ADD (Факт)", "subgroup": null, "label": "SHOP"}, {"key": "primary.ei", "excel": "EI", "group": "Фактические данные ADD (Факт)", "subgroup": null, "label": "CabRep"}, {"key": "primary.ej", "excel": "EJ", "group": "Фактические данные ADD (Факт)", "subgroup": null, "label": "TOTAL"}, {"key": "primary.ek", "excel": "EK", "group": "Mhrs ADD (Факт)", "subgroup": null, "label": "Mhrs ADD (Факт)"}, {"key": "primary.el", "excel": "EL", "group": "Total (Факт)", "subgroup": null, "label": "Total (Факт)"}, {"key": "primary.em", "excel": "EM", "group": "Отклонение", "subgroup": null, "label": "%NRC"}, {"key": "primary.en", "excel": "EN", "group": "Отклонение", "subgroup": null, "label": "ADD Mhrs"}, {"key": "primary.eo", "excel": "EO", "group": "Отклонение", "subgroup": null, "label": "Total Mhrs"}, {"key": "primary.ep", "excel": "EP", "group": "Квартал", "subgroup": null, "label": "Квартал"}, {"key": "primary.eq", "excel": "EQ", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "ME+AV", "label": "MAIN"}, {"key": "primary.er", "excel": "ER", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "ME+AV", "label": "NRC"}, {"key": "primary.es", "excel": "ES", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "ME+AV", "label": "Прирост %"}, {"key": "primary.et", "excel": "ET", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "INT", "label": "MAIN"}, {"key": "primary.eu", "excel": "EU", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "INT", "label": "NRC"}, {"key": "primary.ev", "excel": "EV", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "INT", "label": "Прирост %"}, {"key": "primary.ew", "excel": "EW", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "NDT/BORO", "label": "MAIN"}, {"key": "primary.ex", "excel": "EX", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "NDT/BORO", "label": "NRC"}, {"key": "primary.ey", "excel": "EY", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "NDT/BORO", "label": "Прирост %"}, {"key": "primary.ez", "excel": "EZ", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "SHOP", "label": "MAIN"}, {"key": "primary.fa", "excel": "FA", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "SHOP", "label": "NRC"}, {"key": "primary.fb", "excel": "FB", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "SHOP", "label": "Прирост %"}, {"key": "primary.fc", "excel": "FC", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "CabRep", "label": "MAIN"}, {"key": "primary.fd", "excel": "FD", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "CabRep", "label": "NRC"}, {"key": "primary.fe", "excel": "FE", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "CabRep", "label": "Прирост %"}, {"key": "primary.ff", "excel": "FF", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "Выработка в смену по подразделениям (Факт)", "label": "ME+AV"}, {"key": "primary.fg", "excel": "FG", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "Выработка в смену по подразделениям (Факт)", "label": "INT"}, {"key": "primary.fh", "excel": "FH", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "Выработка в смену по подразделениям (Факт)", "label": "NDT"}, {"key": "primary.fi", "excel": "FI", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "Выработка в смену по подразделениям (Факт)", "label": "SHOP"}, {"key": "primary.fj", "excel": "FJ", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "Выработка в смену по подразделениям (Факт)", "label": "CabRep"}, {"key": "primary.fk", "excel": "FK", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "Выработка в смену по подразделениям (Факт)", "label": "TOTAL"}, {"key": "primary.fl", "excel": "FL", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "Трудоемкость (ч/ч) (Факт)", "label": "Без учета SHOP"}, {"key": "primary.fm", "excel": "FM", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "Трудоемкость (ч/ч) (Факт)", "label": "С учетом SHOP"}, {"key": "primary.fn", "excel": "FN", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "Прирост % (Факт)", "label": "Без учета SHOP"}, {"key": "primary.fo", "excel": "FO", "group": "Фактическая трудоемкость по подразделениям", "subgroup": "Прирост % (Факт)", "label": "С учетом SHOP"}, {"key": "primary.fp", "excel": "FP", "group": "Трудоемкость (Бюджет)", "subgroup": null, "label": "ME"}, {"key": "primary.fq", "excel": "FQ", "group": "Трудоемкость (Бюджет)", "subgroup": null, "label": "AV"}, {"key": "primary.fr", "excel": "FR", "group": "Трудоемкость (Бюджет)", "subgroup": null, "label": "INT"}, {"key": "primary.fs", "excel": "FS", "group": "Трудоемкость (Бюджет)", "subgroup": null, "label": "NDT"}, {"key": "primary.ft", "excel": "FT", "group": "Трудоемкость (Бюджет)", "subgroup": null, "label": "SHOP"}, {"key": "primary.fu", "excel": "FU", "group": "Трудоемкость (Бюджет)", "subgroup": null, "label": "CabRep"}, {"key": "primary.fv", "excel": "FV", "group": "Трудоемкость (Бюджет)", "subgroup": null, "label": "TOTAL"}, {"key": "primary.fw", "excel": "FW", "group": "Трудоемкость (Бюджет)", "subgroup": null, "label": "Отклонение (от Total Факт) ч/ч"}, {"key": "primary.fx", "excel": "FX", "group": "Трудоемкость (Бюджет)", "subgroup": null, "label": "Номер WP (Факт)"}, {"key": "primary.fy", "excel": "FY", "group": "Скользящий график ПТО", "subgroup": null, "label": "Ключ"}, {"key": "primary.fz", "excel": "FZ", "group": "Скользящий график ПТО", "subgroup": null, "label": "Статус"}, {"key": "primary.ga", "excel": "GA", "group": "Скользящий график ПТО", "subgroup": null, "label": "1_КИПП часы"}, {"key": "primary.gb", "excel": "GB", "group": "Скользящий график ПТО", "subgroup": null, "label": "Трудоемкость итого"}, {"key": "primary.gc", "excel": "GC", "group": "Скользящий график ПТО", "subgroup": null, "label": "Сумма"}, {"key": "primary.gd", "excel": "GD", "group": "Скользящий график ПТО", "subgroup": null, "label": "Категория"}, {"key": "primary.ge", "excel": "GE", "group": "Скользящий график ПТО", "subgroup": null, "label": "Комментарии"}, {"key": "primary.gf", "excel": "GF", "group": "Анализ по A-CH", "subgroup": null, "label": "Статус"}, {"key": "primary.gg", "excel": "GG", "group": "Анализ по A-CH", "subgroup": null, "label": "Количество"}, {"key": "primary.gh", "excel": "GH", "group": "Анализ по A-CH", "subgroup": null, "label": "Программа (Факт/План)"}, {"key": "primary.gi", "excel": "GI", "group": "Слот План (Согласованный слот)", "subgroup": null, "label": "DeadLine"}];
+    const FIELD_BY_KEY = Object.fromEntries(FIELD_CATALOG.map((f) => [f.key, f]));
+    const EN_KEYS = "qwertyuiop[]asdfghjkl;'zxcvbnm,./`";
+    const RU_KEYS = "йцукенгшщзхъфывапролджэячсмитьбю.ё";
+    function fold(value) { return String(value || "").toLocaleLowerCase("ru-RU").replace(/ё/g, "е").trim(); }
+    function swapLayout(value) {
+      let out = "";
+      for (const ch of value) {
+        const lower = ch.toLocaleLowerCase("ru-RU");
+        const en = EN_KEYS.indexOf(lower);
+        if (en >= 0) { out += RU_KEYS[en] ?? ch; continue; }
+        const ru = RU_KEYS.indexOf(lower);
+        if (ru >= 0) { out += EN_KEYS[ru] ?? ch; continue; }
+        out += ch;
+      }
+      return out;
+    }
+    function haystackOf(value) { return fold(value).replace(/[_./@+-]+/g, " "); }
+    function matchesSmartSearch(haystack, query) {
+      const tokens = fold(query).split(/[\s,;]+/).filter(Boolean);
+      if (!tokens.length) return true;
+      const hay = haystackOf(haystack);
+      return tokens.every((token) => {
+        const direct = haystackOf(token);
+        if (hay.includes(direct)) return true;
+        const swapped = haystackOf(swapLayout(token));
+        return Boolean(swapped) && hay.includes(swapped);
+      });
+    }
+    function fieldHaystack(f) {
+      return [f.label, f.group, f.subgroup, f.excel, f.key].filter(Boolean).join(" ");
+    }
+    function fieldLabel(key) { return FIELD_BY_KEY[key]?.label || key; }
+    function visibleFields() {
+      const q = document.getElementById("colSearch").value;
+      return FIELD_CATALOG.filter((f) => matchesSmartSearch(fieldHaystack(f), q));
+    }
+
+    function renderCols() {
+      const v = current();
+      document.getElementById("colChips").innerHTML = v.columns.map((c, i) => `
+        <span class="mailChip">${fieldLabel(c)}
+          <button type="button" data-move="${i}" data-dir="-1" ${i === 0 ? "disabled" : ""}>↑</button>
+          <button type="button" data-move="${i}" data-dir="1" ${i === v.columns.length - 1 ? "disabled" : ""}>↓</button>
+          <button type="button" data-del="${i}" ${v.columns.length <= 1 ? "disabled" : ""}>×</button>
+        </span>`).join("");
+      renderFieldList();
+    }
+
+    function renderFieldList() {
+      const selected = new Set(current().columns);
+      const fields = visibleFields();
+      document.getElementById("colCount").textContent = `${current().columns.length} выбрано · ${fields.length} из ${FIELD_CATALOG.length}`;
+      if (!fields.length) {
+        document.getElementById("colList").innerHTML = `<div class="muted" style="padding:10px">По этому запросу полей нет.</div>`;
+        return;
+      }
+      let html = "";
+      let group = null;
+      for (const f of fields) {
+        if (f.group !== group) {
+          group = f.group;
+          html += `<div class="fieldGroup">${group}</div>`;
+        }
+        const on = selected.has(f.key);
+        html += `<label class="fieldOpt ${on ? "on" : ""}">
+          <input type="checkbox" data-key="${f.key}" ${on ? "checked" : ""} />
+          <span>${f.label}</span>
+          <small>${f.excel || ""}</small>
+        </label>`;
+      }
+      document.getElementById("colList").innerHTML = html;
+    }
+
+    function renderRecipients() {
+      const v = current();
+      document.getElementById("recipChips").innerHTML = v.recipients.length
+        ? v.recipients.map((email) => `<span class="mailChip">${email}<button type="button" data-email="${email}">×</button></span>`).join("")
+        : `<span class="muted">Пока никого нет — добавьте адрес ниже.</span>`;
+    }
+
+    function applyVariant() {
+      const v = current();
+      document.getElementById("objTitle").textContent = v.name;
+      document.getElementById("name").value = v.name;
+      document.getElementById("desc").value = v.description;
+      document.getElementById("objStatus").textContent = v.active ? "Активна" : "Пауза";
+      document.getElementById("objStatus").className = "chip " + (v.active ? "chipOn" : "chipOff");
+      document.getElementById("objMeta").textContent = `${sourceLabel[v.source]} · ${schedLabel[v.schedule] || "Вручную"} · ${v.recipients.length} получ. · ${v.last}`;
+      document.querySelectorAll("#sourceSeg button").forEach((b) => b.classList.toggle("on", b.dataset.source === v.source));
+      document.querySelectorAll("#periodSeg button").forEach((b) => b.classList.toggle("on", b.dataset.period === v.period));
+      document.getElementById("customDates").classList.toggle("hidden", v.period !== "custom");
+      const plan = v.source === "plan";
+      ["planOnlyOrigins", "planOnlyAuthor", "planOnlyCols", "planOnlyNote"].forEach((id) => {
+        document.getElementById(id).classList.toggle("hidden", !plan);
+      });
+      document.getElementById("previewHint").textContent = plan
+        ? "Для «вчера» в контуре есть 1 перенос."
+        : "Письмо строится из зафиксированного реестра и Excel.";
+      const scheduled = v.schedule === "daily" || v.schedule === "weekly" || v.schedule === "monthly";
+      document.querySelectorAll("#schedSeg button").forEach((b) => {
+        const on = scheduled ? b.dataset.sched === "daily" : b.dataset.sched === v.schedule;
+        b.classList.toggle("on", on);
+      });
+      document.getElementById("schedDetails").classList.toggle("hidden", !scheduled);
+      document.getElementById("activeSwitch").classList.toggle("on", v.active);
+      document.getElementById("activeSwitch").setAttribute("aria-pressed", String(v.active));
+      document.getElementById("activeLabel").textContent = v.active ? "Вариант активен" : "Вариант на паузе";
+      document.getElementById("previewPanel").classList.add("hidden");
+      renderCols();
+      renderRecipients();
+      renderList();
+    }
+
+    function setTab(tab) {
+      document.querySelectorAll(".tab").forEach((b) => {
+        const on = b.dataset.tab === tab;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", String(on));
+      });
+      document.getElementById("pane-variants").classList.toggle("hidden", tab !== "variants");
+      document.getElementById("pane-history").classList.toggle("hidden", tab !== "history");
+      document.getElementById("pane-registry").classList.toggle("hidden", tab !== "registry");
+    }
+
+    function setStep(step) {
+      document.querySelectorAll(".step").forEach((b) => b.classList.toggle("on", b.dataset.step === step));
+      ["what", "when", "who"].forEach((id) => document.getElementById("step-" + id).classList.toggle("hidden", id !== step));
+    }
+
+    const histStatusLabel = { SENT: "Отправлено", EMPTY: "Пусто", FAILED: "Ошибка" };
+    const histFilters = { period: [], status: [], how: [], who: [], to: [] };
+    const histSortOriginal = { key: "at", dir: "desc" };
+    let histSort = { ...histSortOriginal };
+    let histSortClicks = 0;
+    let histFilterOpen = "";
+    const histFilterDefs = [
+      { key: "period", label: "Период отправки", search: "Найти дату" },
+      { key: "status", label: "Статус", search: "Найти статус" },
+      { key: "how", label: "Как", search: "Найти способ" },
+      { key: "who", label: "Кто", search: "Найти автора" },
+      { key: "to", label: "Кому", search: "Найти адрес" }
+    ];
+    function histDay(at) { return String(at).split(",")[0].trim(); }
+    function histStamp(at) {
+      const m = String(at).match(/(\d{2})\.(\d{2})\.(\d{4}),\s*(\d{2}):(\d{2})/);
+      return m ? Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]) : 0;
+    }
+    function histRecipients(row) { return String(row.to || "").split(",").map((x) => x.trim()).filter(Boolean); }
+    function histOptionLabel(key, id) {
+      if (key === "status") return histStatusLabel[id] || id;
+      if (key === "how") return howLabel[id] || id;
+      return id;
+    }
+    function histMatches(row, skip) {
+      if (skip !== "period" && histFilters.period.length && !histFilters.period.includes(histDay(row.at))) return false;
+      if (skip !== "status" && histFilters.status.length && !histFilters.status.includes(row.status)) return false;
+      if (skip !== "how" && histFilters.how.length && !histFilters.how.includes(row.how)) return false;
+      if (skip !== "who" && histFilters.who.length && !histFilters.who.includes(row.who)) return false;
+      if (skip !== "to" && histFilters.to.length && !histRecipients(row).some((email) => histFilters.to.includes(email))) return false;
+      return true;
+    }
+    function histOptions(key) {
+      const rows = history.filter((r) => histMatches(r, key));
+      let ids = [];
+      if (key === "period") ids = [...new Set(rows.map((r) => histDay(r.at)))];
+      else if (key === "status") ids = ["SENT", "EMPTY", "FAILED"].filter((id) => rows.some((r) => r.status === id));
+      else if (key === "how") ids = ["manual", "schedule", "trigger"].filter((id) => rows.some((r) => r.how === id));
+      else if (key === "who") ids = [...new Set(rows.map((r) => r.who))];
+      else ids = [...new Set(rows.flatMap(histRecipients))];
+      histFilters[key].forEach((id) => { if (!ids.includes(id)) ids.push(id); });
+      return ids.map((id) => ({ id, label: histOptionLabel(key, id) }));
+    }
+    function histFilterLabel(key) {
+      const selected = histFilters[key];
+      if (!selected.length) return "все";
+      if (selected.length === 1) return histOptionLabel(key, selected[0]);
+      return selected.length + " выбрано";
+    }
+    function histStatusCell(row) {
+      return `<span class="histStatus" data-tip="${histStatusLabel[row.status]}" aria-label="${histStatusLabel[row.status]}"><span class="histDot ${row.status}"></span></span>`;
+    }
+    function renderHistFilters() {
+      document.getElementById("histFilters").innerHTML = histFilterDefs.map((def) => {
+        const options = histOptions(def.key);
+        const selected = new Set(histFilters[def.key]);
+        const open = histFilterOpen === def.key;
+        return `<label class="histFilter ${selected.size ? "on" : ""}"><span>${def.label}</span>
+          <div class="msd ${selected.size ? "on" : ""}" data-filter="${def.key}">
+            <button type="button" class="msdBtn" data-toggle="${def.key}" aria-expanded="${open}">
+              <span class="msdBtnText">${histFilterLabel(def.key)}</span><span class="msdChevron">${open ? "▴" : "▾"}</span>
+            </button>
+            ${open ? `<div class="msdPanel">
+              <div class="msdPanelHeader">
+                <div class="msdActions">
+                  <button type="button" data-all="${def.key}">Выбрать все</button>
+                  <button type="button" data-clear="${def.key}">Сбросить</button>
+                </div>
+                <div class="msdSearch"><input data-search="${def.key}" placeholder="${def.search}" /></div>
+              </div>
+              <div data-options="${def.key}">${options.map((o) => `
+                <label class="msdOption" data-hay="${o.label}">
+                  <input type="checkbox" data-opt="${def.key}" value="${o.id}" ${selected.has(o.id) ? "checked" : ""} />
+                  <span class="msdOptionText">${o.label}</span>
+                  <span class="msdOptionActions">
+                    <button type="button" data-only="${def.key}" data-id="${o.id}">${selected.size === 1 && selected.has(o.id) ? "Кроме" : "Только"}</button>
+                  </span>
+                </label>`).join("")}</div>
+            </div>` : ""}
+          </div>
+        </label>`;
+      }).join("") + `<button type="button" class="btn" id="histReset">Сбросить</button>`;
+    }
+    function renderHistory() {
+      renderHistFilters();
+      const cols = [
+        { key: "status", label: "Статус" },
+        { key: "at", label: "Когда (МСК)" },
+        { key: "variant", label: "Вариант" },
+        { key: "how", label: "Как" },
+        { key: "who", label: "Кто" },
+        { key: "to", label: "Кому" }
+      ];
+      document.getElementById("histHead").innerHTML = cols.map((c) => {
+        const mark = histSort.key === c.key ? (histSort.dir === "asc" ? "↑" : "↓") : "";
+        return `<th><button type="button" data-sort="${c.key}">${c.label}${mark ? ` <span class="sortMark">${mark}</span>` : ""}</button></th>`;
+      }).join("");
+      const rows = history.filter((r) => histMatches(r)).slice().sort((a, b) => {
+        const dir = histSort.dir === "asc" ? 1 : -1;
+        if (histSort.key === "at") return (histStamp(a.at) - histStamp(b.at)) * dir;
+        const av = histSort.key === "status" ? histStatusLabel[a.status] : histSort.key === "how" ? howLabel[a.how] : a[histSort.key];
+        const bv = histSort.key === "status" ? histStatusLabel[b.status] : histSort.key === "how" ? howLabel[b.how] : b[histSort.key];
+        return String(av).localeCompare(String(bv), "ru") * dir;
+      });
+      document.getElementById("histBody").innerHTML = rows.map((r) => `
+        <tr>
+          <td>${histStatusCell(r)}</td>
+          <td>${r.at}<div class="muted">${r.extra}</div></td>
+          <td>${r.variant}</td>
+          <td>${howLabel[r.how]}</td>
+          <td>${r.who}</td>
+          <td class="muted">${r.to}</td>
+        </tr>`).join("") || `<tr><td colspan="6" class="muted">Пока не было отправок по выбранным фильтрам.</td></tr>`;
+    }
+
+    const regStatusLabel = { SENT: "Отправлен", FIXED: "Только фиксация" };
+    const regFilters = { period: [], status: [], who: [], to: [] };
+    const regSortOriginal = { key: "at", dir: "desc" };
+    let regSort = { ...regSortOriginal };
+    let regSortClicks = 0;
+    let regFilterOpen = "";
+    let regSelectedId = journal[0]?.id || "";
+    let regRecipients = [];
+    let regLetterDirty = false;
+    let regLetterVersion = "";
+    const regFilterDefs = [
+      { key: "period", label: "Период фиксации", search: "Найти дату" },
+      { key: "status", label: "Статус", search: "Найти статус" },
+      { key: "who", label: "Кто", search: "Найти автора" },
+      { key: "to", label: "Кому", search: "Найти адрес" }
+    ];
+    function parseEmails(raw) {
+      return [...new Set(String(raw || "").split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter((x) => x.includes("@")))];
+    }
+    function regRecipientsOf(row) { return String(row.to || "").split(",").map((x) => x.trim()).filter(Boolean); }
+    function regMatches(row, skip) {
+      if (skip !== "period" && regFilters.period.length && !regFilters.period.includes(histDay(row.at))) return false;
+      if (skip !== "status" && regFilters.status.length && !regFilters.status.includes(row.status)) return false;
+      if (skip !== "who" && regFilters.who.length && !regFilters.who.includes(row.actor)) return false;
+      if (skip !== "to" && regFilters.to.length && !regRecipientsOf(row).some((email) => regFilters.to.includes(email))) return false;
+      return true;
+    }
+    function regOptions(key) {
+      const rows = journal.filter((r) => regMatches(r, key));
+      let ids = [];
+      if (key === "period") ids = [...new Set(rows.map((r) => histDay(r.at)))];
+      else if (key === "status") ids = ["SENT", "FIXED"].filter((id) => rows.some((r) => r.status === id));
+      else if (key === "who") ids = [...new Set(rows.map((r) => r.actor))];
+      else ids = [...new Set(rows.flatMap(regRecipientsOf))];
+      regFilters[key].forEach((id) => { if (!ids.includes(id)) ids.push(id); });
+      return ids.map((id) => ({ id, label: key === "status" ? (regStatusLabel[id] || id) : id }));
+    }
+    function regFilterLabel(key) {
+      const selected = regFilters[key];
+      if (!selected.length) return "все";
+      if (selected.length === 1) return key === "status" ? (regStatusLabel[selected[0]] || selected[0]) : selected[0];
+      return selected.length + " выбрано";
+    }
+    function renderRegFilters() {
+      document.getElementById("regFilters").innerHTML = regFilterDefs.map((def) => {
+        const options = regOptions(def.key);
+        const selected = new Set(regFilters[def.key]);
+        const open = regFilterOpen === def.key;
+        return `<label class="histFilter ${selected.size ? "on" : ""}"><span>${def.label}</span>
+          <div class="msd ${selected.size ? "on" : ""}" data-filter="${def.key}">
+            <button type="button" class="msdBtn" data-toggle="${def.key}" aria-expanded="${open}">
+              <span class="msdBtnText">${regFilterLabel(def.key)}</span><span class="msdChevron">${open ? "▴" : "▾"}</span>
+            </button>
+            ${open ? `<div class="msdPanel">
+              <div class="msdPanelHeader">
+                <div class="msdActions">
+                  <button type="button" data-all="${def.key}">Выбрать все</button>
+                  <button type="button" data-clear="${def.key}">Сбросить</button>
+                </div>
+                <div class="msdSearch"><input data-search="${def.key}" placeholder="${def.search}" /></div>
+              </div>
+              <div data-options="${def.key}">${options.map((o) => `
+                <label class="msdOption" data-hay="${o.label}">
+                  <input type="checkbox" data-opt="${def.key}" value="${o.id}" ${selected.has(o.id) ? "checked" : ""} />
+                  <span class="msdOptionText">${o.label}</span>
+                  <span class="msdOptionActions">
+                    <button type="button" data-only="${def.key}" data-id="${o.id}">${selected.size === 1 && selected.has(o.id) ? "Кроме" : "Только"}</button>
+                  </span>
+                </label>`).join("")}</div>
+            </div>` : ""}
+          </div>
+        </label>`;
+      }).join("") + `<button type="button" class="btn" id="regReset">Сбросить</button>`;
+    }
+    function renderRegRecipients() {
+      document.getElementById("regRecipChips").innerHTML = regRecipients.map((email) => `
+        <span class="mailChip">${email}<button type="button" data-reg-del="${email}" aria-label="Убрать ${email}">×</button></span>`).join("");
+    }
+    function renderRegistry() {
+      renderRegFilters();
+      const cols = [
+        { key: "pick", label: "" },
+        { key: "status", label: "Статус" },
+        { key: "at", label: "Когда (МСК)" },
+        { key: "actor", label: "Кто" },
+        { key: "rows", label: "Строк" },
+        { key: "period", label: "Период" },
+        { key: "to", label: "Кому" }
+      ];
+      document.getElementById("regHead").innerHTML = cols.map((c) => {
+        if (c.key === "pick") return `<th class="regPick"></th>`;
+        const mark = regSort.key === c.key ? (regSort.dir === "asc" ? "↑" : "↓") : "";
+        return `<th><button type="button" data-reg-sort="${c.key}">${c.label}${mark ? ` <span class="sortMark">${mark}</span>` : ""}</button></th>`;
+      }).join("");
+      const rows = journal.filter((r) => regMatches(r)).slice().sort((a, b) => {
+        const dir = regSort.dir === "asc" ? 1 : -1;
+        if (regSort.key === "at") return (histStamp(a.at) - histStamp(b.at)) * dir;
+        if (regSort.key === "rows") return (a.rows - b.rows) * dir;
+        const av = regSort.key === "status" ? regStatusLabel[a.status] : a[regSort.key];
+        const bv = regSort.key === "status" ? regStatusLabel[b.status] : b[regSort.key];
+        return String(av || "").localeCompare(String(bv || ""), "ru") * dir;
+      });
+      document.getElementById("regJournalBody").innerHTML = rows.map((r) => `
+        <tr class="regRow ${r.id === regSelectedId ? "on" : ""}" data-reg-id="${r.id}">
+          <td class="regPick"><input type="radio" name="towSend" value="${r.id}" ${r.id === regSelectedId ? "checked" : ""} aria-label="Выбрать версию ${r.at}" /></td>
+          <td><span class="histStatus" data-tip="${regStatusLabel[r.status]}" aria-label="${regStatusLabel[r.status]}"><span class="histDot ${r.status}"></span></span></td>
+          <td>${r.at}</td>
+          <td>${r.actor}</td>
+          <td>${r.rows}</td>
+          <td class="muted">${r.period}</td>
+          <td class="muted">${r.to || "—"}</td>
+        </tr>`).join("") || `<tr><td colspan="7" class="muted">Зафиксированных версий по выбранным фильтрам нет.</td></tr>`;
+      document.getElementById("regSend").disabled = !regSelectedId;
+      renderRegRecipients();
+      renderRegLetter();
+    }
+    function fillRegTemplate(template, row) {
+      return String(template || "").replace(/\{\{\s*(period|contour|rows)\s*\}\}/g, (_m, key) => ({
+        period: row.period,
+        contour: "Рабочий контур",
+        rows: String(row.rows)
+      }[key] || ""));
+    }
+    function setRegLetterDirty(next) {
+      regLetterDirty = next;
+      document.getElementById("regLetterReset").classList.toggle("hidden", !next);
+      document.getElementById("regLetterDirtyNote").classList.toggle("hidden", !next);
+    }
+    function renderRegLetter(force) {
+      const row = journal.find((item) => item.id === regSelectedId);
+      const panel = document.getElementById("regPreviewPanel");
+      if (!row) {
+        panel.classList.add("hidden");
+        return;
+      }
+      panel.classList.remove("hidden");
+      const subject = fillRegTemplate(document.getElementById("regSubject").value.trim() || "Реестр буксировок {{period}}", row);
+      document.getElementById("regPreviewSubject").textContent = subject;
+      document.getElementById("regExcelNote").textContent = `К письму прикладывается Excel, строк ${row.rows}.`;
+      if (regLetterDirty && !force && regLetterVersion === row.id) return;
+      if (regLetterVersion !== row.id) setRegLetterDirty(false);
+      regLetterVersion = row.id;
+      const intro = fillRegTemplate(document.getElementById("regBody").value.trim(), row);
+      const cols = ["№", "Тип ВС", "Бортовой номер", "Оператор", "Откуда (с МС)", "Куда (на МС)", "Плановое время начала буксировки (мск)", "Требуемая продолжительность занятия МС", "Примечание", "Продолжительность слотов ТО", "Позиция", "Причина изменения времени начала буксировки (<60 мин)"];
+      const cell = (value, fill) => `<td style="padding:8px 10px;text-align:center;border:1px solid #e5e7eb;${fill ? `background:${fill};` : ""}">${escapeHtml(value || "—")}</td>`;
+      let lastHangar = "";
+      const body = regLetterSample.map((item) => {
+        const band = item.hangar !== lastHangar
+          ? `<tr><td colspan="12" style="padding:8px 10px;background:#ffd966;color:#0f172a;font-weight:600;text-align:center;border:1px solid #e5e7eb;">${escapeHtml(item.hangar)}</td></tr>`
+          : "";
+        lastHangar = item.hangar;
+        return band + `<tr>${[item.seq, item.type, item.tail, item.operator, item.from, item.to, item.start, item.occupy, item.notes, item.slot, item.pos, item.reason].map((v) => cell(v, item.fill)).join("")}</tr>`;
+      }).join("");
+      const preface = intro
+        ? `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.45;white-space:pre-wrap;color:#0f172a;margin-bottom:12px;">${escapeHtml(intro)}</div>`
+        : "";
+      document.getElementById("regLetterHtml").innerHTML = `${preface}
+        <div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.45;color:#0f172a;">Реестр буксировок</div>
+        <div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.45;color:#0f172a;">Период: ${escapeHtml(row.period)}</div>
+        <div style="height:12px"></div>
+        <table style="border-collapse:collapse;font-family:Segoe UI,Arial,sans-serif;font-size:13px;">
+          <thead><tr>${cols.map((title) => `<th style="padding:8px 10px;text-align:center;background:#f3f4f6;border:1px solid #e5e7eb;">${escapeHtml(title)}</th>`).join("")}</tr></thead>
+          <tbody>${body}</tbody>
+        </table>`;
+      if (force) setRegLetterDirty(false);
+    }
+    function addRegRecipients() {
+      const next = parseEmails(document.getElementById("regEmailDraft").value);
+      if (!next.length) return;
+      regRecipients = [...new Set([...regRecipients, ...next])];
+      document.getElementById("regEmailDraft").value = "";
+      renderRegRecipients();
+    }
+
+    let letterDirty = false;
+    function escapeHtml(value) {
+      return String(value || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+    function setLetterDirty(next) {
+      letterDirty = next;
+      document.getElementById("letterReset").classList.toggle("hidden", !next);
+      document.getElementById("letterDirtyNote").classList.toggle("hidden", !next);
+    }
+    function renderLetter() {
+      if (letterDirty) return;
+      const note = document.getElementById("letterNote").value.trim();
+      const picked = document.getElementById("rowPick").checked;
+      const head = note ? `<div class="letterNoteLine">${escapeHtml(note)}</div>` : "";
+      const body = picked ? LETTER : `<div class="muted letterEmpty">В письме нет выбранных строк.</div>`;
+      document.getElementById("letterHtml").innerHTML = head + body;
+      setLetterDirty(false);
+    }
+    renderLetter();
+    document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
+    document.querySelectorAll(".step").forEach((b) => b.addEventListener("click", () => setStep(b.dataset.step)));
+    document.getElementById("variantList").addEventListener("click", (e) => {
+      const row = e.target.closest(".vrow");
+      if (!row) return;
+      selectedId = row.dataset.id;
+      applyVariant();
+    });
+    document.getElementById("variantQuery").addEventListener("input", renderList);
+    document.getElementById("sourceSeg").addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      current().source = b.dataset.source;
+      applyVariant();
+    });
+    document.getElementById("periodSeg").addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      current().period = b.dataset.period;
+      applyVariant();
+    });
+    document.getElementById("schedSeg").addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      current().schedule = b.dataset.sched;
+      applyVariant();
+    });
+    document.getElementById("freqSeg").addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      document.querySelectorAll("#freqSeg button").forEach((x) => x.classList.toggle("on", x === b));
+      document.getElementById("weekdays").classList.toggle("hidden", b.dataset.freq !== "weekly");
+      document.getElementById("monthDay").classList.toggle("hidden", b.dataset.freq !== "monthly");
+      current().schedule = b.dataset.freq;
+    });
+    document.getElementById("weekdays").addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (b) b.classList.toggle("on");
+    });
+    document.getElementById("originPreset").addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      document.querySelectorAll("#originPreset button").forEach((x) => x.classList.toggle("on", x === b));
+      const map = { manual: ["manual"], nosys: ["manual", "import", "mass", "sandbox"], all: ["manual", "import", "mass", "sandbox", "system"] };
+      document.querySelectorAll("#originChecks input").forEach((inp) => {
+        inp.checked = map[b.dataset.preset].includes(inp.dataset.origin);
+        inp.parentElement.classList.toggle("on", inp.checked);
+      });
+    });
+    document.getElementById("originChecks").addEventListener("change", (e) => {
+      e.target.parentElement.classList.toggle("on", e.target.checked);
+    });
+    document.getElementById("authorSeg").addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      document.querySelectorAll("#authorSeg button").forEach((x) => x.classList.toggle("on", x === b));
+    });
+    document.getElementById("colSearch").addEventListener("input", renderFieldList);
+    document.getElementById("colSearch").addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      const first = visibleFields()[0];
+      if (!first) return;
+      if (!current().columns.includes(first.key)) current().columns.push(first.key);
+      renderCols();
+    });
+    document.getElementById("colList").addEventListener("change", (e) => {
+      const key = e.target.dataset.key;
+      if (!key) return;
+      const cols = current().columns;
+      if (e.target.checked) {
+        if (!cols.includes(key)) cols.push(key);
+      } else if (cols.length > 1) {
+        current().columns = cols.filter((x) => x !== key);
+      } else {
+        e.target.checked = true;
+      }
+      renderCols();
+    });
+    document.getElementById("colPickVisible").addEventListener("click", () => {
+      const cols = current().columns;
+      visibleFields().forEach((f) => { if (!cols.includes(f.key)) cols.push(f.key); });
+      renderCols();
+    });
+    document.getElementById("colClear").addEventListener("click", () => {
+      current().columns = current().columns.slice(0, 1);
+      renderCols();
+    });
+    document.getElementById("colChips").addEventListener("click", (e) => {
+      const v = current();
+      if (e.target.dataset.del != null) v.columns.splice(Number(e.target.dataset.del), 1);
+      if (e.target.dataset.move != null) {
+        const i = Number(e.target.dataset.move);
+        const j = i + Number(e.target.dataset.dir);
+        if (j < 0 || j >= v.columns.length) return;
+        [v.columns[i], v.columns[j]] = [v.columns[j], v.columns[i]];
+      }
+      renderCols();
+    });
+    document.getElementById("recipChips").addEventListener("click", (e) => {
+      const email = e.target.dataset.email;
+      if (!email) return;
+      current().recipients = current().recipients.filter((x) => x !== email);
+      renderRecipients();
+      renderList();
+    });
+    document.getElementById("addEmail").addEventListener("click", () => {
+      const email = document.getElementById("emailDraft").value.trim().toLowerCase();
+      if (!email.includes("@")) return;
+      if (!current().recipients.includes(email)) current().recipients.push(email);
+      document.getElementById("emailDraft").value = "";
+      renderRecipients();
+      applyVariant();
+    });
+    document.getElementById("activeSwitch").addEventListener("click", () => {
+      current().active = !current().active;
+      applyVariant();
+    });
+    document.getElementById("previewBtn").addEventListener("click", () => {
+      setLetterDirty(false);
+      renderLetter();
+      document.getElementById("previewPanel").classList.remove("hidden");
+      document.getElementById("previewPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+    document.getElementById("pickAll").addEventListener("change", (e) => {
+      document.getElementById("rowPick").checked = e.target.checked;
+      renderLetter();
+    });
+    document.getElementById("rowPick").addEventListener("change", renderLetter);
+    document.getElementById("letterNote").addEventListener("input", renderLetter);
+    document.getElementById("letterHtml").addEventListener("input", () => setLetterDirty(true));
+    document.getElementById("letterReset").addEventListener("click", () => {
+      setLetterDirty(false);
+      renderLetter();
+    });
+    document.getElementById("saveBtn").addEventListener("click", () => {
+      current().name = document.getElementById("name").value.trim() || current().name;
+      current().description = document.getElementById("desc").value;
+      document.getElementById("savedNote").classList.remove("hidden");
+      applyVariant();
+    });
+    document.getElementById("sendBtn").addEventListener("click", () => {
+      document.getElementById("sendMenu").classList.toggle("open");
+    });
+    document.getElementById("newVariant").addEventListener("click", () => {
+      const id = "n" + Date.now();
+      variants.unshift({
+        id, name: "Рассылка " + (variants.length + 1), description: "", source: "plan",
+        period: "last7", schedule: "manual", active: true, recipients: [],
+        columns: ["digest.kind", "primary.h", "primary.g", "primary.k", "digest.detail", "digest.previous"],
+        last: "ещё не отправлялась"
+      });
+      selectedId = id;
+      setTab("variants");
+      applyVariant();
+    });
+    document.getElementById("histFilters").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const toggle = e.target.closest("[data-toggle]");
+      if (toggle) {
+        histFilterOpen = histFilterOpen === toggle.dataset.toggle ? "" : toggle.dataset.toggle;
+        renderHistory();
+        const input = document.querySelector(`[data-search="${histFilterOpen}"]`);
+        if (input) input.focus();
+        return;
+      }
+      const all = e.target.closest("[data-all]");
+      if (all) {
+        histFilters[all.dataset.all] = histOptions(all.dataset.all).map((o) => o.id);
+        renderHistory();
+        return;
+      }
+      const clear = e.target.closest("[data-clear]");
+      if (clear) {
+        histFilters[clear.dataset.clear] = [];
+        renderHistory();
+        return;
+      }
+      const only = e.target.closest("[data-only]");
+      if (only) {
+        e.preventDefault();
+        const key = only.dataset.only;
+        const id = only.dataset.id;
+        const onlyThis = histFilters[key].length === 1 && histFilters[key][0] === id;
+        histFilters[key] = onlyThis ? histOptions(key).map((o) => o.id).filter((x) => x !== id) : [id];
+        renderHistory();
+        return;
+      }
+      if (e.target.id === "histReset") {
+        Object.keys(histFilters).forEach((key) => { histFilters[key] = []; });
+        histFilterOpen = "";
+        renderHistory();
+      }
+    });
+    document.getElementById("histFilters").addEventListener("change", (e) => {
+      const box = e.target.closest("[data-opt]");
+      if (!box) return;
+      const key = box.dataset.opt;
+      const next = new Set(histFilters[key]);
+      if (box.checked) next.add(box.value);
+      else next.delete(box.value);
+      histFilters[key] = [...next];
+      renderHistory();
+    });
+    document.getElementById("histFilters").addEventListener("input", (e) => {
+      const input = e.target.closest("[data-search]");
+      if (!input) return;
+      const q = input.value;
+      document.querySelectorAll(`[data-options="${input.dataset.search}"] .msdOption`).forEach((row) => {
+        row.style.display = matchesSmartSearch(row.dataset.hay, q) ? "" : "none";
+      });
+    });
+    document.getElementById("histHead").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-sort]");
+      if (!btn) return;
+      const key = btn.dataset.sort;
+      if (histSortClicks === 0) {
+        histSortClicks = 1;
+        histSort = { key, dir: "asc" };
+      } else if (histSort.key !== key) {
+        histSortClicks = 1;
+        histSort = { key, dir: key === "at" ? "desc" : "asc" };
+      } else if (histSortClicks === 1) {
+        histSortClicks = 2;
+        histSort = { key, dir: histSort.dir === "asc" ? "desc" : "asc" };
+      } else {
+        histSortClicks = 0;
+        histSort = { ...histSortOriginal };
+      }
+      renderHistory();
+    });
+    document.addEventListener("click", (e) => {
+      if (histFilterOpen && !e.target.closest("#histFilters")) {
+        histFilterOpen = "";
+        renderHistory();
+      }
+      if (regFilterOpen && !e.target.closest("#regFilters")) {
+        regFilterOpen = "";
+        renderRegistry();
+      }
+    });
+    document.getElementById("regSave").addEventListener("click", () => {
+      document.getElementById("regSavedNote").classList.remove("hidden");
+    });
+    document.getElementById("regFilters").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const toggle = e.target.closest("[data-toggle]");
+      if (toggle) {
+        regFilterOpen = regFilterOpen === toggle.dataset.toggle ? "" : toggle.dataset.toggle;
+        renderRegistry();
+        const input = document.querySelector(`#regFilters [data-search="${regFilterOpen}"]`);
+        if (input) input.focus();
+        return;
+      }
+      const all = e.target.closest("[data-all]");
+      if (all) {
+        regFilters[all.dataset.all] = regOptions(all.dataset.all).map((o) => o.id);
+        renderRegistry();
+        return;
+      }
+      const clear = e.target.closest("[data-clear]");
+      if (clear) {
+        regFilters[clear.dataset.clear] = [];
+        renderRegistry();
+        return;
+      }
+      const only = e.target.closest("[data-only]");
+      if (only) {
+        e.preventDefault();
+        const key = only.dataset.only;
+        const id = only.dataset.id;
+        const onlyThis = regFilters[key].length === 1 && regFilters[key][0] === id;
+        regFilters[key] = onlyThis ? regOptions(key).map((o) => o.id).filter((x) => x !== id) : [id];
+        renderRegistry();
+        return;
+      }
+      if (e.target.id === "regReset") {
+        Object.keys(regFilters).forEach((key) => { regFilters[key] = []; });
+        regFilterOpen = "";
+        renderRegistry();
+      }
+    });
+    document.getElementById("regFilters").addEventListener("change", (e) => {
+      const box = e.target.closest("[data-opt]");
+      if (!box) return;
+      const key = box.dataset.opt;
+      const next = new Set(regFilters[key]);
+      if (box.checked) next.add(box.value);
+      else next.delete(box.value);
+      regFilters[key] = [...next];
+      renderRegistry();
+    });
+    document.getElementById("regFilters").addEventListener("input", (e) => {
+      const input = e.target.closest("[data-search]");
+      if (!input) return;
+      const q = input.value;
+      document.querySelectorAll(`#regFilters [data-options="${input.dataset.search}"] .msdOption`).forEach((row) => {
+        row.style.display = matchesSmartSearch(row.dataset.hay, q) ? "" : "none";
+      });
+    });
+    document.getElementById("regHead").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-reg-sort]");
+      if (!btn) return;
+      const key = btn.dataset.regSort;
+      if (regSortClicks === 0) {
+        regSortClicks = 1;
+        regSort = { key, dir: "asc" };
+      } else if (regSort.key !== key) {
+        regSortClicks = 1;
+        regSort = { key, dir: key === "at" ? "desc" : "asc" };
+      } else if (regSortClicks === 1) {
+        regSortClicks = 2;
+        regSort = { key, dir: regSort.dir === "asc" ? "desc" : "asc" };
+      } else {
+        regSortClicks = 0;
+        regSort = { ...regSortOriginal };
+      }
+      renderRegistry();
+    });
+    document.getElementById("regJournalBody").addEventListener("click", (e) => {
+      const row = e.target.closest("[data-reg-id]");
+      if (!row) return;
+      regSelectedId = row.dataset.regId;
+      renderRegistry();
+    });
+    document.getElementById("regSubject").addEventListener("input", () => renderRegLetter());
+    document.getElementById("regBody").addEventListener("input", () => renderRegLetter());
+    document.getElementById("regLetterHtml").addEventListener("input", () => setRegLetterDirty(true));
+    document.getElementById("regLetterReset").addEventListener("click", () => renderRegLetter(true));
+    document.getElementById("regAddEmail").addEventListener("click", addRegRecipients);
+    document.getElementById("regEmailDraft").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        addRegRecipients();
+      }
+    });
+    document.getElementById("regRecipChips").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-reg-del]");
+      if (!btn) return;
+      regRecipients = regRecipients.filter((email) => email !== btn.dataset.regDel);
+      renderRegRecipients();
+    });
+    document.getElementById("regSend").addEventListener("click", () => {
+      addRegRecipients();
+      const row = journal.find((item) => item.id === regSelectedId);
+      const note = document.getElementById("regMessage");
+      if (!row) {
+        note.textContent = "Выберите зафиксированную версию.";
+        return;
+      }
+      if (!regRecipients.length) {
+        note.textContent = "Укажите получателей.";
+        return;
+      }
+      note.textContent = `Письмо «${document.getElementById("regPreviewSubject").textContent}» отправлено: ${regRecipients.join(", ")}. Вложений: Excel, строк ${row.rows}.`;
+    });
+
+    applyVariant();
+    renderHistory();
+    renderRegistry();
+  </script>
+</body>
+</html>
