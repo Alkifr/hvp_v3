@@ -1,3 +1,4 @@
+import { pickEventDisplayStage, stageOutsideHangar } from "./eventDisplayHangar.js";
 import { APRON_STAND_LABEL, durationMs, fillsStandOccupancy, formatDurationLabel, formatMskDateTime } from "./towReport.js";
 import { towIntersectsPeriod } from "./towSchedule.js";
 
@@ -9,6 +10,7 @@ export type TowPlanPlacement = {
   hangarId: string | null;
   hangarLabel: string | null;
   hangarNumber: string | null;
+  hangarIsApron?: boolean | null;
   layoutName: string | null;
   standCode: string | null;
 };
@@ -129,6 +131,21 @@ function eventHangarLabel(event: TowPlanEvent): string {
   return uniqueJoin(event.hangars.map((hangar) => hangar.label));
 }
 
+function displayPlacementOf(event: TowPlanEvent): TowPlanPlacement | null {
+  return pickEventDisplayStage(
+    event.placements.map((placement, index) => ({
+      ...placement,
+      hangarName: placement.hangarLabel ?? placement.hangarNumber,
+      hangarIsApron: placement.hangarIsApron === true,
+      sortOrder: index,
+    })),
+  );
+}
+
+function displayHangarId(event: TowPlanEvent): string {
+  return text(displayPlacementOf(event)?.hangarId) || text(event.hangarId);
+}
+
 function standChoices(event: TowPlanEvent, from: Date, to: Date): string[] {
   const manuals = event.placements.filter((placement) => placement.origin !== "AUTO_GAP");
   const source = manuals.length ? manuals : event.placements;
@@ -165,18 +182,34 @@ export function buildTowPlanRows(events: TowPlanEvent[], from: Date, to: Date): 
     const span = placementSpan(event);
     const inPeriod = periodPlacements(event, from, to);
     const standOptions = standChoices(event, from, to);
-    const place = {
-      hangarNumber: uniqueJoin(inPeriod.map((placement) => placement.hangarNumber)) || eventHangarLabel(event),
-      layoutName: uniqueJoin(inPeriod.map((placement) => placement.layoutName)),
-      parkedStand: uniqueJoin(inPeriod.map((placement) => placement.standCode))
-    };
+    const display = displayPlacementOf(event);
+    const displayInHangar = Boolean(
+      display &&
+        !stageOutsideHangar({
+          origin: display.origin,
+          hangarId: display.hangarId,
+          hangarName: display.hangarLabel ?? display.hangarNumber,
+          hangarIsApron: display.hangarIsApron
+        })
+    );
+    const place = displayInHangar && display
+      ? {
+          hangarNumber: text(display.hangarNumber) || text(display.hangarLabel) || eventHangarLabel(event),
+          layoutName: text(display.layoutName),
+          parkedStand: text(display.standCode)
+        }
+      : {
+          hangarNumber: uniqueJoin(inPeriod.map((placement) => placement.hangarNumber)) || eventHangarLabel(event),
+          layoutName: uniqueJoin(inPeriod.map((placement) => placement.layoutName)),
+          parkedStand: uniqueJoin(inPeriod.map((placement) => placement.standCode))
+        };
     const visible = event.tows
       .filter((tow) => towVisibleInPeriod(tow, span.end, from, to))
       .sort((a, b) => a.startAt.getTime() - b.startAt.getTime() || a.id.localeCompare(b.id));
     const base = {
       eventId: event.id,
       locked: event.locked,
-      hangarId: text(event.hangarId),
+      hangarId: displayHangarId(event),
       hangars: event.hangars,
       aircraftTypeId: event.aircraftTypeId,
       aircraftType: event.aircraftType,

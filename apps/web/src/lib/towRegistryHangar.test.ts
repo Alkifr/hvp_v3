@@ -26,3 +26,12 @@ test("внутри ангара сначала строки без буксир�
   assert.deepEqual(groups[0]?.rows.map((row) => row.tailNumber), ["RA-73275", "RA-70001", "RA-73733", "RA-89113", "RA-73136"]);
   assert.deepEqual(groups[0]?.rows.map((row) => row.seq), [1, 2, 3, 4, 5]);
 });
+
+test("площадка станции «без ангара» стоит после остальных ангаров", () => {
+  const groups = groupTowRegistryRows([
+    { id: "plan:svo-gap", hangarId: "h0", hangarNumber: "SVO - Без ангара", plannedStartAt: "", seq: 1, tailNumber: "RA-70000" },
+    { id: "plan:h1", hangarId: "h1", hangarNumber: "Ангар 1", plannedStartAt: "", seq: 2, tailNumber: "RA-73136" },
+    { id: "plan:oren", hangarId: "h6", hangarNumber: "Оренбург", plannedStartAt: "", seq: 3, tailNumber: "RA-73109" }
+  ]);
+  assert.deepEqual(groups.map((group) => group.label), ["Ангар 1", "Оренбург", "SVO - Без ангара"]);
+});

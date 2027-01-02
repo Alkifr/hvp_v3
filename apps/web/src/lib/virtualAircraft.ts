@@ -13,9 +13,23 @@ const VIRTUAL_AIRCRAFT_ALLOWED_STATUSES = new Set([
 
 export function isVirtualAircraftPlaceholder(event: {
   aircraftId?: string | null;
+  aircraft?: { id?: string | null } | null;
   virtualAircraft?: unknown;
 }): boolean {
-  return !event.aircraftId && event.virtualAircraft != null;
+  const realId = String(event.aircraft?.id ?? event.aircraftId ?? "").trim();
+  return !realId && event.virtualAircraft != null;
+}
+
+/** Идентификатор борта для фильтра Гантта: реальный id или VIRT. Занятость без борта даёт пустую строку. */
+export function aircraftFilterId(event: {
+  aircraftId?: string | null;
+  aircraft?: { id?: string | null } | null;
+  virtualAircraft?: unknown;
+}): string {
+  const realId = String(event.aircraft?.id ?? event.aircraftId ?? "").trim();
+  if (realId) return realId;
+  if (event.virtualAircraft != null) return VIRTUAL_AIRCRAFT_OPTION_ID;
+  return "";
 }
 
 export function statusAllowsVirtualAircraft(status: string | null | undefined): boolean {

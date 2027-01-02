@@ -29,6 +29,7 @@ import {
 import { assertStandAllowsAircraft, standAllowsAircraftType } from "../../lib/standAdmission.js";
 import { resolveStandLocation } from "../../lib/standLocation.js";
 import { hangarAllowsStandPlacement } from "../../lib/hangarPlacement.js";
+import { pickEventDisplayStage } from "../../lib/eventDisplayHangar.js";
 import {
   DONE_DEADLINE_LOCK_MESSAGE,
   DONE_SCHEDULE_LOCK_MESSAGE,
@@ -444,9 +445,49 @@ function serializeEvent(event: any) {
   const { reportMetrics, primaryExtension, ...rest } = event;
   const reservations = rest.reservations ?? [];
   const placements = rest.placements ?? [];
+  const displayStages: Array<{
+    placement: any;
+    origin: string | null;
+    hangarId: string | null;
+    layoutId: string | null;
+    standId: string | null;
+    hangarName: string | null;
+    hangarIsApron: boolean;
+    startAt: Date | string | null;
+    sortOrder: number;
+  }> = placements.map((placement: any, index: number) => ({
+    placement,
+    origin: placement.origin ?? null,
+    hangarId: placement.hangarId ?? placement.hangar?.id ?? placement.layout?.hangarId ?? null,
+    layoutId: placement.layoutId ?? placement.layout?.id ?? null,
+    standId: placement.standId ?? placement.stand?.id ?? null,
+    hangarName: placement.hangar?.name ?? placement.layout?.hangar?.name ?? null,
+    hangarIsApron: placement.hangar?.isApron === true || placement.layout?.hangar?.isApron === true,
+    startAt: placement.startAt ?? null,
+    sortOrder: placement.sortOrder ?? index,
+  }));
+  const display = pickEventDisplayStage(displayStages)?.placement;
+  const hangar = display?.hangar ?? rest.hangar;
+  const layout = display?.layout ?? rest.layout;
+  const hangarId = display ? (display.hangarId ?? display.hangar?.id ?? null) : rest.hangarId;
+  const layoutId = display ? (display.layoutId ?? display.layout?.id ?? null) : rest.layoutId;
+  const reservation = display
+    ? (display.reservation ??
+      (display.stand
+        ? {
+            stand: display.stand,
+            standId: display.standId ?? display.stand.id ?? null,
+            layoutId,
+          }
+        : null))
+    : (reservations[0] ?? null);
   return {
     ...rest,
-    reservation: reservations[0] ?? null,
+    hangarId,
+    layoutId,
+    hangar,
+    layout,
+    reservation,
     placements,
     laborPresence: Array.isArray(reportMetrics) ? laborPresenceFromMetrics(reportMetrics) : null,
     normalizedFormDetail: primaryExtension?.normalizedFormDetail ?? null,
@@ -754,15 +795,37 @@ async function replaceEventPlacements(
   await tx.standReservation.deleteMany({ where: { eventId: params.eventId } });
   await tx.eventPlacement.deleteMany({ where: { eventId: params.eventId } });
 
-  let firstLocation: { hangarId: string | null; layoutId: string | null } = {
-    hangarId: null,
-    layoutId: null,
-  };
+  const hangarIds = [
+    ...new Set(locatedPlacements.map((item) => item.location.hangarId).filter((id): id is string => Boolean(id))),
+  ];
+  const hangarRows = hangarIds.length
+    ? await tx.hangar.findMany({
+        where: { id: { in: hangarIds } },
+        select: { id: true, name: true, isApron: true },
+      })
+    : [];
+  const hangarById = new Map<string, { id: string; name: string; isApron: boolean }>(
+    hangarRows.map((hangar: { id: string; name: string; isApron: boolean }) => [hangar.id, hangar]),
+  );
+  const displayLocation = pickEventDisplayStage(
+    locatedPlacements.map((item, index) => {
+      const hangar = item.location.hangarId ? hangarById.get(item.location.hangarId) : undefined;
+      return {
+        origin: item.placement.origin ?? EventPlacementOrigin.MANUAL,
+        hangarId: item.location.hangarId,
+        layoutId: item.location.layoutId,
+        standId: item.location.standId,
+        hangarName: hangar?.name ?? null,
+        hangarIsApron: hangar?.isApron === true,
+        startAt: item.placement.startAt,
+        sortOrder: index,
+      };
+    }),
+  );
   const createdPlacements: TowLinkPlacement[] = [];
   for (const [idx, item] of locatedPlacements.entries()) {
     const p = item.placement;
     const location = item.location;
-    if (idx === 0) firstLocation = { hangarId: location.hangarId, layoutId: location.layoutId };
     if (!occupancy && location.occupiesStand && location.standId) {
       await assertStandAllowsAircraft(tx, location.standId, aircraftTypeId);
     }
@@ -831,7 +894,10 @@ async function replaceEventPlacements(
 
   await tx.maintenanceEvent.update({
     where: { id: params.eventId },
-    data: { hangarId: firstLocation.hangarId, layoutId: firstLocation.layoutId },
+    data: {
+      hangarId: displayLocation?.hangarId ?? null,
+      layoutId: displayLocation?.layoutId ?? null,
+    },
   });
 
   return placements;

@@ -190,3 +190,42 @@ test("event letter lists both edges and the waiver", () => {
   assert.match(letter.html, /Отличие от отправки/);
   assert.doesNotMatch(letter.html, /<script/);
 });
+
+test("registry groups a late hangar stay by that hangar, not by the apron start", () => {
+  const [row] = buildRegistryRows(
+    [
+      event({
+        hangarId: "h0",
+        hangarName: "SVO - Без ангара",
+        hangarCode: "H0",
+        placements: [
+          {
+            id: "out-1",
+            origin: "MANUAL",
+            startAt: new Date("2026-11-17T05:00:00.000Z"),
+            endAt: new Date("2026-11-17T08:00:00.000Z"),
+            hangarId: "h0",
+            hangarName: "SVO - Без ангара",
+            hangarCode: "H0",
+            hangarIsApron: true,
+            standCode: ""
+          },
+          {
+            id: "in-5",
+            origin: "MANUAL",
+            startAt: new Date("2026-11-17T08:00:00.000Z"),
+            endAt: new Date("2026-11-18T10:00:00.000Z"),
+            hangarId: "h5",
+            hangarName: "SVO - A5",
+            hangarCode: "H5",
+            hangarIsApron: false,
+            standCode: "MC-3"
+          }
+        ]
+      })
+    ],
+    30
+  );
+  assert.equal(row?.hangarId, "h5");
+  assert.equal(row?.hangarNumber, "SVO - A5");
+});

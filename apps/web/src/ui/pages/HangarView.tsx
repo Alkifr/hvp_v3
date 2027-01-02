@@ -990,7 +990,7 @@ export function HangarView() {
           const fill = isBadType || isLockedLayout
             ? "rgba(100,116,139,0.65)"
             : held
-              ? "rgba(180,83,9,0.88)"
+              ? "rgba(239,68,68,0.9)"
               : viewMode === "moment"
                 ? (occupied ? "rgba(239,68,68,0.82)" : "rgba(34,197,94,0.72)")
                 : occupancyColor(stand.utilizationPct);

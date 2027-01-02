@@ -239,6 +239,64 @@ test("rollout at event end and a later tow stay on the plan row", () => {
   assert.ok(rows.find((row) => row.towId === "night")?.standOccupancy);
 });
 
+test("slot that starts outside the hangar is grouped by the hangar stay", () => {
+  const rows = buildTowPlanRows(
+    [
+      event({
+        id: "late-in",
+        hangarId: "h0",
+        hangars: [
+          { id: "h0", label: "SVO - Без ангара" },
+          { id: "h5", label: "SVO - A5" }
+        ],
+        placements: [
+          {
+            id: "out-1",
+            origin: "MANUAL",
+            startAt: new Date("2026-11-17T06:00:00.000Z"),
+            endAt: new Date("2026-11-17T08:00:00.000Z"),
+            hangarId: "h0",
+            hangarLabel: "SVO - Без ангара",
+            hangarNumber: "SVO - Без ангара",
+            hangarIsApron: true,
+            layoutName: "base-a0",
+            standCode: ""
+          },
+          {
+            id: "in-5",
+            origin: "MANUAL",
+            startAt: new Date("2026-11-17T08:00:00.000Z"),
+            endAt: new Date("2026-11-17T14:00:00.000Z"),
+            hangarId: "h5",
+            hangarLabel: "SVO - A5",
+            hangarNumber: "SVO - A5",
+            hangarIsApron: false,
+            layoutName: "base-a0",
+            standCode: "MC-3"
+          },
+          {
+            id: "out-2",
+            origin: "MANUAL",
+            startAt: new Date("2026-11-17T14:00:00.000Z"),
+            endAt: new Date("2026-11-17T16:00:00.000Z"),
+            hangarId: "h0",
+            hangarLabel: "SVO - Без ангара",
+            hangarNumber: "SVO - Без ангара",
+            hangarIsApron: true,
+            layoutName: "base-a0",
+            standCode: ""
+          }
+        ]
+      })
+    ],
+    from,
+    to
+  );
+  assert.equal(rows[0]?.hangarId, "h5");
+  assert.equal(rows[0]?.hangarNumber, "SVO - A5");
+  assert.equal(rows[0]?.parkedStand, "MC-3");
+});
+
 test("two tows inside the window become two rows", () => {
   const rows = buildTowPlanRows(
     [

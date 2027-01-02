@@ -7573,7 +7573,7 @@ main.content:has(.ganttPage) {
 
 .legendBarSample {
   position: relative;
-  overflow: hidden;
+  overflow: visible;
   width: 56px !important;
   height: 16px;
 }
@@ -9397,6 +9397,9 @@ input[type="number"]::-webkit-inner-spin-button {
   top: 10px;
   height: 24px;
   border-radius: 0;
+  border: none;
+  outline: 2px solid #000000;
+  outline-offset: 0;
   color: white;
   display: inline-flex;
   align-items: center;
@@ -9528,8 +9531,6 @@ input[type="number"]::-webkit-inner-spin-button {
 
 .barAutoGap {
   opacity: 0.72;
-  outline: 1px dashed rgba(71, 85, 105, 0.9);
-  outline-offset: -2px;
 }
 
 .barOutsideHangar {
@@ -9537,12 +9538,10 @@ input[type="number"]::-webkit-inner-spin-button {
 }
 
 .barEditing {
-  outline: 2px solid #2563eb;
-  outline-offset: 1px;
   z-index: 5;
   box-shadow:
-    0 0 0 1px rgba(37, 99, 235, 0.35),
-    0 0 0 4px rgba(37, 99, 235, 0.18);
+    0 0 0 2px #2563eb,
+    0 0 0 5px rgba(37, 99, 235, 0.18);
 }
 
 .factBarEditing {
@@ -10916,12 +10915,10 @@ input[type="number"]::-webkit-inner-spin-button {
 
 
 .barParkedDirty {
-  outline: 2px solid #d97706;
-  outline-offset: 1px;
   z-index: 4;
   box-shadow:
-    0 0 0 1px rgba(217, 119, 6, 0.35),
-    0 0 0 4px rgba(217, 119, 6, 0.16);
+    0 0 0 2px #d97706,
+    0 0 0 5px rgba(217, 119, 6, 0.16);
 }
 
 .ganttTableRowParkedDraft td,
@@ -18240,6 +18237,9 @@ textarea.refInput.refMemo {
   top: 10px;
   height: 24px;
   border-radius: 0;
+  border: none;
+  outline: 2px solid #000000;
+  outline-offset: 0;
   color: #fff;
   display: inline-flex;
   align-items: center;
@@ -18250,7 +18250,7 @@ textarea.refInput.refMemo {
   text-overflow: ellipsis;
   box-sizing: border-box;
   z-index: 3;
-  background: repeating-linear-gradient(-45deg, #57534e, #57534e 8px, #44403c 8px, #44403c 16px);
+  background: repeating-linear-gradient(-45deg, #ef4444, #ef4444 8px, #dc2626 8px, #dc2626 16px);
   cursor: pointer;
 }
 

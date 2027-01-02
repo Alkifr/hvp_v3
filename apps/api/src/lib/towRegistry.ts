@@ -1,3 +1,4 @@
+import { pickEventDisplayStage } from "./eventDisplayHangar.js";
 import { planEdgeTows, selectPlannedEdges, towPlacementRelation, type PlannedEdgeTow } from "./edgeTows.js";
 import { isDoneScheduleLocked } from "./eventStatus.js";
 import { formatMskDateTime, TOW_EXPORT_COLUMNS } from "./towReport.js";
@@ -15,6 +16,7 @@ export type RegistryPlacement = {
   hangarId: string | null;
   hangarName: string | null;
   hangarCode: string | null;
+  hangarIsApron?: boolean | null;
   standCode: string | null;
 };
 
@@ -492,6 +494,18 @@ export function buildRegistryRows(events: RegistryEventInput[], minutes: number 
     };
     pushHangar(event.hangarId, event.hangarName, event.hangarCode);
     for (const placement of event.placements) pushHangar(placement.hangarId, placement.hangarName, placement.hangarCode);
+    const display = pickEventDisplayStage(
+      event.placements.map((placement, index) => ({
+        ...placement,
+        sortOrder: index,
+      })),
+    );
+    const displayHangar = display?.hangarId
+      ? hangars.find((hangar) => hangar.id === display.hangarId) ?? {
+          id: display.hangarId,
+          label: hangarLabel(display.hangarName, display.hangarCode, display.hangarId),
+        }
+      : hangars[0];
 
     const manuals = event.placements.filter((placement) => placement.origin !== "AUTO_GAP");
     const waived = new Set(event.waivedRoles);
@@ -516,8 +530,8 @@ export function buildRegistryRows(events: RegistryEventInput[], minutes: number 
       title: text(event.title),
       status: event.status,
       locked: isDoneScheduleLocked(event.status),
-      hangarId: hangars[0]?.id ?? "",
-      hangarNumber: hangars[0]?.label ?? "",
+      hangarId: displayHangar?.id ?? "",
+      hangarNumber: displayHangar?.label ?? "",
       hangars,
       aircraftTypeId: text(event.aircraftTypeId),
       aircraftType: text(event.aircraftType),

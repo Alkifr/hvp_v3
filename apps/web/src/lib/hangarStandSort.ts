@@ -1,3 +1,5 @@
+import { hangarPadGoesLast } from "./aircraftRowSort";
+
 /** Порядок полос гантта в режиме «Ангар / место». */
 export type HangarStandSort = "stand-layout" | "layout-stand";
 
@@ -19,6 +21,7 @@ export function hangarStandLayoutSortKey(name?: string | null, code?: string | n
 
 export type HangarStandSortKey = {
   hangarName: string;
+  hangarIsApron?: boolean | null;
   standCode: string;
   layoutName: string;
 };
@@ -27,9 +30,21 @@ function cmpRu(a: string, b: string): number {
   return a.localeCompare(b, "ru");
 }
 
+/** Ангары по имени; перрон и площадка «без ангара» любой станции всегда внизу. */
+export function compareHangarAxisNames(
+  a: string,
+  b: string,
+  aIsApron?: boolean | null,
+  bIsApron?: boolean | null
+): number {
+  const byTail = Number(hangarPadGoesLast(a, aIsApron)) - Number(hangarPadGoesLast(b, bIsApron));
+  if (byTail) return byTail;
+  return cmpRu(a, b);
+}
+
 /** Ангар всегда первый ключ. Дальше — место, затем вариант, либо вариант, затем место. */
 export function compareHangarStandRows(a: HangarStandSortKey, b: HangarStandSortKey, mode: HangarStandSort): number {
-  const byHangar = cmpRu(a.hangarName, b.hangarName);
+  const byHangar = compareHangarAxisNames(a.hangarName, b.hangarName, a.hangarIsApron, b.hangarIsApron);
   if (byHangar) return byHangar;
   if (mode === "layout-stand") {
     const byLayout = cmpRu(a.layoutName, b.layoutName);

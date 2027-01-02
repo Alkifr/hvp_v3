@@ -83,6 +83,7 @@ import {
 import { planEdgeTows, type EdgePlacement } from "../../lib/edgeTowPlan";
 import { parseGanttViewShare, syncGanttViewHash } from "../../lib/viewShareUrl";
 import {
+  hangarPadGoesLast,
   parseAircraftRowSort,
   pickPlacementForAircraftRowSort,
   sortAircraftEventsByHangarStand,
@@ -90,6 +91,7 @@ import {
   type AircraftRowSortEvent
 } from "../../lib/aircraftRowSort";
 import {
+  compareHangarAxisNames,
   compareHangarStandRows,
   HANGAR_STAND_SORT_OPTIONS,
   hangarStandLayoutSortKey,
@@ -104,6 +106,12 @@ import {
   OUTSIDE_HANGAR_BAR_COLOR,
   withApronHangarFlag
 } from "../../lib/ganttOutsideHangar";
+import {
+  OCCUPANCY_BAR_COLOR,
+  occupancyEventBarColor,
+  occupancyHoldBackground
+} from "../../lib/ganttOccupancyBar";
+import { draftDisplayHangarFields, eventCardHangarFields } from "../../lib/eventDisplayHangar";
 import { hasPermission } from "../../lib/permissionCatalog";
 import {
   hangarAllowsStandPlacement,
@@ -135,6 +143,7 @@ import {
   VIRTUAL_AIRCRAFT_LABEL,
   VIRTUAL_AIRCRAFT_OPTION_ID,
   VIRTUAL_AIRCRAFT_NEEDS_REAL_MESSAGE,
+  aircraftFilterId,
   virtualAircraftDisplayLabel,
   virtualAircraftStatusError
 } from "../../lib/virtualAircraft";
@@ -341,7 +350,7 @@ function eventAircraftTypeId(ev: EventRow): string {
 }
 
 function eventAircraftId(ev: EventRow): string {
-  return String((ev.aircraft as any)?.id ?? (ev as any).aircraftId ?? "");
+  return aircraftFilterId(ev);
 }
 
 function eventEventTypeId(ev: EventRow): string {
@@ -449,6 +458,17 @@ function toInputLocal(v: string | Date | null | undefined): string {
 
 function fromInputLocalOptional(v: string): string | null {
   return fromInputMskOptional(v);
+}
+
+function withDraftDisplayHangar<T extends { multiPlacement: boolean; hangarId: string; layoutId: string; standId: string; placements: PlacementDraft[] }>(
+  draft: T,
+  hangars: Array<{ id: string; name?: string | null; isApron?: boolean | null }>
+): T {
+  if (!draft.multiPlacement) return draft;
+  const fields = draftDisplayHangarFields(draft.placements, hangars);
+  if (!fields) return draft;
+  if (draft.hangarId === fields.hangarId && draft.layoutId === fields.layoutId && draft.standId === fields.standId) return draft;
+  return { ...draft, ...fields };
 }
 
 function placementDraftFromEvent(ev: EventRow): PlacementDraft[] {
@@ -1659,7 +1679,8 @@ function LegendStatus(props: { status: string; baseColor: string; label: string;
           width: 56,
           height: 16,
           borderRadius: 6,
-          boxSizing: "border-box"
+          boxSizing: "border-box",
+          margin: 3
         }}
       >
         <BarStatusStripe status={props.status} catalog={props.catalog} />
@@ -1993,24 +2014,32 @@ function drawnBarIntervals(ev: EventRow, mode: GanttDisplayMode, dndActive = fal
   return intervals;
 }
 
-/** Пунктир, пока слот можно менять. Фиксация — только «Завершено». */
-const SLOT_OPEN_BORDER = "2px dashed rgba(15, 23, 42, 0.35)";
+/** Толстая внешняя чёрная рамка у всех событий. Пунктир — пока слот можно менять. */
+const SLOT_OPEN_BORDER = "2px dashed #000000";
+const SLOT_FIXED_BORDER = "2px solid #000000";
 
 function slotFrameIsOpen(status: string) {
   return status !== "DONE" && status !== "CANCELLED" && status !== "DELETED";
+}
+
+function slotFrameBorder(status: string) {
+  return slotFrameIsOpen(status) ? SLOT_OPEN_BORDER : SLOT_FIXED_BORDER;
 }
 
 function barVisualStyle(status: string, baseColor: string) {
   // Базовая логика:
   // - основной цвет = тип ВС (в связке с оператором)
   // - статус — узкая полоска внизу бара (BarStatusStripe)
+  // - толстая чёрная рамка у всех событий
   // - пунктир, пока слот можно менять (согласование, «В работе» и прочие незакрытые)
-  // - «Завершено» без рамки: даты, место и тип зафиксированы
+  // - «Завершено» со сплошной рамкой: даты, место и тип зафиксированы
   // - CANCELLED всегда серый
   if (status === "CANCELLED" || status === "DELETED") {
     return {
       background: "rgba(148, 163, 184, 0.85)",
-      border: "1px solid rgba(100, 116, 139, 0.9)",
+      border: "none",
+      outline: SLOT_FIXED_BORDER,
+      outlineOffset: 0,
       color: "rgba(15, 23, 42, 0.85)"
     } as const;
   }
@@ -2021,6 +2050,8 @@ function barVisualStyle(status: string, baseColor: string) {
     return {
       background: baseColor,
       border: "none",
+      outline: SLOT_FIXED_BORDER,
+      outlineOffset: 0,
       color: textColor
     } as const;
   }
@@ -2028,7 +2059,9 @@ function barVisualStyle(status: string, baseColor: string) {
   return {
     background: baseColor,
     ...(isPendingApprovalStatus(status) ? { opacity: 0.78 } : {}),
-    border: SLOT_OPEN_BORDER,
+    border: "none",
+    outline: SLOT_OPEN_BORDER,
+    outlineOffset: 0,
     color: textColor
   };
 }
@@ -3850,10 +3883,15 @@ export function GanttView() {
       .map((t) => ({ id: t.id, label: t.name }))
       .sort((a, b) => a.label.localeCompare(b.label, "ru"));
 
-    const aircraft = (aircraftQ.data ?? [])
-      .filter((a) => events.length === 0 || aircraftIdSet.has(String(a.id)))
-      .map((a) => ({ id: a.id, label: a.tailNumber }))
-      .sort((a, b) => a.label.localeCompare(b.label, "ru"));
+    const aircraft = [
+      ...(events.length === 0 || aircraftIdSet.has(VIRTUAL_AIRCRAFT_OPTION_ID)
+        ? [{ id: VIRTUAL_AIRCRAFT_OPTION_ID, label: VIRTUAL_AIRCRAFT_LABEL }]
+        : []),
+      ...(aircraftQ.data ?? [])
+        .filter((a) => events.length === 0 || aircraftIdSet.has(String(a.id)))
+        .map((a) => ({ id: a.id, label: a.tailNumber }))
+        .sort((a, b) => a.label.localeCompare(b.label, "ru"))
+    ];
 
     const eventTypes = (eventTypesQ.data ?? [])
       .filter((t) => events.length === 0 || eventTypeIdSet.has(t.id))
@@ -4055,8 +4093,10 @@ export function GanttView() {
   }, [ganttLabelWidth, panelView]);
   const preferAxisCodes = axisLabelWidth < AXIS_CODES_BELOW_WIDTH;
   const hangarMetaById = useMemo(() => {
-    const m = new Map<string, { name: string; code: string; station?: string }>();
-    for (const h of hangarsQ.data ?? []) m.set(h.id, { name: h.name, code: h.code ?? "", station: h.station ?? "" });
+    const m = new Map<string, { name: string; code: string; station?: string; isApron?: boolean }>();
+    for (const h of hangarsQ.data ?? []) {
+      m.set(h.id, { name: h.name, code: h.code ?? "", station: h.station ?? "", isApron: h.isApron === true });
+    }
     return m;
   }, [hangarsQ.data]);
   const apronHangarIds = useMemo(() => {
@@ -4907,6 +4947,7 @@ export function GanttView() {
     const startAtLocal = toInputLocal(ev.startAt);
     const endAtLocal = toInputLocal(ev.endAt);
     const placements = placementDraftFromEvent(ev);
+    const cardHangar = eventCardHangarFields(ev);
     const d: EditorDraft = {
       id: ev.id,
       title: ev.title,
@@ -4925,10 +4966,10 @@ export function GanttView() {
       notes: ev.notes ?? "",
       comment: ev.comment ?? "",
       towInfo: ev.towRegistryPosition ?? "",
-      hangarId: (ev.hangar as any)?.id ?? "",
+      hangarId: cardHangar.hangarId,
       workshopId: (ev.workshop as any)?.id ?? (ev as any).workshopId ?? "",
-      layoutId: (ev.layout as any)?.id ?? "",
-      standId: (ev.reservation?.stand as any)?.id ?? "",
+      layoutId: cardHangar.layoutId,
+      standId: cardHangar.standId,
       allowOverlap: eventAllowsOverlap(ev, events),
       lineBase:
         eventLineBase(ev) ||
@@ -4968,6 +5009,7 @@ export function GanttView() {
     const placements = placementDraftFromEvent(ev).map((p) =>
       ensurePlacementClientKey({ ...p, id: undefined, actualStartAtLocal: "", actualEndAtLocal: "" })
     );
+    const cardHangar = eventCardHangarFields(ev);
     const d: EditorDraft = {
       title: `${ev.title} (копия)`,
       level: ev.level,
@@ -4985,10 +5027,10 @@ export function GanttView() {
       notes: ev.notes ?? "",
       comment: ev.comment ?? "",
       towInfo: ev.towRegistryPosition ?? "",
-      hangarId: (ev.hangar as any)?.id ?? "",
+      hangarId: cardHangar.hangarId,
       workshopId: (ev.workshop as any)?.id ?? (ev as any).workshopId ?? "",
-      layoutId: (ev.layout as any)?.id ?? "",
-      standId: (ev.reservation?.stand as any)?.id ?? "",
+      layoutId: cardHangar.layoutId,
+      standId: cardHangar.standId,
       allowOverlap: false,
       lineBase:
         eventLineBase(ev) ||
@@ -7095,8 +7137,13 @@ export function GanttView() {
 
     // «Без места» остаётся отдельным блоком по ангарам; места сортируются выбранным порядком полос.
     const hangarList = Array.from(noStandByHangar.entries())
-      .map(([hid, v]) => ({ hid, hangarName: v.hangarName, events: v.events }))
-      .sort((a, b) => a.hangarName.localeCompare(b.hangarName, "ru"));
+      .map(([hid, v]) => ({
+        hid,
+        hangarName: v.hangarName,
+        hangarIsApron: hangarMetaById.get(hid)?.isApron === true,
+        events: v.events
+      }))
+      .sort((a, b) => compareHangarAxisNames(a.hangarName, b.hangarName, a.hangarIsApron, b.hangarIsApron));
 
     for (const h of hangarList) {
       const label = `${hangarLabelFor(h.hid, h.hangarName)} / Без места`;
@@ -7158,8 +7205,18 @@ export function GanttView() {
 
     const standList = Array.from(byStandId.values()).sort((a, b) =>
       compareHangarStandRows(
-        { hangarName: a.hangarName, standCode: compactStandLabel(a.standCode), layoutName: a.layoutSortName },
-        { hangarName: b.hangarName, standCode: compactStandLabel(b.standCode), layoutName: b.layoutSortName },
+        {
+          hangarName: a.hangarName,
+          hangarIsApron: hangarMetaById.get(a.hangarId)?.isApron === true,
+          standCode: compactStandLabel(a.standCode),
+          layoutName: a.layoutSortName
+        },
+        {
+          hangarName: b.hangarName,
+          hangarIsApron: hangarMetaById.get(b.hangarId)?.isApron === true,
+          standCode: compactStandLabel(b.standCode),
+          layoutName: b.layoutSortName
+        },
         hangarStandSort
       )
     );
@@ -7215,6 +7272,20 @@ export function GanttView() {
         knownHangarIds.add(hold.hangarId);
       }
     }
+
+    // Перрон и площадка «без ангара» любой станции — после остальных ангаров, перед «Отменено».
+    const hangarPadGoesLastRow = (row: Row) => {
+      const meta = row.hangarId ? hangarMetaById.get(row.hangarId) : undefined;
+      const name = meta?.name || String(row.title ?? row.label ?? "").split(" / ")[0] || "";
+      return hangarPadGoesLast(name, meta?.isApron);
+    };
+    const orderedRows = [
+      ...rows.filter((row) => row.kind === "unassigned"),
+      ...rows.filter((row) => row.kind !== "unassigned" && !hangarPadGoesLastRow(row)),
+      ...rows.filter((row) => row.kind !== "unassigned" && hangarPadGoesLastRow(row))
+    ];
+    rows.length = 0;
+    rows.push(...orderedRows);
 
     // Раскладка нахлёстов по тому же интервалу, что рисуется на шкале
     // (в CURRENT с фактом иначе бары «наезжают» при непересекающемся оперативе).
@@ -7851,9 +7922,10 @@ export function GanttView() {
             const fill =
               ev.status === "CANCELLED"
                 ? "#94a3b8"
-                : ganttAircraftBarColor(ev.status, outsideHangar, aircraftTypeMarkColor(ev, aircraftPaletteMap));
+                : occupancyEventBarColor(ev) ??
+                  ganttAircraftBarColor(ev.status, outsideHangar, aircraftTypeMarkColor(ev, aircraftPaletteMap));
             const labelFill = outsideHangar && ev.status !== "CANCELLED" && ev.status !== "DELETED" ? "#0f172a" : "#ffffff";
-            const stroke = ev.status === "DONE" ? "#16a34a" : ev.status === "CANCELLED" ? "#64748b" : "#0f172a";
+            const stroke = "#000000";
             const openFrame = slotFrameIsOpen(ev.status) ? ` stroke-dasharray="4 3"` : "";
             const stripe = ganttStatusStripeColor(ev.status, statusCatalog);
             const label = compactBarLabel(ev);
@@ -7878,7 +7950,7 @@ export function GanttView() {
             const stripeSvg = stripe
               ? `<rect x="${x.toFixed(1)}" y="${(barY + barH - 3).toFixed(1)}" width="${w.toFixed(1)}" height="3" fill="${htmlEscape(stripe)}" />`
               : "";
-            return `<rect x="${x.toFixed(1)}" y="${barY}" width="${w.toFixed(1)}" height="${barH}" rx="5" fill="${htmlEscape(fill)}" stroke="${stroke}" stroke-width="1"${openFrame} opacity="${ev.status === "CANCELLED" ? "0.55" : "0.88"}" />
+            return `<rect x="${x.toFixed(1)}" y="${barY}" width="${w.toFixed(1)}" height="${barH}" rx="5" fill="${htmlEscape(fill)}" stroke="${stroke}" stroke-width="2"${openFrame} opacity="${ev.status === "CANCELLED" ? "0.55" : "0.88"}" />
               ${stripeSvg}
               ${actualSvg}
               ${w > 80 ? `<text x="${(x + 6).toFixed(1)}" y="${ganttDisplayMode === "PLAN_FACT" ? y + 15 : y + 19}" font-size="9" fill="${labelFill}">${htmlEscape(label.slice(0, 58))}</text>` : ""}`;
@@ -8311,12 +8383,15 @@ export function GanttView() {
   const setDraftPlacement = (clientKey: string, patch: Partial<PlacementDraft>) => {
     setDraft((d) => {
       if (!d) return d;
-      return {
-        ...d,
-        placements: d.placements.map((p) =>
-          p.clientKey === clientKey && p.origin !== "AUTO_GAP" ? { ...p, ...patch } : p
-        )
-      };
+      return withDraftDisplayHangar(
+        {
+          ...d,
+          placements: d.placements.map((p) =>
+            p.clientKey === clientKey && p.origin !== "AUTO_GAP" ? { ...p, ...patch } : p
+          )
+        },
+        hangarsQ.data ?? []
+      );
     });
   };
 
@@ -8336,30 +8411,37 @@ export function GanttView() {
           layoutId: d.layoutId,
           standId: d.standId
         };
-        return {
-          ...d,
-          multiPlacement: true,
-          placements: [
-            ensurePlacementClientKey({
-              ...first,
-              origin: "MANUAL",
-              startAtLocal: d.startAtLocal,
-              endAtLocal: d.endAtLocal,
-              budgetStartAtLocal: d.budgetStartAtLocal,
-              budgetEndAtLocal: d.budgetEndAtLocal,
-              actualStartAtLocal: d.actualStartAtLocal,
-              actualEndAtLocal: d.actualEndAtLocal
-            })
-          ]
-        };
+        return withDraftDisplayHangar(
+          {
+            ...d,
+            multiPlacement: true,
+            placements: [
+              ensurePlacementClientKey({
+                ...first,
+                origin: "MANUAL",
+                startAtLocal: d.startAtLocal,
+                endAtLocal: d.endAtLocal,
+                budgetStartAtLocal: d.budgetStartAtLocal,
+                budgetEndAtLocal: d.budgetEndAtLocal,
+                actualStartAtLocal: d.actualStartAtLocal,
+                actualEndAtLocal: d.actualEndAtLocal
+              })
+            ]
+          },
+          hangarsQ.data ?? []
+        );
       }
       const first = d.placements.find((placement) => placement.origin !== "AUTO_GAP");
+      const display = draftDisplayHangarFields(d.placements, hangarsQ.data ?? []);
+      const hangarId = display?.hangarId || first?.hangarId || d.hangarId;
+      const layoutId = display?.layoutId || first?.layoutId || d.layoutId;
+      const standId = display?.standId || first?.standId || d.standId;
       return {
         ...d,
         multiPlacement: false,
-        hangarId: first?.hangarId ?? d.hangarId,
-        layoutId: first?.layoutId ?? d.layoutId,
-        standId: first?.standId ?? d.standId,
+        hangarId,
+        layoutId,
+        standId,
         placements: [
           ensurePlacementClientKey({
             origin: "MANUAL",
@@ -8369,9 +8451,9 @@ export function GanttView() {
             budgetEndAtLocal: first?.budgetEndAtLocal ?? d.budgetEndAtLocal,
             actualStartAtLocal: first?.actualStartAtLocal ?? d.actualStartAtLocal,
             actualEndAtLocal: first?.actualEndAtLocal ?? d.actualEndAtLocal,
-            hangarId: first?.hangarId ?? d.hangarId,
-            layoutId: first?.layoutId ?? d.layoutId,
-            standId: first?.standId ?? d.standId
+            hangarId,
+            layoutId,
+            standId
           })
         ]
       };
@@ -8388,25 +8470,28 @@ export function GanttView() {
         isValidDateTimeLocal(startAtLocal) && isValidDateTimeLocal(d.endAtLocal) && dayjs(d.endAtLocal).isAfter(dayjs(startAtLocal))
           ? d.endAtLocal
           : "";
-      return {
-        ...d,
-        multiPlacement: true,
-        placements: [
-          ...manuals,
-          ensurePlacementClientKey({
-            origin: "MANUAL",
-            startAtLocal,
-            endAtLocal,
-            budgetStartAtLocal: "",
-            budgetEndAtLocal: "",
-            actualStartAtLocal: "",
-            actualEndAtLocal: "",
-            hangarId: "",
-            layoutId: "",
-            standId: ""
-          })
-        ]
-      };
+      return withDraftDisplayHangar(
+        {
+          ...d,
+          multiPlacement: true,
+          placements: [
+            ...manuals,
+            ensurePlacementClientKey({
+              origin: "MANUAL",
+              startAtLocal,
+              endAtLocal,
+              budgetStartAtLocal: "",
+              budgetEndAtLocal: "",
+              actualStartAtLocal: "",
+              actualEndAtLocal: "",
+              hangarId: "",
+              layoutId: "",
+              standId: ""
+            })
+          ]
+        },
+        hangarsQ.data ?? []
+      );
     });
   };
 
@@ -8415,15 +8500,25 @@ export function GanttView() {
       if (!d) return d;
       const next = d.placements.filter((placement) => placement.clientKey !== clientKey && placement.origin !== "AUTO_GAP");
       const manuals = manualPlacements(next);
-      return {
-        ...d,
-        placements: manuals.length ? manuals : d.placements
-      };
+      return withDraftDisplayHangar(
+        {
+          ...d,
+          placements: manuals.length ? manuals : d.placements
+        },
+        hangarsQ.data ?? []
+      );
     });
   };
 
   const setAutoFillGapPlacements = (autoFillGapPlacements: boolean) => {
-    setDraft((d) => (d ? { ...d, autoFillGapPlacements, placements: manualPlacements(d.placements) } : d));
+    setDraft((d) =>
+      d
+        ? withDraftDisplayHangar(
+            { ...d, autoFillGapPlacements, placements: manualPlacements(d.placements) },
+            hangarsQ.data ?? []
+          )
+        : d
+    );
   };
 
   const alignPlacementsToEvent = () => {
@@ -8431,17 +8526,24 @@ export function GanttView() {
       if (!d) return d;
       const manuals = manualPlacements(d.placements);
       if (!manuals.length) return d;
-      return {
-        ...d,
-        placements: manuals.map((placement, idx) => {
-          const patch: Partial<PlacementDraft> = {};
-          if (idx === 0) patch.startAtLocal = d.startAtLocal;
-          if (idx === manuals.length - 1) patch.endAtLocal = d.endAtLocal;
-          return { ...placement, ...patch };
-        })
-      };
+      return withDraftDisplayHangar(
+        {
+          ...d,
+          placements: manuals.map((placement, idx) => {
+            const patch: Partial<PlacementDraft> = {};
+            if (idx === 0) patch.startAtLocal = d.startAtLocal;
+            if (idx === manuals.length - 1) patch.endAtLocal = d.endAtLocal;
+            return { ...placement, ...patch };
+          })
+        },
+        hangarsQ.data ?? []
+      );
     });
   };
+
+  useEffect(() => {
+    setDraft((current) => (current ? withDraftDisplayHangar(current, hangarsQ.data ?? []) : current));
+  }, [hangarsQ.data, draft?.id, draft?.multiPlacement, draft?.placements, draft?.autoFillGapPlacements]);
 
   const markerAt = markerAtMs == null ? null : timelineInstant(markerAtMs, timelineTimeMode);
   const markerLabel = markerAt?.isValid() ? formatGanttCursor(markerAt) : "";
@@ -9859,7 +9961,9 @@ export function GanttView() {
                           if (!barInPane(g.x, g.w) && !(actualSeg && barInPane(actualSeg.x, actualSeg.w))) return null;
                           const { x, w } = g;
                           const outsideHangar = eventBarOutsideHangar(withApronHangarFlag(ev, apronHangarIds));
-                          const color = ganttAircraftBarColor(ev.status, outsideHangar, aircraftTypeMarkColor(ev, aircraftPaletteMap));
+                          const color =
+                            occupancyEventBarColor(ev) ??
+                            ganttAircraftBarColor(ev.status, outsideHangar, aircraftTypeMarkColor(ev, aircraftPaletteMap));
                           const visual = barVisualStyle(ev.status, color);
                           const actualTone = factTone(ev);
                           const overrunLabel = factTatLabel(ev);
@@ -9992,7 +10096,7 @@ export function GanttView() {
                                     <div
                                       key={hold.id}
                                       className="barHold"
-                                      style={{ left: toPaneX(geom.x), width: geom.w }}
+                                      style={{ left: toPaneX(geom.x), width: geom.w, background: occupancyHoldBackground(), outline: SLOT_FIXED_BORDER, outlineOffset: 0 }}
                                       title={`${hold.title}\n${where}\n${formatMskDateTime(hold.startAt)} — ${formatMskDateTime(hold.endAt)}`}
                                     >
                                       {hold.title}
@@ -10022,7 +10126,13 @@ export function GanttView() {
                                     <div
                                       key={`occ-${ev.id}`}
                                       className="barHold"
-                                      style={{ left: toPaneX(geom.x), width: geom.w }}
+                                      style={{
+                                        left: toPaneX(geom.x),
+                                        width: geom.w,
+                                        background: occupancyHoldBackground(ev.eventType?.color),
+                                        outline: slotFrameBorder(ev.status),
+                                        outlineOffset: 0
+                                      }}
                                       title={`${ev.title || "Занятость"}\nАнгар целиком\n${formatMskDateTime(ev.startAt)} — ${formatMskDateTime(ev.endAt)}`}
                                       onClick={(event) => {
                                         event.stopPropagation();
@@ -10097,7 +10207,7 @@ export function GanttView() {
                               : null;
                           if (!barInPane(g.x, g.w) && !(actualSeg && barInPane(actualSeg.x, actualSeg.w))) return null;
                           const { x, w } = g;
-                          const color = aircraftTypeMarkColor(ev, aircraftPaletteMap);
+                          const color = occupancyEventBarColor(ev) ?? aircraftTypeMarkColor(ev, aircraftPaletteMap);
                           const visual = barVisualStyle(ev.status, color);
                           const actualTone = factTone(ev);
                           const overrunLabel = factTatLabel(ev);
@@ -10136,13 +10246,11 @@ export function GanttView() {
                                 cursor: dndActive ? (isMultiPlacementDndBlocked ? "not-allowed" : "grab") : "pointer",
                                 ...visual,
                                 ...barPaddingStyle(w),
-                                outline: isDndSelected
-                                  ? "2px solid rgba(14, 165, 233, 0.95)"
+                                boxShadow: isDndSelected
+                                  ? "0 0 0 2px rgba(14, 165, 233, 0.95), 0 0 0 5px rgba(14, 165, 233, 0.25)"
                                   : isDndBumpHover
-                                    ? "2px solid rgba(239, 68, 68, 0.95)"
-                                    : undefined,
-                                outlineOffset: 0,
-                                boxShadow: isDndSelected ? "0 0 0 2px rgba(14, 165, 233, 0.25)" : undefined
+                                    ? "0 0 0 2px rgba(239, 68, 68, 0.95)"
+                                    : undefined
                               }}
                               data-dnd-bar={dndActive && !isMultiPlacementDndBlocked ? "1" : undefined}
                               data-event-id={ev.id}
@@ -10910,6 +11018,8 @@ export function GanttView() {
                         <li>Место записывается вместе с событием и занимает слот только вместе со схемой.</li>
                         <li>Варианты размещения фильтруются по совместимости с типом ВС.</li>
                         <li>При нескольких размещениях этапы открываются компактным списком ниже.</li>
+                        <li>Если слот начинается вне ангара, здесь показывается ангар и место этапа постановки в ангар. Более поздняя перестановка в другой ангар заменяет эти данные.</li>
+                        <li>«Без ангара» остаётся только у бортов, которые в ангар не встают.</li>
                         <li>Первый этап начинается, а последний заканчивается вместе с оперативным периодом события.</li>
                         <li>
                           «Разрешить нахлёст» виден только при праве старшего планировщика. Без него занятое место или
@@ -10939,6 +11049,7 @@ export function GanttView() {
                       emptyLabel="— не задан —"
                       options={(hangarsQ.data ?? []).map((hangar) => ({ id: hangar.id, label: hangarFilterLabel(hangar) }))}
                       value={draft.hangarId}
+                      disabled={draft.multiPlacement}
                       onChange={(hangarId) => setDraft({ ...draft, hangarId, layoutId: "", standId: "" })}
                       width="100%"
                     />
@@ -10953,7 +11064,7 @@ export function GanttView() {
                       emptyLabel="— не задан —"
                       options={layoutSelectOptions}
                       value={draft.layoutId}
-                      disabled={!draft.hangarId || !draftHangarAllowsPlacement}
+                      disabled={draft.multiPlacement || !draft.hangarId || !draftHangarAllowsPlacement}
                       onChange={(layoutId) => setDraft({ ...draft, layoutId, standId: "" })}
                       width="100%"
                     />
@@ -10968,7 +11079,7 @@ export function GanttView() {
                       emptyLabel="— не выбрано —"
                       options={standSelectOptions}
                       value={draft.standId}
-                      disabled={!draft.layoutId || !draftHangarAllowsPlacement}
+                      disabled={draft.multiPlacement || !draft.layoutId || !draftHangarAllowsPlacement}
                       onChange={(standId) => setDraft({ ...draft, standId })}
                       width="100%"
                     />
@@ -10976,6 +11087,11 @@ export function GanttView() {
                 </div>
                 {occupancyDraft ? <p className="muted">Без выбранного места занят ангар целиком.</p> : null}
                 {draft.hangarId && !draftHangarAllowsPlacement ? <p className="muted">{VIRTUAL_HANGAR_NO_PLACEMENT}</p> : null}
+                {draft.multiPlacement ? (
+                  <p className="muted">
+                    При нескольких этапах ангар и место берутся из последней постановки в ангар. Если борт в ангар не встаёт, остаётся «без ангара».
+                  </p>
+                ) : null}
                 <div className="evToggleStack">
                   <EvToggle
                     checked={draft.multiPlacement}
@@ -11564,8 +11680,8 @@ export function GanttView() {
                 ))}
             </div>
             <div className="legendHint muted">
-              Цветная полоска внизу бара — статус из справочника «Статусы». Пунктирная рамка — слот ещё можно менять, в том числе в статусе «В работе». У «Завершено» рамки нет: слот зафиксирован.
-              Заливка — «оператор × тип ВС». В группировке «Борт / событие» жёлтым закрашен участок вне ангара: всё событие без ангара, перрон или этап разрыва. Стоянка без места остаётся цветом типа ВС.
+              Цветная полоска внизу бара — статус из справочника «Статусы». У всех событий толстая чёрная рамка. Пунктир — слот ещё можно менять, в том числе в статусе «В работе». У «Завершено» рамка сплошная: слот зафиксирован.
+              Заливка — «оператор × тип ВС». Занятость красится цветом своего типа, по умолчанию ярко-красным. В группировке «Борт / событие» жёлтым закрашен участок вне ангара: всё событие без ангара, перрон или этап разрыва. Стоянка без места остаётся цветом типа ВС.
             </div>
           </div>
 
@@ -11573,8 +11689,12 @@ export function GanttView() {
             <div className="legendSectionTitle">Индикаторы</div>
             <div className="legendSectionGrid">
               <span className="ganttLegendItem">
-                <span className="legendBar" style={{ background: OUTSIDE_HANGAR_BAR_COLOR, border: SLOT_OPEN_BORDER }} />
+                <span className="legendBar" style={{ background: OUTSIDE_HANGAR_BAR_COLOR, outline: SLOT_OPEN_BORDER, outlineOffset: 0, margin: 3 }} />
                 Вне ангара, группировка «Борт / событие»
+              </span>
+              <span className="ganttLegendItem">
+                <span className="legendBar" style={{ background: OCCUPANCY_BAR_COLOR, outline: SLOT_OPEN_BORDER, outlineOffset: 0, margin: 3 }} />
+                Занятость: закрытие ангара или места
               </span>
               <span className="ganttLegendItem">
                 <span

@@ -48,10 +48,26 @@ function filled(value: string | null | undefined): string {
   return String(value ?? "").trim();
 }
 
-/** Площадка «без ангара»: пустое имя или явное «Без ангара». */
+function hangarNameLabel(name: string | null | undefined): string {
+  return filled(name)
+    .replace(/[–—−]/g, "-")
+    .replace(/\s+/g, " ");
+}
+
+/** Имя площадки «без ангара»: «Без ангара» или станция и «Без ангара», например «SVO - Без ангара». */
+export function hangarNameGoesLast(name: string | null | undefined): boolean {
+  const label = hangarNameLabel(name);
+  return Boolean(label) && /(?:^|[\s-])без ангара$/i.test(label);
+}
+
+/** В группировке «Ангар / место» вниз уходят перрон и площадка «без ангара» любой станции. */
+export function hangarPadGoesLast(name: string | null | undefined, isApron?: boolean | null): boolean {
+  return isApron === true || hangarNameGoesLast(name);
+}
+
+/** Площадка «без ангара»: пустое имя, «Без ангара» или «SVO - Без ангара». */
 export function hangarNameIsWithoutHangar(name: string | null | undefined): boolean {
-  const label = filled(name);
-  return !label || /^без ангара$/i.test(label);
+  return !hangarNameLabel(name) || hangarNameGoesLast(name);
 }
 
 function placementHangarId(placement: AircraftRowSortPlacement): string {
@@ -86,7 +102,7 @@ export function placementInsideHangarForRowSort(
   if ((placement.origin ?? "MANUAL") === "AUTO_GAP") return false;
   if (placementIsApron(placement, hangarById)) return false;
   const hangarName = placementHangarName(placement, hangarById);
-  if (/^без ангара$/i.test(hangarName)) return false;
+  if (hangarNameGoesLast(hangarName)) return false;
   return Boolean(placementHangarId(placement) || hangarName);
 }
 

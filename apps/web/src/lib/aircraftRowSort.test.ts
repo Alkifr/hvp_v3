@@ -3,6 +3,9 @@ import test from "node:test";
 
 import {
   hangar3UsesNarrowLayout,
+  hangarNameGoesLast,
+  hangarNameIsWithoutHangar,
+  hangarPadGoesLast,
   hangarNumberFromLabel,
   parseAircraftRowSort,
   pickPlacementForAircraftRowSort,
@@ -124,6 +127,19 @@ test("production SVO names use the same stand order", () => {
   );
 });
 
+test("without-hangar pad names include a station prefix", () => {
+  assert.equal(hangarNameGoesLast("SVO - Без ангара"), true);
+  assert.equal(hangarNameGoesLast("SVO-Без ангара"), true);
+  assert.equal(hangarNameGoesLast("REN — Без ангара"), true);
+  assert.equal(hangarNameGoesLast("Без ангара"), true);
+  assert.equal(hangarNameGoesLast("SVO-Перрон"), false);
+  assert.equal(hangarNameGoesLast(""), false);
+  assert.equal(hangarNameIsWithoutHangar(""), true);
+  assert.equal(hangarNameIsWithoutHangar("SVO - Без ангара"), true);
+  assert.equal(hangarPadGoesLast("SVO-Перрон", true), true);
+  assert.equal(hangarPadGoesLast("Ангар 1", false), false);
+});
+
 test("events without hangar go after named hangars and keep time order", () => {
   assert.deepEqual(
     order([
@@ -131,9 +147,10 @@ test("events without hangar go after named hangars and keep time order", () => {
       ev("h1", "Ангар 1", "MC-1", "2026-12-26T05:00:00.000Z"),
       ev("apron", "SVO-Перрон", "MC-0", "2026-12-22T05:00:00.000Z", "base", "SVO"),
       ev("named-gap", "Без ангара", "", "2026-12-21T05:00:00.000Z"),
+      ev("svo-gap", "SVO - Без ангара", "MC-0", "2026-12-20T05:00:00.000Z"),
       ev("gap-early", "", "", "2026-12-22T05:00:00.000Z")
     ]),
-    ["h1", "apron", "named-gap", "gap-early", "gap-late"]
+    ["h1", "apron", "svo-gap", "named-gap", "gap-early", "gap-late"]
   );
 });
 

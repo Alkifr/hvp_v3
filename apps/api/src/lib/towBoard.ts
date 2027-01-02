@@ -1,3 +1,4 @@
+import { pickEventDisplayStage } from "./eventDisplayHangar.js";
 import { planEdgeTows, type PlannedEdgeTow } from "./edgeTows.js";
 import { isDoneScheduleLocked } from "./eventStatus.js";
 import { directionFromTowLabels, formatMskDateTime, towDirectionLabel } from "./towReport.js";
@@ -13,6 +14,7 @@ export type TowBoardPlacement = {
   hangarId: string | null;
   hangarName: string | null;
   hangarCode: string | null;
+  hangarIsApron?: boolean | null;
   standCode: string | null;
 };
 
@@ -157,6 +159,18 @@ export function buildTowBoardRow(input: TowBoardInput, minutes: number | null): 
   for (const placement of input.placements) {
     pushHangar(placement.hangarId, placement.hangarName, placement.hangarCode);
   }
+  const display = pickEventDisplayStage(
+    input.placements.map((placement, index) => ({
+      ...placement,
+      sortOrder: index,
+    })),
+  );
+  const displayHangar = display?.hangarId
+    ? hangars.find((hangar) => hangar.id === display.hangarId) ?? {
+        id: display.hangarId,
+        label: hangarLabel(display.hangarName, display.hangarCode, display.hangarId),
+      }
+    : hangars[0];
 
   const manuals = input.placements.filter((placement) => placement.origin !== "AUTO_GAP");
   const firstStand = text(manuals[0]?.standCode);
@@ -238,7 +252,7 @@ export function buildTowBoardRow(input: TowBoardInput, minutes: number | null): 
     minutes: normMinutes,
     startMsk: formatMskDateTime(input.startAt),
     endMsk: formatMskDateTime(input.endAt),
-    hangarNumber: hangars[0]?.label ?? "",
+    hangarNumber: displayHangar?.label ?? hangars[0]?.label ?? "",
     hangars,
     aircraftTypeId: text(input.aircraftTypeId),
     aircraftType: text(input.aircraftType),

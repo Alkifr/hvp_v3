@@ -27,7 +27,7 @@ function hangarBandLabel(name: string): string {
 
 function hangarSortKey(name: string): number {
   const label = hangarBandLabel(name);
-  if (label === "Без ангара") return Number.MAX_SAFE_INTEGER;
+  if (label === "Без ангара" || /(?:^|[\s\-–—−])без ангара$/i.test(label)) return Number.MAX_SAFE_INTEGER;
   const numbered = label.match(/^Ангар\s+(\d+)$/i);
   if (numbered) return Number(numbered[1]);
   return Number.MAX_SAFE_INTEGER - 1;

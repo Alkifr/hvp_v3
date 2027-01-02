@@ -90,11 +90,13 @@ function standCode(stand?: { code?: string | null; name?: string | null } | null
 function placementsOf(event: TowLoaded["event"]): TowPlacementInput[] {
   return (event.placements ?? []).map((p) => ({
     id: p.id,
+    origin: p.origin === "AUTO_GAP" ? "AUTO_GAP" : "MANUAL",
     startAt: p.startAt,
     endAt: p.endAt,
     hangarId: p.hangarId ?? p.hangar?.id ?? null,
     hangarCode: p.hangar?.code ?? null,
     hangarName: p.hangar?.name ?? null,
+    hangarIsApron: p.hangar?.isApron === true,
     standCode: standCode(p.stand)
   }));
 }
@@ -348,6 +350,7 @@ async function loadRegistry(prisma: any, req: any, from: Date, to: Date) {
         hangarId: placement.hangarId,
         hangarName: placement.hangar?.name ?? null,
         hangarCode: placement.hangar?.code ?? null,
+        hangarIsApron: placement.hangar?.isApron === true,
         standCode: placement.stand?.code || placement.stand?.name || null
       })),
       tows: event.towSegments.map((tow: any) => ({
@@ -471,6 +474,7 @@ async function loadTowPlan(prisma: any, req: any, from: Date, to: Date) {
         hangarId: placement.hangarId,
         hangarLabel: hangarLabelOf(placement.hangar),
         hangarNumber: hangarNumberOf(placement.hangar),
+        hangarIsApron: placement.hangar?.isApron === true,
         layoutName: placement.layout?.name || placement.layout?.code || null,
         standCode: placement.stand?.code || placement.stand?.name || null
       })),
@@ -610,6 +614,7 @@ export const towsRoutes: FastifyPluginAsync = async (app) => {
           hangarId: placement.hangarId,
           hangarName: placement.hangar?.name ?? null,
           hangarCode: placement.hangar?.code ?? null,
+          hangarIsApron: placement.hangar?.isApron === true,
           standCode: placement.stand?.code || placement.stand?.name || null
         })),
         tows: event.towSegments.map((tow) => ({

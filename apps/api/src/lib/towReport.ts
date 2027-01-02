@@ -1,3 +1,4 @@
+import { pickEventDisplayStage, stageOutsideHangar } from "./eventDisplayHangar.js";
 import { MSK_OFFSET_MINUTES } from "./localDate.js";
 import { registryPositionText } from "./towRegistryNote.js";
 
@@ -6,11 +7,13 @@ export const APRON_STAND_LABEL = "МС";
 
 export type TowPlacementInput = {
   id?: string | null;
+  origin?: "MANUAL" | "AUTO_GAP" | string | null;
   startAt: Date;
   endAt: Date;
   hangarId?: string | null;
   hangarCode: string | null;
   hangarName: string | null;
+  hangarIsApron?: boolean | null;
   standCode: string | null;
 };
 
@@ -277,7 +280,16 @@ export function buildTowReportRow(src: TowReportSource): TowReportRow {
   const occupancyMs = durationMs(src.startAt, occupancyEnd);
   const slotMs = durationMs(src.eventStartAt, slotEnd);
   const movementMs = durationMs(src.startAt, src.endAt);
-  const hangarNumber = text(inferred.hangarName) || text(src.hangarName) || text(inferred.hangarCode) || text(src.hangarCode);
+  const display = pickEventDisplayStage(
+    src.placements.map((placement, index) => ({
+      ...placement,
+      sortOrder: index
+    }))
+  );
+  const displayInHangar = Boolean(display && !stageOutsideHangar(display));
+  const hangarNumber = displayInHangar
+    ? text(display?.hangarName) || text(display?.hangarCode) || text(inferred.hangarName) || text(src.hangarName) || text(inferred.hangarCode) || text(src.hangarCode)
+    : text(inferred.hangarName) || text(src.hangarName) || text(inferred.hangarCode) || text(src.hangarCode);
 
   return {
     id: src.id,
@@ -290,7 +302,7 @@ export function buildTowReportRow(src: TowReportSource): TowReportRow {
     direction,
     directionLabel: towDirectionLabel(direction),
     towDurationMinutes: movementMs == null ? null : Math.round(movementMs / 60_000),
-    hangarId: text(inferred.hangarId) || text(src.hangarId),
+    hangarId: displayInHangar ? text(display?.hangarId) || text(inferred.hangarId) || text(src.hangarId) : text(inferred.hangarId) || text(src.hangarId),
     hangarNumber,
     aircraftTypeId: text(src.aircraftTypeId),
     aircraftType: text(src.aircraftType),

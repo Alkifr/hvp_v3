@@ -910,7 +910,6 @@ export function RemainingRefCard(props: {
               </label>
             </div>
           </Field>
-          <p className="muted">Занятость закрывает ангар или место на период. Борт и тип ВС для неё не нужны. Без места занят весь ангар.</p>
           {activeSwitch()}
         </>
       )
