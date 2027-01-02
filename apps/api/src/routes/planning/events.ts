@@ -3757,9 +3757,12 @@ export const eventsRoutes: FastifyPluginAsync = async (app) => {
     const id = zUuid.parse((req.params as any).id);
     const existing = await app.prisma.maintenanceEvent.findFirst({
       where: { id, ...sandboxFilter(req) },
-      select: { id: true },
+      select: { id: true, eventType: { select: { kind: true } } },
     });
     if (!existing) throw app.httpErrors.notFound(UserMsg.EVENT_NOT_FOUND);
+    if (!req.sandbox && existing.eventType?.kind !== "OCCUPANCY") {
+      throw app.httpErrors.badRequest("В рабочем контуре событие переводят в «Отменено». Удалить можно занятость.");
+    }
     await app.prisma.maintenanceEvent.delete({ where: { id } });
     noteIds(req, sandboxIdFor(req), ["events", "placements", "tows"], [id]);
     return { ok: true };

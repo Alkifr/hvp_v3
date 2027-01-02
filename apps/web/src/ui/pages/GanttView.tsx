@@ -2014,31 +2014,55 @@ function drawnBarIntervals(ev: EventRow, mode: GanttDisplayMode, dndActive = fal
   return intervals;
 }
 
-/** Толстая внешняя чёрная рамка у всех событий. Пунктир — пока слот можно менять. */
-const SLOT_OPEN_BORDER = "2px dashed #000000";
-const SLOT_FIXED_BORDER = "2px solid #000000";
+type GanttCreatePlace = { hangarId: string; layoutId: string; standId: string };
 
-function slotFrameIsOpen(status: string) {
-  return status !== "DONE" && status !== "CANCELLED" && status !== "DELETED";
+function ganttCreatePlaceFromEvent(ev: EventRow): GanttCreatePlace {
+  return {
+    hangarId: String(ev.hangar?.id ?? ev.layout?.hangarId ?? ""),
+    layoutId: String(ev.layout?.id ?? ""),
+    standId: String(ev.reservation?.stand?.id ?? "")
+  };
 }
 
-function slotFrameBorder(status: string) {
-  return slotFrameIsOpen(status) ? SLOT_OPEN_BORDER : SLOT_FIXED_BORDER;
+/** Место события в момент клика: этап под курсором, в разрыве — пусто, иначе место строки. */
+function ganttCreatePlaceAtMs(ev: EventRow, atMs: number | null): GanttCreatePlace {
+  const segments = ev.placements?.length ? eventSegmentsForHangarRows(ev) : [ev];
+  if (atMs != null) {
+    const hit = segments.find((seg) => {
+      const start = Date.parse(seg.startAt);
+      const end = Date.parse(seg.endAt);
+      return Number.isFinite(start) && Number.isFinite(end) && atMs >= start && atMs <= end;
+    });
+    if (hit) return ganttCreatePlaceFromEvent(hit);
+    const eventStart = Date.parse(String(ev.eventStartAt ?? ev.startAt));
+    const eventEnd = Date.parse(String(ev.eventEndAt ?? ev.endAt));
+    if (
+      ev.placements?.length &&
+      Number.isFinite(eventStart) &&
+      Number.isFinite(eventEnd) &&
+      atMs >= eventStart &&
+      atMs <= eventEnd
+    ) {
+      return { hangarId: "", layoutId: "", standId: "" };
+    }
+  }
+  return ganttCreatePlaceFromEvent(ev);
 }
+
+/** Толстая внешняя чёрная рамка у всех событий. */
+const SLOT_FRAME_BORDER = "2px solid #000000";
 
 function barVisualStyle(status: string, baseColor: string) {
   // Базовая логика:
   // - основной цвет = тип ВС (в связке с оператором)
   // - статус — узкая полоска внизу бара (BarStatusStripe)
-  // - толстая чёрная рамка у всех событий
-  // - пунктир, пока слот можно менять (согласование, «В работе» и прочие незакрытые)
-  // - «Завершено» со сплошной рамкой: даты, место и тип зафиксированы
+  // - толстая сплошная чёрная рамка у всех событий
   // - CANCELLED всегда серый
   if (status === "CANCELLED" || status === "DELETED") {
     return {
       background: "rgba(148, 163, 184, 0.85)",
       border: "none",
-      outline: SLOT_FIXED_BORDER,
+      outline: SLOT_FRAME_BORDER,
       outlineOffset: 0,
       color: "rgba(15, 23, 42, 0.85)"
     } as const;
@@ -2046,21 +2070,11 @@ function barVisualStyle(status: string, baseColor: string) {
 
   const textColor = pickTextColorForBg(baseColor);
 
-  if (status === "DONE") {
-    return {
-      background: baseColor,
-      border: "none",
-      outline: SLOT_FIXED_BORDER,
-      outlineOffset: 0,
-      color: textColor
-    } as const;
-  }
-
   return {
     background: baseColor,
     ...(isPendingApprovalStatus(status) ? { opacity: 0.78 } : {}),
     border: "none",
-    outline: SLOT_OPEN_BORDER,
+    outline: SLOT_FRAME_BORDER,
     outlineOffset: 0,
     color: textColor
   };
@@ -4857,10 +4871,17 @@ export function GanttView() {
     return localEditorSessionKey(kind, editorNonceRef.current);
   };
 
-  const openEditorForNew = () => {
+  const openEditorForNew = (seed?: {
+    startAtLocal?: string;
+    endAtLocal?: string;
+    hangarId?: string;
+    layoutId?: string;
+    standId?: string;
+    aircraftId?: string;
+  }) => {
     if (!canEditEventsEffective) return;
     const parkedNew = findParkedNewSession(parkedSessionsRef.current);
-    if (parkedNew && !editorOpenRef.current) {
+    if (!seed && parkedNew && !editorOpenRef.current) {
       restoreParkedEditorRef.current(parkedNew.key);
       return;
     }
@@ -4868,11 +4889,14 @@ export function GanttView() {
     towLockRef.current = null;
     seedTowRows([]);
     bumpEditorFeedbackReset();
-    const defaultAircraft = aircraftQ.data?.[0]?.id ?? "";
+    const defaultAircraft = seed?.aircraftId || aircraftQ.data?.[0]?.id || "";
     const defaultEventType = eventTypesQ.data?.[0]?.id ?? "";
     const mskNow = dayjs().utcOffset(MSK_OFFSET_MINUTES);
-    const defaultStart = mskNow.add(1, "day").hour(9).minute(0).second(0).millisecond(0).format("YYYY-MM-DDTHH:mm");
-    const defaultEnd = mskNow.add(3, "day").hour(18).minute(0).second(0).millisecond(0).format("YYYY-MM-DDTHH:mm");
+    const defaultStart = seed?.startAtLocal || mskNow.add(1, "day").hour(9).minute(0).second(0).millisecond(0).format("YYYY-MM-DDTHH:mm");
+    const defaultEnd = seed?.endAtLocal || mskNow.add(3, "day").hour(18).minute(0).second(0).millisecond(0).format("YYYY-MM-DDTHH:mm");
+    const hangarId = seed?.hangarId ?? "";
+    const layoutId = seed?.layoutId ?? "";
+    const standId = seed?.standId ?? "";
     const d: EditorDraft = {
       title: "ТО",
       level: "OPERATIONAL",
@@ -4892,10 +4916,10 @@ export function GanttView() {
       notes: "",
       comment: "",
       towInfo: "",
-      hangarId: "",
+      hangarId,
       workshopId: "",
-      layoutId: "",
-      standId: "",
+      layoutId,
+      standId,
       allowOverlap: false,
       lineBase: "",
       deadlineAtLocal: "",
@@ -4910,9 +4934,9 @@ export function GanttView() {
           budgetEndAtLocal: defaultEnd,
           actualStartAtLocal: "",
           actualEndAtLocal: "",
-          hangarId: "",
-          layoutId: "",
-          standId: ""
+          hangarId,
+          layoutId,
+          standId
         })
       ]
     };
@@ -5892,6 +5916,7 @@ export function GanttView() {
     onSuccess: () => {
       closeActiveEditorRef.current();
       void qc.invalidateQueries({ queryKey: ["events", from.toISOString(), to.toISOString()] });
+      void qc.invalidateQueries({ queryKey: ["space-holds"] });
       void qc.invalidateQueries({ queryKey: ["sandboxes"] });
       void qc.invalidateQueries({ queryKey: ["admin", "sandboxes"] });
     }
@@ -7709,6 +7734,60 @@ export function GanttView() {
   }, [visibleEvents, cancelledAircraftRows, hangarMetaById, apronHangarIds, preferAxisCodes, aircraftRowSort]);
 
   const ganttDiagramRows = groupMode === "AIRCRAFT" ? aircraftRows : hangarStandRows;
+
+  const onGanttDiagramContextMenu = (e: ReactMouseEvent<HTMLElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setTimelineScaleMenu(null);
+    setAxisSortMenu(null);
+    if (!canEditEventsEffective || copySelectMode) return;
+
+    const target = e.target as HTMLElement | null;
+    const right = bodyScrollRef.current;
+    const rect = right?.getBoundingClientRect();
+    const onTimeline = Boolean(rect && e.clientX >= rect.left && e.clientX <= rect.right);
+    let startAtLocal: string | undefined;
+    let endAtLocal: string | undefined;
+    let startMs: number | null = null;
+    if (onTimeline && rect && right) {
+      const px = pointerContentOffset(e.clientX, rect.left, right.scrollLeft);
+      const snapMs = 15 * 60 * 1000;
+      startMs = Math.round(timelineMsAtX(from, px, dayWidth) / snapMs) * snapMs;
+      startAtLocal = toInputLocal(new Date(startMs));
+      endAtLocal = toInputLocal(new Date(startMs + GANTT_MS_PER_DAY));
+    }
+
+    const rowKey = target?.closest?.("[data-gantt-row]")?.getAttribute("data-gantt-row") ?? "";
+    const row = rowKey ? ganttDiagramRows.find((item) => item.key === rowKey) : undefined;
+    const hangarRow = row && "kind" in row ? row : null;
+    const clickedEventId = target?.closest?.("[data-event-id]")?.getAttribute("data-event-id") ?? "";
+    const clickedEv = clickedEventId ? events.find((ev) => ev.id === clickedEventId) : undefined;
+    const rowEvent =
+      groupMode === "AIRCRAFT" && rowKey
+        ? events.find((ev) => ev.id === rowKey) ??
+          ((row?.events?.[0] as { ev?: EventRow } | undefined)?.ev as EventRow | undefined)
+        : undefined;
+    const sourceEv = clickedEv ?? rowEvent;
+    const placeFromRow: GanttCreatePlace = {
+      hangarId: String(hangarRow?.hangarId ?? ""),
+      layoutId: String(hangarRow?.layoutId ?? ""),
+      standId: String(hangarRow?.standId ?? "")
+    };
+    const placeFromEvent = sourceEv ? ganttCreatePlaceAtMs(sourceEv, startMs) : { hangarId: "", layoutId: "", standId: "" };
+    const hangarId = placeFromRow.hangarId || placeFromEvent.hangarId;
+    const layoutId = placeFromRow.hangarId ? placeFromRow.layoutId : placeFromEvent.layoutId;
+    const standId = placeFromRow.hangarId ? placeFromRow.standId : placeFromEvent.standId;
+    const aircraftId = String(sourceEv?.aircraft?.id ?? "");
+
+    openEditorForNew({
+      startAtLocal,
+      endAtLocal,
+      hangarId,
+      layoutId,
+      standId,
+      aircraftId
+    });
+  };
   const ganttRowHeights = useMemo(
     () =>
       ganttDiagramRows.map((row) =>
@@ -7926,7 +8005,6 @@ export function GanttView() {
                   ganttAircraftBarColor(ev.status, outsideHangar, aircraftTypeMarkColor(ev, aircraftPaletteMap));
             const labelFill = outsideHangar && ev.status !== "CANCELLED" && ev.status !== "DELETED" ? "#0f172a" : "#ffffff";
             const stroke = "#000000";
-            const openFrame = slotFrameIsOpen(ev.status) ? ` stroke-dasharray="4 3"` : "";
             const stripe = ganttStatusStripeColor(ev.status, statusCatalog);
             const label = compactBarLabel(ev);
             const actualSvg =
@@ -7950,7 +8028,7 @@ export function GanttView() {
             const stripeSvg = stripe
               ? `<rect x="${x.toFixed(1)}" y="${(barY + barH - 3).toFixed(1)}" width="${w.toFixed(1)}" height="3" fill="${htmlEscape(stripe)}" />`
               : "";
-            return `<rect x="${x.toFixed(1)}" y="${barY}" width="${w.toFixed(1)}" height="${barH}" rx="5" fill="${htmlEscape(fill)}" stroke="${stroke}" stroke-width="2"${openFrame} opacity="${ev.status === "CANCELLED" ? "0.55" : "0.88"}" />
+            return `<rect x="${x.toFixed(1)}" y="${barY}" width="${w.toFixed(1)}" height="${barH}" rx="5" fill="${htmlEscape(fill)}" stroke="${stroke}" stroke-width="2" opacity="${ev.status === "CANCELLED" ? "0.55" : "0.88"}" />
               ${stripeSvg}
               ${actualSvg}
               ${w > 80 ? `<text x="${(x + 6).toFixed(1)}" y="${ganttDisplayMode === "PLAN_FACT" ? y + 15 : y + 19}" font-size="9" fill="${labelFill}">${htmlEscape(label.slice(0, 58))}</text>` : ""}`;
@@ -8693,7 +8771,7 @@ export function GanttView() {
         data-tile="create"
         {...tileProps("create")}
         className={`btn btnPrimary ganttIconBtn${draggingTileId === "create" ? " ganttTileDragging" : ""}`}
-        onClick={openEditorForNew}
+        onClick={() => openEditorForNew()}
         disabled={!canEditEventsEffective}
         title={!canEditEventsEffective ? "Недостаточно прав для создания события" : undefined}
         aria-label="Создать событие"
@@ -9864,7 +9942,7 @@ export function GanttView() {
             ganttRowPointerRef.current = null;
           }}
         >
-          <div className="ganttLeftCol" style={ganttLabelColStyle} ref={ganttLeftColRef}>
+          <div className="ganttLeftCol" style={ganttLabelColStyle} ref={ganttLeftColRef} onContextMenu={onGanttDiagramContextMenu}>
             {virtRowStart > 0 ? <div className="ganttVirtSpacer" style={{ height: virtPaneTop }} aria-hidden="true" /> : null}
             {visibleDiagramRows.map((r, i) => {
               const rowIdx = virtRowStart + i;
@@ -9908,6 +9986,7 @@ export function GanttView() {
                 onPointerDown={onGanttPanPointerDown}
                 onPointerMove={onGanttTimelinePointerMove}
                 onPointerLeave={onGanttTimelinePointerLeave}
+                onContextMenu={onGanttDiagramContextMenu}
                 onDragStart={(e) => e.preventDefault()}
                 onAuxClick={(e) => {
                   if (e.button === 1) e.preventDefault();
@@ -9990,6 +10069,7 @@ export function GanttView() {
                                   ...visual,
                                   ...barPaddingStyle(w)
                                 }}
+                                data-event-id={ev.id}
                                 onClick={() => pickEvent(ev)}
                                 title={`${eventTooltip(ev, timelineTimeMode, statusCatalog, overlapEventIds.has(ev.id), aircraftTypeById)}\n${
                                   copySelectMode
@@ -10096,7 +10176,7 @@ export function GanttView() {
                                     <div
                                       key={hold.id}
                                       className="barHold"
-                                      style={{ left: toPaneX(geom.x), width: geom.w, background: occupancyHoldBackground(), outline: SLOT_FIXED_BORDER, outlineOffset: 0 }}
+                                      style={{ left: toPaneX(geom.x), width: geom.w, background: occupancyHoldBackground(), outline: SLOT_FRAME_BORDER, outlineOffset: 0 }}
                                       title={`${hold.title}\n${where}\n${formatMskDateTime(hold.startAt)} — ${formatMskDateTime(hold.endAt)}`}
                                     >
                                       {hold.title}
@@ -10130,10 +10210,11 @@ export function GanttView() {
                                         left: toPaneX(geom.x),
                                         width: geom.w,
                                         background: occupancyHoldBackground(ev.eventType?.color),
-                                        outline: slotFrameBorder(ev.status),
+                                        outline: SLOT_FRAME_BORDER,
                                         outlineOffset: 0
                                       }}
                                       title={`${ev.title || "Занятость"}\nАнгар целиком\n${formatMskDateTime(ev.startAt)} — ${formatMskDateTime(ev.endAt)}`}
+                                      data-event-id={ev.id}
                                       onClick={(event) => {
                                         event.stopPropagation();
                                         pickEvent(ev);
@@ -11619,17 +11700,23 @@ export function GanttView() {
                 >
                   {canSaveCard ? "Отмена" : "Закрыть"}
                 </button>
-                {canEditEventsEffective && draft.id && activeSandbox ? (
+                {canEditEventsEffective && draft.id && (activeSandbox || occupancyDraft) ? (
                   <button
                     className="btn btnDanger"
                     onClick={() => {
-                      if (!confirm(`Удалить событие «${draft.title}» из песочницы «${activeSandbox.name}»?`)) return;
+                      const occupancy = occupancyDraft;
+                      const message = activeSandbox
+                        ? occupancy
+                          ? `Удалить занятость «${draft.title}» из песочницы «${activeSandbox.name}»?`
+                          : `Удалить событие «${draft.title}» из песочницы «${activeSandbox.name}»?`
+                        : `Удалить занятость «${draft.title}»? Ангар или место снова станут свободны.`;
+                      if (!confirm(message)) return;
                       deleteEventM.mutate();
                     }}
                     disabled={deleteEventM.isPending}
                     type="button"
                   >
-                    {deleteEventM.isPending ? "Удаляем…" : "Удалить из песочницы"}
+                    {deleteEventM.isPending ? "Удаляем…" : occupancyDraft && !activeSandbox ? "Удалить занятость" : "Удалить из песочницы"}
                   </button>
                 ) : null}
                 {canSaveCard ? (
@@ -11680,7 +11767,7 @@ export function GanttView() {
                 ))}
             </div>
             <div className="legendHint muted">
-              Цветная полоска внизу бара — статус из справочника «Статусы». У всех событий толстая чёрная рамка. Пунктир — слот ещё можно менять, в том числе в статусе «В работе». У «Завершено» рамка сплошная: слот зафиксирован.
+              Цветная полоска внизу бара — статус из справочника «Статусы». У всех событий толстая сплошная чёрная рамка.
               Заливка — «оператор × тип ВС». Занятость красится цветом своего типа, по умолчанию ярко-красным. В группировке «Борт / событие» жёлтым закрашен участок вне ангара: всё событие без ангара, перрон или этап разрыва. Стоянка без места остаётся цветом типа ВС.
             </div>
           </div>
@@ -11689,11 +11776,11 @@ export function GanttView() {
             <div className="legendSectionTitle">Индикаторы</div>
             <div className="legendSectionGrid">
               <span className="ganttLegendItem">
-                <span className="legendBar" style={{ background: OUTSIDE_HANGAR_BAR_COLOR, outline: SLOT_OPEN_BORDER, outlineOffset: 0, margin: 3 }} />
+                <span className="legendBar" style={{ background: OUTSIDE_HANGAR_BAR_COLOR, outline: SLOT_FRAME_BORDER, outlineOffset: 0, margin: 3 }} />
                 Вне ангара, группировка «Борт / событие»
               </span>
               <span className="ganttLegendItem">
-                <span className="legendBar" style={{ background: OCCUPANCY_BAR_COLOR, outline: SLOT_OPEN_BORDER, outlineOffset: 0, margin: 3 }} />
+                <span className="legendBar" style={{ background: OCCUPANCY_BAR_COLOR, outline: SLOT_FRAME_BORDER, outlineOffset: 0, margin: 3 }} />
                 Занятость: закрытие ангара или места
               </span>
               <span className="ganttLegendItem">
